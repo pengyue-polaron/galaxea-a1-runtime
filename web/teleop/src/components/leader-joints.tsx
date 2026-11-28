@@ -47,11 +47,15 @@ export default function LeaderJoints({ telemetry }: { telemetry: Telemetry | nul
   const rows = motors.map((motor, id) => {
     const key = `${motor}.pos`
     const angle = ready ? positions[key] : undefined
+    const reset = resetPositions?.[key]
     const origin = reference?.[key]
     const delta = angle === undefined || origin === undefined
       ? undefined
       : id === 6 ? angle - origin : angularDelta(angle, origin)
-    return { id, motor, angle, reset: resetPositions?.[key], delta, unit: id === 6 ? "%" : "°" }
+    const resetGap = angle === undefined || reset === undefined
+      ? undefined
+      : Math.abs(id === 6 ? angle - reset : angularDelta(angle, reset))
+    return { id, motor, angle, reset, resetGap, delta, unit: id === 6 ? "%" : "°" }
   })
   const mostMoved = rows.slice(0, -1).reduce((largest, row) =>
     Math.abs(row.delta ?? 0) > Math.abs(largest.delta ?? 0) ? row : largest)
@@ -88,12 +92,15 @@ export default function LeaderJoints({ telemetry }: { telemetry: Telemetry | nul
       {resetMessage && <p className="muted" role="status">{resetMessage}</p>}
       <table className="leader-table">
         <caption className="sr-only">Live encoder positions, configured reset targets and change since the baseline</caption>
-        <thead><tr><th scope="col">Motor ID</th><th scope="col">Encoder</th><th scope="col">Live position</th><th scope="col">Reset position</th><th scope="col">Change</th></tr></thead>
-        <tbody>{rows.map(({ id, motor, angle, reset, delta, unit }) => (
+        <thead><tr><th scope="col">Motor ID</th><th scope="col">Encoder</th><th scope="col">Live position</th><th scope="col">Reset position</th><th scope="col">Since baseline</th></tr></thead>
+        <tbody>{rows.map(({ id, motor, angle, reset, resetGap, delta, unit }) => (
           <tr key={id} data-moved={id === highlighted ? "" : undefined}>
             <th scope="row">{id}</th><td>{motor}</td>
             <td>{angle === undefined ? "—" : `${angle.toFixed(2)}${unit}`}</td>
-            <td>{reset === undefined ? "—" : `${reset.toFixed(2)}${unit}`}</td>
+            <td>
+              {reset === undefined ? "—" : `${reset.toFixed(2)}${unit}`}
+              {resetGap !== undefined && <small className="leader-reset-gap">{resetGap.toFixed(2)}{unit} away</small>}
+            </td>
             <td>{delta === undefined ? "—" : `${delta > 0 ? "+" : ""}${delta.toFixed(2)}${unit}`}</td>
           </tr>
         ))}</tbody>

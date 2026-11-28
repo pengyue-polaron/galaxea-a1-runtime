@@ -140,6 +140,7 @@
 .leader-table :is(th, td) { padding: 8px 10px; text-align: left; border-bottom: 1px solid var(--border); }
 .leader-table :is(th, td):nth-child(n+3) { text-align: right; font-variant-numeric: tabular-nums; }
 .leader-table thead { color: var(--muted-foreground); }
+.leader-reset-gap { display: block; color: var(--muted-foreground); font-weight: 400; }
 .leader-table [data-moved] { background: var(--selected); font-weight: 650; }
 .page-heading {
   display: flex;
