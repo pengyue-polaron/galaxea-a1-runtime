@@ -445,11 +445,17 @@ remove the former `operator_panel.services` table.
 
 ### Persistent web workspace
 
-After building the observation images, install and start the per-user web service:
+After building the observation images, install Node.js 22.12+ (or Node.js 20.19+ on
+the 20.x line) and npm. Then build the workspace and install the per-user service:
 
 ```bash
 just web-setup
 ```
+
+Run `just web-build` after frontend changes. It installs locked dependencies,
+checks TypeScript, and builds the React and shadcn/ui assets. The Viser workspace
+serves the build from the checkout over the existing HTTP endpoint. Use
+`just viser restart` when the workspace's Python server has changed.
 
 The user service starts at host boot and owns the private Operator Session.
 It starts observation processes without launching an arm, leader, or collection

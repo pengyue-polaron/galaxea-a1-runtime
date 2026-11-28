@@ -1,0 +1,175 @@
+import { useId, useLayoutEffect, useRef, useState, type FormEvent } from "react"
+import { FormMessage, Status, type Confirm } from "@/components/feedback"
+import { Button } from "@/components/ui/button"
+import { Checkbox } from "@/components/ui/checkbox"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
+import { json, useCommand, usePoll } from "@/lib/api"
+import { fieldOptions, useCatalog } from "@/lib/catalog"
+import { inputGate, type FieldValue, type FormValues, type WorkflowField, type WorkflowForm, type WorkflowStatus } from "@/lib/contracts"
+
+type Request = { path: string; values: object; description?: string; title: string }
+
+export function Operations({ active, confirm }: { active: boolean; confirm: Confirm }) {
+  const { catalog, error: catalogError, retry } = useCatalog(true)
+  const { value: snapshot, error } = usePoll<WorkflowStatus>("/api/status", 750, active)
+  const [selection, setSelection] = useState("")
+  const [accepted, setAccepted] = useState("")
+  const command = useCommand()
+  const enabled = !!snapshot?.control_enabled && !command.pending
+  const startKey = snapshot ? `start:${snapshot.run_id}` : ""
+  const running = snapshot?.active && snapshot.state !== "stopping" ? snapshot : null
+  const form = catalog?.workflows.find(({ id }) => id === selection)
+
+  function run(request: Request, key: string) {
+    if (!enabled || accepted === key) return
+    void command.run(async () => {
+      if (request.description && !(await confirm({ title: request.title, description: request.description }))) return
+      await json(request.path, { values: request.values })
+      setAccepted(key)
+      command.setMessage({ text: "Action accepted" })
+    })
+  }
+
+  const unavailable = !enabled || !!snapshot?.active || accepted === startKey
+  const log = snapshot?.logs.join("\n") ?? ""
+  return (
+    <div className="operations-grid">
+      <div className="workspace-column">
+        <section className="workspace-section" aria-label="Cameras">
+          <header className="section-heading"><h2>Cameras</h2></header>
+          <div className="section-body workflow-actions">
+            {catalog?.camera_controls.map(({ label, workflow, values, confirm }) => (
+              <Button key={label} variant="outline" size="sm" disabled={unavailable} onClick={() => run({
+                path: "/api/start", title: label, values: { workflow, values }, description: confirm,
+              }, startKey)}>{label}</Button>
+            ))}
+            {!catalog && <p className="muted">{catalogError || "Loading camera controls…"}</p>}
+          </div>
+        </section>
+        <section className="workspace-section" aria-label="Workflow">
+          <header className="section-heading"><h2>Workflow</h2></header>
+          <div className="section-body field-form">
+            <NativeSelect aria-label="Workflow" value={selection} onChange={(event) => setSelection(event.currentTarget.value)} disabled={!catalog}>
+              <NativeSelectOption value="">Choose a workflow</NativeSelectOption>
+              {catalog?.workflows.filter(({ id }) => id !== "collect").map(({ id, label }) => (
+                <NativeSelectOption key={id} value={id}>{label}</NativeSelectOption>
+              ))}
+            </NativeSelect>
+            {catalogError && <Button variant="outline" size="sm" onClick={retry}>Retry loading workflows</Button>}
+            {form && <WorkflowFields key={form.id} form={form} disabled={unavailable} onSubmit={(values) => run({
+              path: "/api/start", title: form.submit_label, values: { workflow: form.id, values },
+              description: form.confirm || (["evaluate", "batch"].includes(form.id) ? "A1 may move during this workflow. Start it now?" : undefined),
+            }, startKey)} />}
+          </div>
+        </section>
+      </div>
+      <section className="workspace-section activity" aria-label="Activity">
+        <header className="section-heading">
+          <h2>Activity</h2>
+          <Status tone={error || snapshot?.state === "failed" ? "error" : snapshot?.active ? "ok" : "neutral"}>
+            {snapshot?.state.replaceAll("_", " ") || (error ? "Unavailable" : "Connecting")}
+          </Status>
+        </header>
+        <div className="section-body field-form">
+          {(snapshot?.status_line || snapshot?.name) && <p>{snapshot.status_line || snapshot.name}</p>}
+          {running && (
+            <div className="workflow-actions">
+              {running.workflow !== "collect" && running.input_actions.map(({ id, label, tone }) => (
+                <Button variant={tone === "primary" ? "default" : "outline"} className={tone === "danger" ? "danger" : ""}
+                  key={id} size="sm" disabled={!enabled || accepted === inputGate(running)} onClick={() => run({
+                    path: "/api/input", title: label, description: tone === "danger" ? `Run ${label}?` : undefined,
+                    values: { action: id, run_id: running.run_id, input_revision: running.input_revision },
+                  }, inputGate(running))}>{label}</Button>
+              ))}
+              <Button variant="outline" className="danger" size="sm" disabled={!enabled || accepted === `stop:${running.run_id}`}
+                onClick={() => run({
+                  path: "/api/stop", title: "Stop workflow", description: "Stop the active workflow?", values: { run_id: running.run_id },
+                }, `stop:${running.run_id}`)}>Stop workflow</Button>
+            </div>
+          )}
+          <FormMessage message={error ? { text: error, error: true } : command.message} />
+          {log ? <WorkflowLog log={log} /> : <p className="muted">No workflow output</p>}
+        </div>
+      </section>
+    </div>
+  )
+}
+
+function initialFieldValue(field: WorkflowField): FieldValue {
+  if (field.type === "checkbox") return field.default === true
+  return typeof field.default === "string" ? field.default : ""
+}
+
+function selectValues(fields: WorkflowField[], values: FormValues) {
+  for (const field of fields) {
+    if (field.type === "select" && !fieldOptions(field, values).some(({ value }) => value === values[field.name])) {
+      values[field.name] = ""
+    }
+  }
+  return values
+}
+
+function WorkflowFields({ form, disabled, onSubmit }: { form: WorkflowForm; disabled: boolean; onSubmit: (values: FormValues) => void }) {
+  const [values, setValues] = useState<FormValues>(() => selectValues(form.fields, Object.fromEntries(
+    form.fields.map((field) => [field.name, initialFieldValue(field)]),
+  )))
+
+  function submit(event: FormEvent) {
+    event.preventDefault()
+    if (disabled) return
+    const payload: FormValues = {}
+    for (const { name, required } of form.fields) {
+      const raw = values[name]
+      const value = typeof raw === "string" ? raw.trim() : raw
+      if (typeof value === "boolean" || value || required) payload[name] = value
+    }
+    onSubmit(payload)
+  }
+
+  return (
+    <form className="field-form" onSubmit={submit}>
+      {form.fields.map((field) => (
+        <WorkflowControl key={field.name} field={field} values={values}
+          onChange={(value) => setValues((current) => selectValues(form.fields, { ...current, [field.name]: value }))} />
+      ))}
+      <Button type="submit" disabled={disabled}>{form.submit_label}</Button>
+    </form>
+  )
+}
+
+function WorkflowControl({ field, values, onChange }: { field: WorkflowField; values: FormValues; onChange: (value: FieldValue) => void }) {
+  const { name, type, required, placeholder, label } = field
+  const value = values[name]
+  const options = fieldOptions(field, values)
+  const id = useId()
+  const listId = `${id}-options`
+  if (type === "checkbox") {
+    return <Label className="check-field"><Checkbox checked={value === true} onCheckedChange={(next) => onChange(next === true)} />{label}</Label>
+  }
+  return (
+    <div className="field">
+      <Label htmlFor={id}>{label}</Label>
+      {type === "select" ? (
+        <NativeSelect id={id} name={name} required={required} value={String(value)} onChange={(event) => onChange(event.currentTarget.value)}>
+          {!options.some(({ value }) => value === "") && <NativeSelectOption value="">Choose…</NativeSelectOption>}
+          {options.map(({ value, label }) => <NativeSelectOption key={value} value={value}>{label || value}</NativeSelectOption>)}
+        </NativeSelect>
+      ) : <Input id={id} name={name} required={required} placeholder={placeholder} value={String(value)}
+        onChange={(event) => onChange(event.currentTarget.value)} list={type === "combobox" ? listId : undefined} />}
+      {type === "combobox" && <datalist id={listId}>{options.map(({ value, label }) => <option key={value} value={value} label={label} />)}</datalist>}
+    </div>
+  )
+}
+
+function WorkflowLog({ log }: { log: string }) {
+  const ref = useRef<HTMLPreElement>(null)
+  const follow = useRef(true)
+  useLayoutEffect(() => {
+    if (follow.current && ref.current) ref.current.scrollTop = ref.current.scrollHeight
+  }, [log])
+  return <pre className="log-view" aria-label="Workflow log" ref={ref} onScroll={({ currentTarget: element }) => {
+    follow.current = element.scrollHeight - element.scrollTop <= element.clientHeight + 16
+  }}>{log}</pre>
+}

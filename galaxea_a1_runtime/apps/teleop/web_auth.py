@@ -20,7 +20,8 @@ from galaxea_a1_runtime.runtime.web_access import (
 _COOKIE = "a1-workspace"
 _SESSION_DURATION_S = 8 * 60 * 60
 _MAX_SESSIONS = 32
-_AUTH_ROUTES = frozenset({"/login", "/health", "/favicon.ico", "/workspace/panel.css"})
+_AUTH_ROUTES = frozenset({"/login", "/health", "/favicon.ico"})
+_PUBLIC_ASSETS = "/workspace/assets/"
 
 
 def require_origin(request) -> None:
@@ -29,9 +30,8 @@ def require_origin(request) -> None:
 
 
 class WorkspaceAuth:
-    def __init__(self, directory: Path, assets: Path) -> None:
+    def __init__(self, directory: Path) -> None:
         self.directory = directory
-        self.assets = assets
         self.sessions: dict[str, float] = {}
         self.password_check = asyncio.Lock()
 
@@ -47,26 +47,26 @@ class WorkspaceAuth:
 
     @web.middleware
     async def protect(self, request, handler):
-        if request.path not in _AUTH_ROUTES and not self.authenticated(request):
+        public_asset = request.method in {"GET", "HEAD"} and request.path.startswith(
+            _PUBLIC_ASSETS
+        )
+        if (
+            request.path not in _AUTH_ROUTES
+            and not public_asset
+            and not self.authenticated(request)
+        ):
             if request.method == "GET" and request.path == "/":
                 raise web.HTTPSeeOther("/login")
             raise web.HTTPUnauthorized(text="Sign in to the A1 workspace")
         return await handler(request)
 
-    async def login_page(self, request):
-        if self.authenticated(request):
-            raise web.HTTPSeeOther("/")
-        body = (self.assets / "login.html").read_text(encoding="utf-8")
-        error = (
-            '<p class="form-message" role="alert">Incorrect password.</p>'
-            if request.query.get("invalid") == "1"
-            else ""
-        )
-        return web.Response(
-            text=body.replace("__LOGIN_ERROR__", error),
-            content_type="text/html",
-            headers={"Cache-Control": "no-store"},
-        )
+    def login_page(self, page):
+        async def login_page(request):
+            if self.authenticated(request):
+                raise web.HTTPSeeOther("/")
+            return await page(request)
+
+        return login_page
 
     async def login(self, request):
         require_origin(request)

@@ -15,6 +15,7 @@ from galaxea_a1_runtime.apps.teleop.workflow_portal import add_workflow_routes
 from galaxea_a1_runtime.runtime.operator_session import OperatorSessionUnavailable
 
 _ASSETS = Path(__file__).with_name("viser_assets")
+_BUILD = _ASSETS / "dist"
 _MODEL_MESSAGE_BYTES = 64 * 1024 * 1024
 
 
@@ -22,7 +23,10 @@ def serve_workspace(system, telemetry, collection, model_port: int) -> None:
     cfg = system.observability
     model = f"http://127.0.0.1:{model_port}"
     model_protocol = f"viser-v{version('viser')}"
-    auth = WorkspaceAuth(WEB_MOUNT, _ASSETS)
+    index = _BUILD / "index.html"
+    if not index.is_file() or not (_BUILD / "assets").is_dir():
+        raise RuntimeError("A1 web workspace has not been built. Run just web-build.")
+    auth = WorkspaceAuth(WEB_MOUNT)
     app = web.Application(client_max_size=16 * 1024, middlewares=[auth.protect])
 
     async def announce(_app):
@@ -32,9 +36,7 @@ def serve_workspace(system, telemetry, collection, model_port: int) -> None:
         )
 
     async def page(_request):
-        return web.FileResponse(
-            _ASSETS / "index.html", headers={"Cache-Control": "no-store"}
-        )
+        return web.FileResponse(index, headers={"Cache-Control": "no-store"})
 
     async def state(_request):
         return web.json_response(
@@ -152,12 +154,12 @@ def serve_workspace(system, telemetry, collection, model_port: int) -> None:
     app.router.add_get("/", page)
     app.router.add_get("/health", _health)
     app.router.add_get("/favicon.ico", _favicon)
-    app.router.add_get("/login", auth.login_page)
+    app.router.add_get("/login", auth.login_page(page))
     app.router.add_post("/login", auth.login)
     app.router.add_post("/logout", auth.logout)
     app.router.add_post("/api/password", auth.password)
     add_workflow_routes(app, system)
-    app.router.add_static("/workspace/", _ASSETS)
+    app.router.add_static("/workspace/assets/", _BUILD / "assets")
     app.router.add_get("/api/state", state)
     app.router.add_get("/api/signals", signals)
     app.router.add_post("/api/action", action)

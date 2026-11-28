@@ -258,6 +258,9 @@ meshes from the mounted repository. It reorders joint feedback by configured
 names and hides stale images and robot state. It uses the same Camera Bridge
 owner as collection and serves its camera tiles from validated ROS 2 JPEGs.
 The workspace embeds the loopback Viser model through the same browser endpoint.
+The React and shadcn/ui frontend lives in `web/teleop`. Vite builds static assets
+served by the workspace's aiohttp server. The browser reads the existing camera
+and telemetry endpoints and submits workflow actions to the guarded HTTP API.
 It tracks per-camera color metadata and named A1 feedback independently of the
 paired preview. The Teleop owner reports successful SO-Leader reads through the
 existing local process directory, off the control loop. The control view listens on the configured IPv4 address
