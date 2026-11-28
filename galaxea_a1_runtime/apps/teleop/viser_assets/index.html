@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Galaxea A1 · Teleop</title>
+  <link rel="stylesheet" href="/workspace/panel.css">
+  <script defer src="/workspace/panel.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="identity"><span>GALAXEA</span><h1>A1 Teleop</h1></div>
+    <nav class="tabs primary-tabs" aria-label="Workspace" role="tablist">
+      <button id="overview-tab" role="tab" aria-controls="overview" aria-selected="true" type="button">Overview</button>
+      <button id="signals-tab" role="tab" aria-controls="signals" aria-selected="false" tabindex="-1" type="button">Signals &amp; logs</button>
+    </nav>
+    <span id="connection" class="state" data-tone="neutral" role="status">Connecting</span>
+  </header>
+  <main>
+    <section id="overview" class="overview" aria-labelledby="overview-tab" role="tabpanel">
+      <div class="cameras-column">
+        <article class="panel camera" id="front-camera">
+          <header class="panel-heading"><h2>Front camera</h2><div class="heading-actions">
+            <span id="front-status" class="state" data-tone="neutral">Waiting</span>
+            <button class="text-button expand" data-camera="front-camera" type="button">Expand</button>
+          </div></header>
+          <div class="camera-frame">
+            <img id="front-image" data-camera="front" alt="Live front camera" hidden>
+            <p id="front-empty" class="camera-empty">Waiting for front camera</p>
+          </div>
+        </article>
+        <article class="panel camera" id="wrist-camera">
+          <header class="panel-heading"><h2>Wrist camera</h2><div class="heading-actions">
+            <span id="wrist-status" class="state" data-tone="neutral">Waiting</span>
+            <button class="text-button expand" data-camera="wrist-camera" type="button">Expand</button>
+          </div></header>
+          <div class="camera-frame">
+            <img id="wrist-image" data-camera="wrist" alt="Live wrist camera" hidden>
+            <p id="wrist-empty" class="camera-empty">Waiting for wrist camera</p>
+          </div>
+        </article>
+      </div>
+      <div class="operations-column">
+        <article class="panel collection">
+          <header class="panel-heading"><h2>Collection</h2><span id="collection-phase" class="state" data-tone="neutral">Standby</span></header>
+          <div class="session-body">
+            <div>
+              <h3 id="session-title">No active collection</h3>
+              <p id="session-detail">Start a collection from the runtime terminal.</p>
+            </div>
+            <div id="progress" class="progress-list" hidden></div>
+            <div class="button-grid">
+              <button type="button" class="primary-action" id="record-action" data-action="start" disabled>Start recording</button>
+              <button type="button" data-action="save_without_reset" disabled>Save &amp; keep pose</button>
+              <button type="button" data-action="reset" disabled>Reset position</button>
+              <button type="button" data-action="discard" class="danger-action" disabled>Discard episode</button>
+            </div>
+            <div class="session-footer">
+              <label class="switch-label"><input id="reset-toggle" type="checkbox" role="switch" disabled><span>Reset after save</span></label>
+              <button type="button" data-action="stop" class="text-button end-session" disabled>End session</button>
+            </div>
+            <p id="action-message" role="status" class="action-message" hidden></p>
+          </div>
+        </article>
+        <article class="panel inspector">
+          <header class="panel-heading"><nav class="tabs inspector-tabs" aria-label="Robot inspection" role="tablist">
+            <button id="diagnostics-tab" role="tab" aria-controls="diagnostics" aria-selected="true" type="button">Diagnostics</button>
+            <button id="model-tab" role="tab" aria-controls="model" aria-selected="false" tabindex="-1" type="button">3D &amp; TF</button>
+          </nav><span id="robot-status" class="state" data-tone="neutral">No joint feedback</span></header>
+          <section id="diagnostics" class="diagnostics" role="tabpanel" aria-labelledby="diagnostics-tab">
+            <div id="diagnostic-list" class="diagnostic-list"></div>
+            <div id="diagnostic-detail" class="diagnostic-detail"><p class="empty">Waiting for diagnostics</p></div>
+          </section>
+          <section id="model" class="model" role="tabpanel" aria-labelledby="model-tab" hidden>
+            <iframe id="model-frame" title="A1 3D model"></iframe>
+            <details class="transforms"><summary>TF frames <span id="tf-count"></span></summary><div id="tf-list"></div></details>
+          </section>
+        </article>
+      </div>
+    </section>
+    <section id="signals" class="signals" aria-labelledby="signals-tab" role="tabpanel" hidden>
+      <div class="charts-column">
+        <article class="panel plot">
+          <header class="panel-heading"><h2>Joint position <span class="unit">rad</span></h2><label class="field">Joint <select id="joint"></select></label></header>
+          <div class="plot-tools" id="joint-series">
+            <label><input type="checkbox" value="0" checked> Measured</label>
+            <label><input type="checkbox" value="1"> Staged</label>
+            <label><input type="checkbox" value="2"> Forwarded</label>
+          </div>
+          <div id="joint-legend" class="joint-legend" aria-label="Joint colors"></div>
+          <div class="chart"><canvas id="joint-chart" aria-label="Joint position over time"></canvas><p class="chart-empty">Waiting for joint signals</p></div>
+        </article>
+        <article class="panel plot">
+          <header class="panel-heading"><h2>Gripper stroke <span class="unit">mm</span></h2></header>
+          <div class="plot-tools" id="gripper-series">
+            <label><input type="checkbox" value="0" checked> Measured</label>
+            <label><input type="checkbox" value="1" checked> Target</label>
+            <label><input type="checkbox" value="2" checked> Forwarded</label>
+          </div>
+          <div class="chart"><canvas id="gripper-chart" aria-label="Gripper stroke over time"></canvas><p class="chart-empty">Waiting for gripper signals</p></div>
+        </article>
+      </div>
+      <div class="logs-column">
+        <article class="panel raw-panel">
+          <header class="panel-heading"><h2>Raw messages</h2><label class="field"><span class="sr-only">Source</span><select id="raw-source">
+            <option value="diagnostics">Diagnostics</option><option value="workflow">Workflow</option>
+          </select></label></header>
+          <pre id="raw"></pre>
+        </article>
+        <article class="panel raw-panel">
+          <header class="panel-heading"><h2>ROS logs</h2><label class="field"><span class="sr-only">Log severity</span><select id="log-level">
+            <option value="10">All levels</option><option value="20">Info+</option><option value="30">Warning+</option><option value="40">Error+</option>
+          </select></label></header>
+          <div id="log-list" class="log-list"></div>
+        </article>
+      </div>
+    </section>
+  </main>
+  <dialog id="confirmation" aria-labelledby="confirm-title">
+    <form method="dialog">
+      <h2 id="confirm-title"></h2><p id="confirm-detail"></p>
+      <div class="dialog-actions"><button value="cancel" autofocus>Cancel</button><button class="danger-action" value="confirm">Confirm</button></div>
+    </form>
+  </dialog>
+</body>
+</html>

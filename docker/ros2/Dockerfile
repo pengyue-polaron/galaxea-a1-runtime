@@ -14,5 +14,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 RUN python3 -m venv --system-site-packages /opt/a1-viser \
     && /opt/a1-viser/bin/pip install --no-cache-dir "viser[urdf]==1.1.1" "numpy<2"
 
+RUN /opt/a1-viser/bin/pip install --no-cache-dir "aiohttp>=3.12,<4"
+
 ENV PYTHONPATH=/workspace:/workspace/external/embodied-ops/src
 WORKDIR /workspace

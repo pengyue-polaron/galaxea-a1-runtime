@@ -1,0 +1,170 @@
+"""HTTP workspace for read-only Teleop telemetry, Viser, and collection actions."""
+
+from __future__ import annotations
+
+import asyncio
+from importlib.metadata import version
+from pathlib import Path
+from time import monotonic
+
+from aiohttp import ClientError, ClientSession, ClientTimeout, WSMsgType, web
+
+from galaxea_a1_runtime.runtime.operator_session import OperatorSessionUnavailable
+
+_ASSETS = Path(__file__).with_name("viser_assets")
+_MODEL_MESSAGE_BYTES = 64 * 1024 * 1024
+
+
+def serve_workspace(system, telemetry, collection, model_port: int) -> None:
+    cfg = system.observability
+    model = f"http://127.0.0.1:{model_port}"
+    model_protocol = f"viser-v{version('viser')}"
+    app = web.Application(client_max_size=4096)
+
+    async def announce(_app):
+        print(
+            f"A1 Teleop Viser ready at http://{cfg.viser_bind}:{cfg.viser_port}",
+            flush=True,
+        )
+
+    async def page(_request):
+        return web.FileResponse(_ASSETS / "index.html")
+
+    async def state(_request):
+        return web.json_response(
+            telemetry.status(), headers={"Cache-Control": "no-store"}
+        )
+
+    async def signals(request):
+        try:
+            after = int(request.query.get("after", "0"))
+            if after < 0:
+                raise ValueError
+        except ValueError as exc:
+            raise web.HTTPBadRequest(text="Invalid sample cursor") from exc
+        return web.json_response(
+            telemetry.signal_samples(after), headers={"Cache-Control": "no-store"}
+        )
+
+    async def action(request):
+        _require_origin(request)
+        if request.content_type != "application/json":
+            raise web.HTTPUnsupportedMediaType()
+        try:
+            payload = await request.json()
+            if not isinstance(payload, dict) or set(payload) != {
+                "action",
+                "run_id",
+                "revision",
+            }:
+                raise ValueError("Expected action, run_id and revision")
+            name, run_id, revision = (
+                payload["action"],
+                payload["run_id"],
+                payload["revision"],
+            )
+            if not isinstance(name, str) or not isinstance(run_id, str) or not run_id:
+                raise ValueError("Invalid action or run id")
+            if type(revision) is not int or revision < 0:
+                raise ValueError("Invalid input revision")
+            await asyncio.to_thread(collection.perform, name, run_id, revision)
+        except (OperatorSessionUnavailable, RuntimeError, ValueError) as exc:
+            return web.json_response({"error": str(exc)}, status=409)
+        return web.json_response({"accepted": True})
+
+    async def camera(request):
+        name = request.match_info["camera"]
+        if name not in {"front", "wrist"}:
+            raise web.HTTPNotFound()
+        stream = web.StreamResponse(
+            headers={
+                "Content-Type": "multipart/x-mixed-replace; boundary=frame",
+                "Cache-Control": "no-store",
+            }
+        )
+        await stream.prepare(request)
+        last = None
+        try:
+            while request.transport is not None and not request.transport.is_closing():
+                current = telemetry.current_frame(name, monotonic())
+                if current is not None and current[0] != last:
+                    last, jpeg = current
+                    length = f"Content-Length: {len(jpeg)}\r\n\r\n".encode("ascii")
+                    await stream.write(
+                        b"--frame\r\nContent-Type: image/jpeg\r\n"
+                        + length
+                        + jpeg
+                        + b"\r\n"
+                    )
+                await asyncio.sleep(1 / cfg.image_rate_hz)
+        except ConnectionResetError:
+            pass
+        return stream
+
+    async def model_page(_request):
+        async with ClientSession(timeout=ClientTimeout(total=3)) as client:
+            try:
+                async with client.get(model) as response:
+                    response.raise_for_status()
+                    return web.Response(
+                        body=await response.read(), content_type="text/html"
+                    )
+            except (ClientError, TimeoutError) as exc:
+                raise web.HTTPBadGateway(text="Viser model unavailable") from exc
+
+    async def model_socket(request):
+        _require_origin(request)
+        async with ClientSession() as client:
+            async with client.ws_connect(
+                f"{model}/",
+                protocols=(model_protocol,),
+                max_msg_size=_MODEL_MESSAGE_BYTES,
+            ) as source:
+                browser = web.WebSocketResponse(
+                    protocols=(model_protocol,), max_msg_size=_MODEL_MESSAGE_BYTES
+                )
+                await browser.prepare(request)
+                tasks = (
+                    asyncio.create_task(_relay_socket(browser, source)),
+                    asyncio.create_task(_relay_socket(source, browser)),
+                )
+                try:
+                    await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+                finally:
+                    for task in tasks:
+                        task.cancel()
+                    await asyncio.gather(*tasks, return_exceptions=True)
+                    await browser.close()
+                return browser
+
+    app.on_startup.append(announce)
+    app.router.add_get("/", page)
+    app.router.add_static("/workspace/", _ASSETS)
+    app.router.add_get("/api/state", state)
+    app.router.add_get("/api/signals", signals)
+    app.router.add_post("/api/action", action)
+    app.router.add_get("/camera/{camera}", camera)
+    app.router.add_get("/model/", model_page)
+    app.router.add_get("/model/socket", model_socket)
+    web.run_app(
+        app,
+        host=cfg.viser_bind,
+        port=cfg.viser_port,
+        print=None,
+        access_log=None,
+        shutdown_timeout=2,
+        handler_cancellation=True,
+    )
+
+
+def _require_origin(request) -> None:
+    if request.headers.get("Origin") != f"{request.scheme}://{request.host}":
+        raise web.HTTPForbidden(text="Use the workspace from its own browser origin")
+
+
+async def _relay_socket(source, target) -> None:
+    async for message in source:
+        if message.type is WSMsgType.BINARY:
+            await target.send_bytes(message.data)
+        elif message.type is WSMsgType.TEXT:
+            await target.send_str(message.data)
