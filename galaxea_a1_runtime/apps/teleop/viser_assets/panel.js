@@ -105,6 +105,9 @@ function gate(workflow) {
 
 function showCollection(workflow, enabled) {
   const session = workflow?.available && workflow.workflow === "collect";
+  const launch = $("launch-collection");
+  launch.hidden = workflow?.active === true;
+  launch.disabled = !enabled || !workflow?.available || workflow.active;
   const actions = new Set(workflow?.input_actions?.map(({id}) => id));
   const allowed = enabled && session && workflow.active && workflow.state !== "stopping"
     && !pending && acceptedGate !== gate(workflow);
@@ -118,7 +121,8 @@ function showCollection(workflow, enabled) {
   text($("session-title"), session ? workflow.name || "Collection session" : "");
   const description = session
     ? [...new Set([workflow.input_detail, workflow.status_line].filter(Boolean))].join(" · ")
-    : "Start a collection from the runtime terminal.";
+    : workflow?.available ? "" : "Waiting for the local Operator Session.";
+  $("session-summary").hidden = !session && !description;
   text($("session-detail"), description);
 
   const signature = JSON.stringify(progress);
@@ -233,6 +237,10 @@ function showLogs() {
 async function readState() {
   try {
     const response = await fetch("/api/state", {cache: "no-store", signal: AbortSignal.timeout(3000)});
+    if (response.status === 401) {
+      window.location.assign("/login");
+      return;
+    }
     if (!response.ok) throw new Error("Telemetry unavailable");
     latest = await response.json();
     state("connection", "Connected", "ok");

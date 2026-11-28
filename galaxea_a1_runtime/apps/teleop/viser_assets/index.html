@@ -5,8 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <title>Galaxea A1 · Teleop</title>
+  <link rel="icon" href="/favicon.ico" sizes="any">
   <link rel="stylesheet" href="/workspace/panel.css">
   <script defer src="/workspace/panel.js"></script>
+  <script defer src="/workspace/operations.js"></script>
 </head>
 <body>
   <header class="topbar">
@@ -15,7 +17,12 @@
       <button id="overview-tab" role="tab" aria-controls="overview" aria-selected="true" type="button">Overview</button>
       <button id="signals-tab" role="tab" aria-controls="signals" aria-selected="false" tabindex="-1" type="button">Signals &amp; logs</button>
     </nav>
-    <span id="connection" class="state" data-tone="neutral" role="status">Connecting</span>
+    <div class="account">
+      <span id="connection" class="state" data-tone="neutral" role="status">Connecting</span>
+      <a class="text-button" href="/operations">Operations</a>
+      <button id="password-action" type="button" class="text-button">Password</button>
+      <form action="/logout" method="post"><button type="submit" class="text-button">Sign out</button></form>
+    </div>
   </header>
   <main>
     <section id="overview" class="overview" aria-labelledby="overview-tab" role="tabpanel">
@@ -47,11 +54,14 @@
           <div><dt>A1 follower</dt><dd id="follower-device" class="state" title="Recent valid A1 joint feedback">Unknown</dd></div>
         </dl>
         <article class="panel collection">
-          <header class="panel-heading"><h2>Collection</h2><span id="collection-phase" class="state" data-tone="neutral">Standby</span></header>
+          <header class="panel-heading"><h2>Collection</h2><div class="heading-actions">
+            <span id="collection-phase" class="state" data-tone="neutral">Standby</span>
+            <button id="launch-collection" class="primary-action" type="button" disabled>Start collection</button>
+          </div></header>
           <div class="session-body">
-            <div>
+            <div id="session-summary">
               <h3 id="session-title" hidden></h3>
-              <p id="session-detail">Start a collection from the runtime terminal.</p>
+              <p id="session-detail">Connecting to the local Operator Session.</p>
             </div>
             <div id="progress" class="progress-list" hidden></div>
             <div class="button-grid">
@@ -121,6 +131,29 @@
       </div>
     </section>
   </main>
+  <dialog id="collection-setup" aria-labelledby="setup-title">
+    <h2 id="setup-title">Start collection</h2>
+    <p>A1 and the SO-Leader may move during the startup reset.</p>
+    <form id="collection-form" class="field-form">
+      <label>Collection config<select name="config" required></select></label>
+      <label>Experiment<input name="experiment" list="experiment-options" autocomplete="off" required></label>
+      <datalist id="experiment-options"></datalist>
+      <label>Task prompt<textarea name="task" rows="3" required></textarea></label>
+      <label class="prompt-browser" hidden>Registered prompt<select id="prompt-options"><option value="">Choose a prompt</option></select></label>
+      <output class="form-message" aria-live="polite" hidden></output>
+      <div class="dialog-actions"><button type="button" data-close>Cancel</button><button type="submit" class="primary-action" disabled>Start collection</button></div>
+    </form>
+  </dialog>
+  <dialog id="password-settings" aria-labelledby="password-title">
+    <h2 id="password-title">Change password</h2>
+    <p>Changing the password signs out other sessions.</p>
+    <form id="password-form" class="field-form">
+      <label>Current password<input type="password" name="current" autocomplete="current-password" required></label>
+      <label>New password<input type="password" name="new" autocomplete="new-password" required></label>
+      <output class="form-message" aria-live="polite" hidden></output>
+      <div class="dialog-actions"><button type="button" data-close>Cancel</button><button type="submit" class="primary-action">Save password</button></div>
+    </form>
+  </dialog>
   <dialog id="confirmation" aria-labelledby="confirm-title">
     <form method="dialog">
       <h2 id="confirm-title"></h2><p id="confirm-detail"></p>

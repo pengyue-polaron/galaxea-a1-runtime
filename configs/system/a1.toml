@@ -161,7 +161,7 @@ workflow_status = "/a1/ops/workflow_status"
 diagnostics = "/a1/diagnostics"
 
 [operator_panel]
-# Trusted LAN only; no user authentication or TLS.
-bind = "0.0.0.0"
+# Local workflow service behind the HTTPS workspace.
+bind = "127.0.0.1"
 port = 8765
 control_enabled = true

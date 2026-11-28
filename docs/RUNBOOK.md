@@ -289,8 +289,7 @@ temporarily stops the bridge so it can exercise camera construction and USB/FPS
 checks, then restarts it. Normal inference and collection do not perform this
 handoff.
 
-To explicitly close the cameras, Web monitor, telemetry adapter, and observation viewers
-Bridge:
+To close Camera Bridge, the camera preview, and the read-only Foxglove endpoint:
 
 ```bash
 just cameras stop
@@ -305,8 +304,8 @@ it.
 
 ### Persistent observation and Teleop Viser
 
-Teleop and collection start the Viser browser view on `0.0.0.0:8767`. Open
-`http://<runtime-host>:8767` from a device on the trusted LAN.
+The Viser workspace listens on `0.0.0.0:8767`. Open
+`https://<runtime-host>:8767` from the trusted LAN and sign in.
 **Overview** keeps the front and wrist streams beside the collection controls.
 Camera status appears beside each preview and uses fresh driver timestamps.
 The short SO-Leader and A1 follower row uses successful Teleop reads and
@@ -431,40 +430,46 @@ arm. No `CameraInfo` or camera-to-robot calibration is currently tracked, so the
 layout keeps images in 2D panels instead of inventing a 3D camera transform.
 
 The shared observation stack survives `just stop`. Use `just cameras stop` to
-close the camera owner, both viewers, and shared telemetry. Both viewers can
-reuse the same telemetry stack. Use `just foxglove status`, `just foxglove logs`,
+close the camera owner and Foxglove. The authenticated workspace and its local
+workflow service remain available. Use `just foxglove status`, `just foxglove logs`,
 `just foxglove restart`, and `just foxglove stop` to manage the Foxglove endpoint.
 
 Foxglove is trusted-LAN telemetry only. The bridge grants the configured topic
 and asset allowlists and denies ROS service calls, client publication, parameter
 access, and client-advertised topics. Regenerate the tracked layout with
 `just foxglove-layout` after changing System topics, joint names, or the URDF.
-Use `just cameras stop` and restart the needed viewers and cameras when
-changing their shared System configuration. Custom System files require the
+Restart the affected camera and observation processes when changing their
+shared System configuration. Custom System files require the
 `observability.viser_bind` and `observability.viser_port` keys and should
 remove the former `operator_panel.services` table.
 
-### Unified operator panel
+### Persistent HTTPS workspace
 
-Start the tracked control panel without opening hardware:
+After building the observation images, install and start the per-user web service:
 
 ```bash
-just panel
+just web-setup
 ```
 
-Open `http://127.0.0.1:8765` on this host, or
-`http://<this-host-LAN-IP>:8765` from another device on the trusted LAN. The
-tracked listener is `0.0.0.0:8765`; `hostname -I` prints candidate host
-addresses. The panel lists every valid tracked Teleop, LingBot deployment,
-Batch, model, and A1 reset configuration. It embeds the read-only Camera Web
-streams and provides Collect, Dataset Doctor, Export v2.1, Evaluation, Batch,
-and Reset views. It does not create configurations or register Prompts;
-repository changes are CLI-owned. Use **Start cameras** if the persistent Camera
-Bridge is not already running. Each preview reports its encoded preview FPS and
-latest frame age from Camera Web's read-only health endpoint. A dark image alone
-is not treated as a failure; the status changes only for missing, stale, or
-errored frames. Use **Collapse preview** when more vertical room is useful for
-workflow controls.
+The user service starts at host boot and owns the local Operator Session. It
+starts observation processes without launching an arm, leader, or collection
+workflow. Check it with `systemctl --user status a1-workspace.service` and
+`journalctl --user -u a1-workspace.service`. The existing backend listens on
+loopback at port 8765. Open **Operations** in the workspace for camera start/stop,
+hardware checks, dataset tools, reset, evaluation, and batch workflows.
+
+First setup stores the initial password and a self-signed server certificate in
+`~/.config/galaxea-a1-runtime/web/` outside the repository. Read the initial
+password from `initial-password` on the host and verify the server identity
+against `workspace.crt` before accepting it on a browser. The certificate covers
+the host address at installation. The **Password** menu changes the password and
+ends other authenticated sessions. The private key and password hash remain on
+the host. Re-running setup preserves the existing password and certificate.
+
+Use **Start collection** in the Viser workspace, select a tracked collection
+configuration, and enter the experiment and exact prompt. Submit the form to
+start the supervised collection and its startup reset. When the status is
+**Ready**, use **Start recording** and the episode controls in the same page.
 
 Buttons that start Collect, Evaluation, Batch, or Reset **MOVE HARDWARE**. They
 launch the existing repository entrypoints and never publish ROS messages from

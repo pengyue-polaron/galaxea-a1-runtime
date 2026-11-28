@@ -8,6 +8,13 @@ import os
 from pathlib import Path
 import subprocess
 
+from galaxea_a1_runtime.runtime.web_access import (
+    AUTH_DIRECTORY,
+    CERTIFICATE_FILE,
+    KEY_FILE,
+    WEB_MOUNT,
+    local_web_directory,
+)
 from galaxea_a1_runtime.configuration.system import load_system_config
 from galaxea_a1_runtime.observability import legacy_observation_topics
 from galaxea_a1_runtime.runtime.local_ipc import process_state_root
@@ -69,9 +76,21 @@ def main() -> int:
         "A1_PROCESS_STATE_ROOT=/run/galaxea-a1-runtime",
     ]
     if args.command == "viser":
+        web_directory = local_web_directory()
+        for item in (AUTH_DIRECTORY, CERTIFICATE_FILE, KEY_FILE):
+            if not (web_directory / item).exists():
+                raise RuntimeError(
+                    "A1 Workspace credentials are missing. Run just web-setup."
+                )
+        web_access = [*with_session, "--restart", "unless-stopped"]
+        for item in (AUTH_DIRECTORY, CERTIFICATE_FILE, KEY_FILE):
+            mode = "rw" if item == AUTH_DIRECTORY else "ro"
+            web_access.extend(
+                ["-v", f"{web_directory / item}:{WEB_MOUNT / item}:{mode}"]
+            )
         _run(
             args.container,
-            with_session,
+            web_access,
             ROS2_IMAGE,
             "/opt/a1-viser/bin/python",
             "-m",

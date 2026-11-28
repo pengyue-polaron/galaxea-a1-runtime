@@ -67,8 +67,8 @@ follow the acceptance and workspace checks in the
 ## Teleop Viser
 
 Build the Jazzy observation image and bridge with `just ros2-setup` on a new
-checkout. `just teleop-test` and `just collect` open the Teleop view at
-`http://<runtime-host>:8767` on the trusted LAN. It shows both camera streams,
+checkout, then run `just web-setup` to enable the workspace service. Sign in at
+`https://<runtime-host>:8767` on the trusted LAN. The workspace shows both camera streams,
 the A1 model driven by measured joint feedback, joint and gripper plots,
 diagnostics, and ROS 2 logs.
 
@@ -76,7 +76,8 @@ diagnostics, and ROS 2 logs.
 just collect <experiment> "<exact prompt>"
 ```
 
-Keep the collection terminal open and use the Viser **Collection** controls.
+In the browser, use **Start collection** and fill in the config, experiment,
+and exact task prompt. CLI collection can remain open alongside the Viser **Collection** controls.
 `just collect-cli <experiment> "<exact prompt>"` enables the terminal keys.
 `just viser status` reports the viewer state. See the
 [Runbook](docs/RUNBOOK.md#persistent-observation-and-teleop-viser) for remote
@@ -85,7 +86,8 @@ access and standalone viewing.
 For general read-only monitoring, `just cameras start` brings up cameras and
 the Foxglove endpoint at `ws://<runtime-host>:8766`. Select the organization
 layout **Galaxea A1 Operations**. Ordinary `just stop` preserves the camera
-and observation processes. `just cameras stop` closes them.
+and observation processes. `just cameras stop` closes cameras and the
+Foxglove endpoint.
 
 ## Package boundaries
 

@@ -52,7 +52,11 @@ prompt-catalog-create catalog catalog_id task_id prompt distribution:
         "{{catalog}}" "{{catalog_id}}" "{{task_id}}" "{{prompt}}" \
         --distribution "{{distribution}}" --repo-root "{{repo}}"
 
-# Open the Operator Panel.
+# Install and start the password-protected web workspace on this host.
+web-setup:
+    scripts/runtime/install_a1_web_service.sh
+
+# Open the local workflow backend when no workspace service owns it.
 panel:
     {{vpy}} -m galaxea_a1_runtime.cli panel --repo-root "{{repo}}"
 

@@ -5,10 +5,18 @@ from __future__ import annotations
 import asyncio
 from importlib.metadata import version
 from pathlib import Path
+import ssl
 from time import monotonic
 
 from aiohttp import ClientError, ClientSession, ClientTimeout, WSMsgType, web
 
+from galaxea_a1_runtime.runtime.web_access import (
+    CERTIFICATE_FILE,
+    KEY_FILE,
+    WEB_MOUNT,
+)
+from galaxea_a1_runtime.apps.teleop.web_auth import WorkspaceAuth, require_origin
+from galaxea_a1_runtime.apps.teleop.workflow_portal import add_workflow_routes
 from galaxea_a1_runtime.runtime.operator_session import OperatorSessionUnavailable
 
 _ASSETS = Path(__file__).with_name("viser_assets")
@@ -19,16 +27,21 @@ def serve_workspace(system, telemetry, collection, model_port: int) -> None:
     cfg = system.observability
     model = f"http://127.0.0.1:{model_port}"
     model_protocol = f"viser-v{version('viser')}"
-    app = web.Application(client_max_size=4096)
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.load_cert_chain(WEB_MOUNT / CERTIFICATE_FILE, WEB_MOUNT / KEY_FILE)
+    auth = WorkspaceAuth(WEB_MOUNT, _ASSETS)
+    app = web.Application(client_max_size=16 * 1024, middlewares=[auth.protect])
 
     async def announce(_app):
         print(
-            f"A1 Teleop Viser ready at http://{cfg.viser_bind}:{cfg.viser_port}",
+            f"A1 Teleop Viser ready at https://{cfg.viser_bind}:{cfg.viser_port}",
             flush=True,
         )
 
     async def page(_request):
-        return web.FileResponse(_ASSETS / "index.html")
+        return web.FileResponse(
+            _ASSETS / "index.html", headers={"Cache-Control": "no-store"}
+        )
 
     async def state(_request):
         return web.json_response(
@@ -47,7 +60,7 @@ def serve_workspace(system, telemetry, collection, model_port: int) -> None:
         )
 
     async def action(request):
-        _require_origin(request)
+        require_origin(request)
         if request.content_type != "application/json":
             raise web.HTTPUnsupportedMediaType()
         try:
@@ -85,7 +98,11 @@ def serve_workspace(system, telemetry, collection, model_port: int) -> None:
         await stream.prepare(request)
         last = None
         try:
-            while request.transport is not None and not request.transport.is_closing():
+            while (
+                request.transport is not None
+                and not request.transport.is_closing()
+                and auth.authenticated(request)
+            ):
                 current = telemetry.current_frame(name, monotonic())
                 if current is not None and current[0] != last:
                     last, jpeg = current
@@ -113,7 +130,7 @@ def serve_workspace(system, telemetry, collection, model_port: int) -> None:
                 raise web.HTTPBadGateway(text="Viser model unavailable") from exc
 
     async def model_socket(request):
-        _require_origin(request)
+        require_origin(request)
         async with ClientSession() as client:
             async with client.ws_connect(
                 f"{model}/",
@@ -127,6 +144,7 @@ def serve_workspace(system, telemetry, collection, model_port: int) -> None:
                 tasks = (
                     asyncio.create_task(_relay_socket(browser, source)),
                     asyncio.create_task(_relay_socket(source, browser)),
+                    asyncio.create_task(_watch_session(auth, request)),
                 )
                 try:
                     await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
@@ -139,6 +157,13 @@ def serve_workspace(system, telemetry, collection, model_port: int) -> None:
 
     app.on_startup.append(announce)
     app.router.add_get("/", page)
+    app.router.add_get("/health", _health)
+    app.router.add_get("/favicon.ico", _favicon)
+    app.router.add_get("/login", auth.login_page)
+    app.router.add_post("/login", auth.login)
+    app.router.add_post("/logout", auth.logout)
+    app.router.add_post("/api/password", auth.password)
+    add_workflow_routes(app, system)
     app.router.add_static("/workspace/", _ASSETS)
     app.router.add_get("/api/state", state)
     app.router.add_get("/api/signals", signals)
@@ -150,6 +175,7 @@ def serve_workspace(system, telemetry, collection, model_port: int) -> None:
         app,
         host=cfg.viser_bind,
         port=cfg.viser_port,
+        ssl_context=tls,
         print=None,
         access_log=None,
         shutdown_timeout=2,
@@ -157,9 +183,17 @@ def serve_workspace(system, telemetry, collection, model_port: int) -> None:
     )
 
 
-def _require_origin(request) -> None:
-    if request.headers.get("Origin") != f"{request.scheme}://{request.host}":
-        raise web.HTTPForbidden(text="Use the workspace from its own browser origin")
+async def _health(_request):
+    return web.Response(text="ok", headers={"Cache-Control": "no-store"})
+
+
+async def _favicon(_request):
+    return web.FileResponse(_ASSETS / "favicon.ico")
+
+
+async def _watch_session(auth, request) -> None:
+    while auth.authenticated(request):
+        await asyncio.sleep(1)
 
 
 async def _relay_socket(source, target) -> None:

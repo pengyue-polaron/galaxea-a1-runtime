@@ -308,3 +308,41 @@ dialog p { color: var(--muted); margin-block: 8px 14px; line-height: 1.5; }
   .overview .cameras-column { grid-template-columns: 1fr; grid-template-rows: repeat(2, minmax(185px, 54vw)); }
   .button-grid button { font-size: 13px; }
 }
+
+.account { display: flex; align-items: center; gap: 4px; margin-left: auto; white-space: nowrap; }
+.account .state { margin-right: 7px; }
+.account .text-button { min-height: 30px; font-size: 12px; }
+.account a { display: inline-flex; align-items: center; color: inherit; text-decoration: none; border-radius: 4px; font-weight: 550; }
+.account a:hover { background: var(--hover); }
+.account a:focus-visible { outline: 2px solid var(--accent); }
+.account form { margin: 0; }
+#launch-collection { min-height: 29px; margin: 3px 0; font-size: 12px; }
+
+.field-form { display: grid; gap: 11px; }
+.field-form label { display: grid; gap: 4px; font-size: 13px; font-weight: 550; }
+.field-form input, .field-form textarea, .field-form select {
+  width: 100%;
+  min-width: 0;
+  padding: 7px;
+  font: inherit;
+  color: var(--ink);
+  background: var(--paper);
+  border: 1px solid var(--edge);
+  border-radius: 4px;
+}
+.field-form textarea { resize: vertical; }
+.field-form textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.form-message { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.login-page { display: grid; min-height: 100dvh; place-items: center; }
+.login-card { width: min(360px, calc(100% - 32px)); padding: 24px; border: 1px solid var(--line); border-radius: 6px; }
+.login-card h1 { font-size: 21px; margin: 8px 0 16px; }
+.login-card button { justify-self: start; }
+.login-card [role="alert"] { color: var(--danger); }
+
+@media (max-width: 640px) {
+  .account .state { display: none; }
+}
+@media (max-width: 520px) {
+  .account { grid-column: 2; grid-row: 1; gap: 0; }
+  .account .text-button { padding-inline: 5px; }
+}

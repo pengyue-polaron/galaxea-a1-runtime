@@ -46,7 +46,7 @@ start_monitoring() {
 
 stop_monitoring() {
   local result=0
-  observability_command stop-all || result=$?
+  observability_command stop || result=$?
   camera_command stop || result=$?
   return "${result}"
 }

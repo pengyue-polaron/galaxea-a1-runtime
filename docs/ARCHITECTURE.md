@@ -276,14 +276,14 @@ The A1 Runtime reuses one ROS master, one ROS 1 telemetry adapter, one one-way
 bridge and one native observation node with independently managed viewer
 containers. Teleop starts Viser automatically. The general camera workflow
 continues to start Foxglove. Ordinary execution shutdown preserves cameras and
-observability across runtime transitions. The camera stop workflow stops both
-viewers and observation services. Joint feedback appears when the owning
+observability across runtime transitions. The camera stop workflow stops cameras
+and Foxglove. The HTTPS workspace stays available. Joint feedback appears when the owning
 runtime supplies it. The GraspGenX application owns its existing Viser viewers.
 
-The generic Operator Panel is a separate control plane. The A1 instance binds
-its System-owned endpoint on the trusted LAN; it has request-integrity tokens
-but no user authentication or transport encryption and must not be exposed
-beyond that LAN. The
+The managed host service owns a single Operator Session and the loopback
+Operator Panel HTTP backend. The HTTPS workspace authenticates browser users,
+proxies the allowed workflows, and forwards collection input through the same
+private Operator Session. The
 repository-independent `embodied_ops.operator_panel` package in the pinned
 `external/embodied-ops` repository owns the versioned catalog schema and form
 builders, HTTP, packaged static rendering, create-only document staging,
