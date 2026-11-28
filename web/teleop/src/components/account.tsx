@@ -1,7 +1,9 @@
 import { useState, type FormEvent } from "react"
 import { Button } from "@/components/ui/button"
+import { Checkbox } from "@/components/ui/checkbox"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
 import { FormMessage } from "@/components/feedback"
 import { json, useCommand } from "@/lib/api"
 
@@ -14,6 +16,10 @@ export function Login() {
         <form action="/login" method="post" className="field-form" autoComplete="off">
           <label className="field">密码<Input name="password" type="password" autoComplete="off" required /></label>
           {incorrect && <p className="form-message" data-error="true" role="alert">密码不正确。</p>}
+          <Label className="check-field cursor-pointer">
+            <Checkbox name="remember" value="1" />
+            记住此浏览器
+          </Label>
           <Button type="submit">登录</Button>
         </form>
       </section>

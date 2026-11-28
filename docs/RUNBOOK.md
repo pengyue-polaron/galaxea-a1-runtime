@@ -467,9 +467,11 @@ and dataset tools.
 First setup stores the initial password in
 `~/.config/galaxea-a1-runtime/web/initial-password` outside the repository.
 The **密码** menu changes it and signs out other sessions. Re-running setup
-preserves the current password. The login cookie lasts for the browser session,
-with an eight-hour limit enforced by the server. The workspace uses HTTP on the
-trusted LAN, so a password protects access while network traffic remains unencrypted.
+preserves the current password. Normal sign-in lasts for the browser session,
+with an eight-hour server limit. **记住此浏览器** keeps that browser signed in for
+seven days across browser and workspace restarts, using a login cookie. Signing
+out revokes that cookie. Changing the password invalidates all remembered logins.
+The workspace uses HTTP on the trusted LAN, so network traffic remains unencrypted.
 
 For normal collection, open **采集 → 开始新采集**, enter the experiment name and
 exact task prompt, then choose **启动并复位**. The workflow starts the cameras and
