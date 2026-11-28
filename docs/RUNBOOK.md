@@ -480,6 +480,11 @@ Before a collection starts, either arm can be detected without live feedback.
 **Diagnostics & 3D view** below the cameras for device details. **Signals & logs**
 shows the SO Leader positions after its bridge starts.
 
+Use **Leader joints** to identify a physical joint from its encoder ID.
+**Start readings** opens only the leader serial bus and requires all torque
+flags to be off. Support the arm, choose **Set baseline**, then move one joint
+at a time. **Stop readings** releases the bus before collection or reset.
+
 Use **Task Name** to find an existing task or enter a name and choose
 **Create task**. The page shows its **Collection** and exact **Prompt**. A new
 task uses the entered name as its prompt and gets a stable collection ID. Select

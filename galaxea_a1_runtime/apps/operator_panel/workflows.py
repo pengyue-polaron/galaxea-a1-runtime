@@ -31,6 +31,17 @@ def build_a1_workflow_launch(
     repo_root: Path, workflow: str, values: dict[str, Any]
 ) -> WorkflowLaunch:
     root = repo_root.resolve()
+    if workflow == "leader-inspect":
+        return WorkflowLaunch(
+            workflow="leader-inspect",
+            name="Read-only SO Leader feedback",
+            command=(
+                sys.executable,
+                "-m",
+                "galaxea_a1_runtime.apps.teleop.leader_inspect",
+            ),
+        )
+
     if workflow == "driver":
         config_path = _repository_config(root, values.get("config"), "configs/system")
         system = load_system_config(config_path, repo_root=root)

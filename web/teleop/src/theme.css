@@ -134,6 +134,13 @@
   background: var(--foreground);
 }
 .workspace-main { padding-block: 24px 32px; }
+.leader-joints > p { margin-bottom: 12px; color: var(--muted-foreground); }
+.leader-joints > .form-message { margin-top: 8px; }
+.leader-table { width: 100%; max-width: 680px; margin-top: 14px; font-size: 13px; }
+.leader-table :is(th, td) { padding: 8px 10px; text-align: left; border-bottom: 1px solid var(--border); }
+.leader-table :is(th, td):nth-child(n+3) { text-align: right; font-variant-numeric: tabular-nums; }
+.leader-table thead { color: var(--muted-foreground); }
+.leader-table [data-moved] { background: var(--selected); font-weight: 650; }
 .page-heading {
   display: flex;
   flex-wrap: wrap;
@@ -361,7 +368,8 @@
 
 @media (max-width: 640px) {
   .topbar-inner { grid-template-columns: auto minmax(0, 1fr); gap: 1px 8px; padding-top: 5px; }
-  .topbar [data-slot="tabs-list"] { grid-row: 2; grid-column: 1 / -1; height: 42px; }
+  .topbar [data-slot="tabs-list"] { grid-row: 2; grid-column: 1 / -1; height: 42px; width: 100%; justify-content: start; overflow-x: auto; }
+  .topbar [data-slot="tabs-trigger"] { padding-inline: 6px; font-size: 12px; }
   .account { justify-content: end; flex-wrap: wrap; }
   .account .status { margin-right: 0; }
   .account button { padding-inline: 5px; font-size: 12px; }

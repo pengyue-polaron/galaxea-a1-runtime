@@ -9,6 +9,7 @@ import { useCatalog } from "@/lib/catalog"
 import type { Telemetry } from "@/lib/contracts"
 
 const Signals = lazy(() => import("@/components/signals"))
+const LeaderJoints = lazy(() => import("@/components/leader-joints"))
 const Operations = lazy(() => import("@/components/operations").then(({ Operations }) => ({ default: Operations })))
 
 export default function Workspace() {
@@ -29,6 +30,7 @@ export default function Workspace() {
           <span className="brand">A1 Teleop</span>
           <TabsList className="primary-tabs" variant="line" aria-label="Workspace">
             <TabsTrigger value="overview">Collection</TabsTrigger>
+            <TabsTrigger value="leader">Leader joints</TabsTrigger>
             <TabsTrigger value="operations">Operations</TabsTrigger>
             <TabsTrigger value="signals">Signals &amp; logs</TabsTrigger>
           </TabsList>
@@ -45,6 +47,7 @@ export default function Workspace() {
         <TabsContent value="overview" forceMount><Overview telemetry={telemetry} active={tab === "overview"} registry={registry}
           confirm={confirm} openOperations={() => navigate("operations")} /></TabsContent>
         <Suspense fallback={<p className="inline-empty" role="status">Loading…</p>}>
+          <TabsContent value="leader"><LeaderJoints telemetry={telemetry} /></TabsContent>
           {visited.has("signals") && <TabsContent value="signals" forceMount>
             <header className="page-heading"><h1>Signals &amp; logs</h1></header>
             <Signals telemetry={telemetry} active={tab === "signals"} />
