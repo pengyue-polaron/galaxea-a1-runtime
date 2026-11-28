@@ -32,8 +32,9 @@ def reset_leader_home(home: HomePose, progress: ResetProgress) -> None:
             motor_write_retries=leader_config.motor_write_retries,
         )
     )
-    leader.connect(calibrate=False)
+    reset_error: BaseException | None = None
     try:
+        leader.connect(calibrate=False)
         current = {key: float(value) for key, value in leader.get_action().items()}
         target = leader_home.action
         missing = sorted(key for key in target if key not in current)
@@ -60,12 +61,50 @@ def reset_leader_home(home: HomePose, progress: ResetProgress) -> None:
             )
         leader.enable_torque()
         move_leader_to_goal(leader, start, target, motion, progress)
-        progress.update("Leader", 100)
+    except BaseException as exc:
+        reset_error = exc
+        raise
+    finally:
+        if leader.is_connected:
+            try:
+                shut_down_leader(leader, retries=leader_config.motor_write_retries)
+            except RuntimeError as exc:
+                if reset_error is None:
+                    raise
+                raise RuntimeError(f"{reset_error}; {exc}") from reset_error
+    progress.update("Leader", 100)
+
+
+def shut_down_leader(leader: GalaxeaA1SOLeader, *, retries: int) -> None:
+    bus = leader.bus
+    failed_writes = []
+    problems = []
+    try:
+        for motor in bus.motors:
+            try:
+                bus.disable_torque(motors=motor)
+            except (OSError, RuntimeError, ValueError):
+                failed_writes.append(motor)
+        for motor in failed_writes:
+            try:
+                bus.disable_torque(motors=motor, num_retry=retries)
+            except (OSError, RuntimeError, ValueError):
+                pass  # Verify the torque flag even if the write was not acknowledged.
+        for motor in bus.motors:
+            try:
+                if bus.read("Torque_Enable", motor, normalize=False) != 0:
+                    problems.append(f"{motor}: torque still enabled")
+            except (OSError, RuntimeError, ValueError) as exc:
+                problems.append(f"{motor}: torque state unreadable ({exc})")
     finally:
         try:
-            leader.disable_torque()
-        finally:
-            leader.disconnect()
+            bus.disconnect(disable_torque=False)
+        except (OSError, RuntimeError, ValueError) as exc:
+            problems.append(f"serial disconnect failed ({exc})")
+    if problems:
+        raise RuntimeError(
+            "Leader shutdown could not be verified: " + "; ".join(problems)
+        )
 
 
 def move_leader_to_goal(
@@ -137,18 +176,27 @@ def move_leader_smooth(
         motion.min_duration_s, 1.5 * max_delta / motion.max_velocity_units_s
     )
     steps = max(1, ceil(duration_s * motion.hz))
+    previous = start
+
+    def send_checked(command: dict[str, float]) -> None:
+        nonlocal previous
+        feedback = leader.get_action()
+        require_unambiguous_reset_path(previous, feedback)
+        previous = feedback
+        leader.send_feedback(command)
+
     for step in range(steps + 1):
         alpha = step / steps
         smooth = alpha * alpha * (3.0 - 2.0 * alpha)
         command = {
             key: start[key] + (target[key] - start[key]) * smooth for key in target
         }
-        leader.send_feedback(command)
-        progress.update("Leader", alpha * 100.0)
+        send_checked(command)
+        progress.update("Leader", alpha * 99.0)
         time.sleep(1.0 / motion.hz)
     deadline = time.monotonic() + motion.hold_s
     while time.monotonic() < deadline:
-        leader.send_feedback(target)
+        send_checked(target)
         time.sleep(1.0 / motion.hz)
 
 

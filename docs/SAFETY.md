@@ -307,6 +307,10 @@ additional gripper bit latches `FAULT`.
   trimming changes only which
   already-validated frames enter the dataset; it never changes or publishes an
   action.
+- SO Leader reset checks encoder feedback before sending each position goal.
+  On a fault it attempts to disable torque on every motor, then checks each
+  torque flag and releases the serial port. A failed readback reports the
+  affected motor and blocks successful reset completion.
 
 ## Direct debug
 
