@@ -8,7 +8,7 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
 import { FormMessage, Status, type Confirm, type Tone } from "@/components/feedback"
-import { json, useCommand } from "@/lib/api"
+import { errorMessage, json, useCommand } from "@/lib/api"
 import type { useCatalog } from "@/lib/catalog"
 import { inputGate, type CollectionStatus, type WorkflowField } from "@/lib/contracts"
 
@@ -32,6 +32,18 @@ const confirmations: Record<string, Parameters<Confirm>[0]> = {
   stop: { title: "End session", description: "End this collection and stop its driver.", action: "End session" },
 }
 const DRIVER_HANDOFF_TIMEOUT_MS = 50000
+const TASK_SETS_PATH = "/api/collection/tasks"
+const ONE_TIME_PROMPT = "_one_time"
+
+type TaskSet = { id: string; label: string; prompts: { id: string; text: string }[] }
+type TaskLibrary = { task_sets: TaskSet[] }
+type Registration = TaskLibrary & { task_set: string; prompt_id: string }
+
+function recordingClock(seconds: number) {
+  const elapsed = Math.floor(seconds)
+  const fields = [Math.floor(elapsed / 3600), Math.floor(elapsed / 60) % 60, elapsed % 60]
+  return (fields[0] ? fields : fields.slice(1)).map((field) => String(field).padStart(2, "0")).join(":")
+}
 
 export function Collection({ status, enabled, registry, confirm, openOperations }: {
   status?: CollectionStatus
@@ -60,6 +72,7 @@ export function Collection({ status, enabled, registry, confirm, openOperations 
     && !command.pending && accepted !== inputGate(session)
   const progress = session?.progress ?? []
   const episode = progress.find(({ id }) => id === "collection")
+  const elapsed = progress.find(({ id }) => id === "capture")?.current
   const activity = episode?.phase || progress.at(-1)?.phase
   const phase = session?.input_phase || (activity === "ready" ? "" : activity) || ""
   const display = session ? phases[session.state] || phases[phase] || { label: "Starting" } : null
@@ -68,7 +81,6 @@ export function Collection({ status, enabled, registry, confirm, openOperations 
   const resetPending = session?.active && actions.has(toggleAction)
   const secondary = session?.active ? [
     { id: "save_without_reset", label: "Save and hold pose" },
-    { id: "reset", label: "Return to start position" },
     { id: "discard", label: "Discard episode", danger: true },
   ].filter(({ id }) => actions.has(id)) : []
   const starting = revision !== null && submitted === revision
@@ -96,15 +108,27 @@ export function Collection({ status, enabled, registry, confirm, openOperations 
       <div className="collection-body">
         {session?.active ? (
           <>
-            {episode?.current != null && <p className="episode-count">Episode <strong>{episode.current}</strong></p>}
-            {actions.has(primary) && (
-              <Button className="collection-primary" disabled={!allowed} onClick={() => send(primary)}>
-                {saving ? <Save /> : <Circle />}{saving ? "Save episode" : "Start recording"}
-              </Button>
-            )}
+            {episode?.current != null && <p className="episode-count">Episode <strong>{episode.current}</strong>
+              {saving && elapsed != null && <span className="recording-clock" aria-label="Elapsed recording time">{recordingClock(elapsed)}</span>}
+            </p>}
+            {phase === "ready" && <p className="muted">Use the leader to teleoperate.</p>}
+            {phase === "preparing" && <p className="muted">Hold still until recording starts.</p>}
+            <div className="workflow-actions">
+              {actions.has(primary) && (
+                <Button className="collection-primary" disabled={!allowed} onClick={() => send(primary)}>
+                  {saving ? <Save /> : <Circle />}{saving ? "Save episode" : "Start recording"}
+                </Button>
+              )}
+              {actions.has("reset") && <Button variant="secondary" disabled={!allowed} onClick={() => send("reset")}>Reset position</Button>}
+            </div>
+            {resetPending && <Label className="check-field">
+              <Switch checked={resetAfterSave} disabled={!allowed || session.input_phase !== "ready"}
+                onCheckedChange={() => send(toggleAction)} />
+              Reset after saving
+            </Label>}
             <div className="collection-footer">
               <Button variant="ghost" className="danger" size="sm" disabled={!allowed} onClick={() => send("stop")}>End session</Button>
-              {(resetPending || secondary.length > 0) && (
+              {secondary.length > 0 && (
                 <details className="collection-more">
                   <summary>More actions</summary>
                   <div className="collection-extra">
@@ -112,11 +136,6 @@ export function Collection({ status, enabled, registry, confirm, openOperations 
                       <Button key={id} variant="secondary" size="sm" className={danger ? "danger" : ""}
                         disabled={!allowed} onClick={() => send(id)}>{label}</Button>
                     ))}
-                    {resetPending && <Label className="check-field">
-                      <Switch checked={resetAfterSave} disabled={!allowed || session.input_phase !== "ready"}
-                        onCheckedChange={() => send(toggleAction)} />
-                      Reset after saving
-                    </Label>}
                   </div>
                 </details>
               )}
@@ -129,7 +148,7 @@ export function Collection({ status, enabled, registry, confirm, openOperations 
           </div>
         ) : starting ? <p className="muted" role="status">Starting collection…</p> : (
           <div className="collection-start">
-            <p className="muted">Enter an experiment name and task prompt.</p>
+            <p className="muted">Choose a task set and prompt.</p>
             <CollectionSetup disabled={!enabled || !workflow || driver?.state === "stopping"}
               driverRunId={driver?.run_id} registry={registry}
               onStarted={() => { setSubmitted(revision); command.setMessage(undefined) }} />
@@ -179,13 +198,10 @@ function CollectionSetup({ disabled, driverRunId, registry, onStarted }: {
       <DialogContent>
         <DialogHeader>
           <DialogTitle>New collection</DialogTitle>
-          <DialogDescription>
-            {driverAtOpen && "Collection will take over from the standalone driver. "}
-            The arm and leader will reset at startup. Clear the work area first.
-          </DialogDescription>
+          <DialogDescription>Select an existing prompt or register a new one.</DialogDescription>
         </DialogHeader>
         {fields?.some(({ name, options }) => name === "config" && options?.length) ? (
-          <CollectionForm fields={fields} disabled={disabled || command.pending} message={command.message}
+          <CollectionForm fields={fields} disabled={disabled || command.pending} message={command.message} driverHandoff={!!driverAtOpen}
             onCancel={() => changeOpen(false)} onSubmit={(values) => void command.run(async () => {
               command.setMessage({ text: "Starting collection…" })
               await json("/api/collect", driverAtOpen ? {
@@ -211,9 +227,10 @@ function CollectionSetup({ disabled, driverRunId, registry, onStarted }: {
   )
 }
 
-function CollectionForm({ fields, disabled, message, onCancel, onSubmit }: {
+function CollectionForm({ fields, disabled, driverHandoff, message, onCancel, onSubmit }: {
   fields: WorkflowField[]
   disabled: boolean
+  driverHandoff: boolean
   message?: { text: string; error?: boolean }
   onCancel: () => void
   onSubmit: (values: Record<string, FormDataEntryValue>) => void
@@ -221,32 +238,84 @@ function CollectionForm({ fields, disabled, message, onCancel, onSubmit }: {
   const config = fields.find(({ name }) => name === "config")
   const configs = config?.options ?? []
   const [configuration, setConfiguration] = useState(() => configs.find(({ value }) => value === config?.default)?.value ?? configs[0]?.value ?? "")
-  const [task, setTask] = useState("")
-  const experiment = fields.find(({ name }) => name === "experiment")
-  const prompts = fields.find(({ name }) => name === "task")?.options ?? []
+  const [library, setLibrary] = useState<TaskLibrary | null>(null)
+  const [libraryError, setLibraryError] = useState("")
+  const [attempt, setAttempt] = useState(0)
+  const [setId, setSetId] = useState("")
+  const [promptId, setPromptId] = useState("")
+  const [oneTimePrompt, setOneTimePrompt] = useState("")
+  const [experiment, setExperiment] = useState<string | null>(null)
+  const [registering, setRegistering] = useState<"set" | "prompt">()
+  const selected = library?.task_sets.find(({ id }) => id === setId)
+  const task = promptId === ONE_TIME_PROMPT
+    ? oneTimePrompt
+    : selected?.prompts.find(({ id }) => id === promptId)?.text ?? ""
+  const experimentField = fields.find(({ name }) => name === "experiment")
+
+  useEffect(() => {
+    const controller = new AbortController()
+    setLibraryError("")
+    json<TaskLibrary>(TASK_SETS_PATH, { signal: controller.signal })
+      .then((value) => { if (!controller.signal.aborted) setLibrary(value) })
+      .catch((error: unknown) => { if (!controller.signal.aborted) setLibraryError(errorMessage(error)) })
+    return () => controller.abort()
+  }, [attempt])
+
+  if (registering) {
+    return <RegisterPrompt mode={registering} setId={setId} onBack={() => setRegistering(undefined)}
+      onRegistered={(result) => {
+        setLibrary(result)
+        setSetId(result.task_set)
+        setPromptId(result.prompt_id)
+        setRegistering(undefined)
+      }} />
+  }
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!disabled) onSubmit(Object.fromEntries(new FormData(event.currentTarget)))
+    if (!disabled && task) onSubmit(Object.fromEntries(new FormData(event.currentTarget)))
   }
 
   return (
     <form className="field-form" onSubmit={submit}>
-      <label className="field">Experiment name<Input name="experiment" autoComplete="off"
-        placeholder={experiment?.placeholder} required /></label>
-      <label className="field">Task prompt
-        <Textarea name="task" rows={3} required value={task} onChange={(event) => setTask(event.currentTarget.value)}
-          placeholder="Example: Place the red block in the tray" />
-      </label>
-      {prompts.length > 0 && (
-        <div className="field">
-          <Label htmlFor="registered-prompt">Registered tasks</Label>
-          <NativeSelect id="registered-prompt" defaultValue="" onChange={(event) => { if (event.currentTarget.value) setTask(event.currentTarget.value) }}>
-            <NativeSelectOption value="">Choose a prompt</NativeSelectOption>
-            {prompts.map(({ value, label }, index) => <NativeSelectOption key={index} value={value}>{label || value}</NativeSelectOption>)}
-          </NativeSelect>
+      <div className="field">
+        <div className="form-field-heading">
+          <Label htmlFor="collection-task-set">Task set</Label>
+          <Button type="button" variant="ghost" size="sm" disabled={disabled || !library}
+            onClick={() => setRegistering("set")}><Plus />New task set</Button>
         </div>
-      )}
+        <NativeSelect id="collection-task-set" value={setId} disabled={disabled || !library?.task_sets.length}
+          onChange={(event) => { setSetId(event.currentTarget.value); setPromptId("") }}>
+          <NativeSelectOption value="">{library?.task_sets.length ? "Choose a task set" : library ? "No task sets yet" : "Loading task sets…"}</NativeSelectOption>
+          {library?.task_sets.map(({ id, label }) => <NativeSelectOption key={id} value={id}>{label}</NativeSelectOption>)}
+        </NativeSelect>
+        {libraryError && <div className="workflow-actions">
+          <FormMessage message={{ text: libraryError, error: true }} />
+          <Button type="button" size="sm" variant="ghost" onClick={() => setAttempt((current) => current + 1)}>Retry</Button>
+        </div>}
+      </div>
+      <div className="field">
+        <div className="form-field-heading">
+          <Label htmlFor="collection-prompt">Prompt</Label>
+          {selected && <Button type="button" variant="ghost" size="sm" disabled={disabled}
+            onClick={() => setRegistering("prompt")}><Plus />Register prompt</Button>}
+        </div>
+        <NativeSelect id="collection-prompt" value={promptId} required disabled={disabled}
+          onChange={(event) => setPromptId(event.currentTarget.value)}>
+          <NativeSelectOption value="">{selected ? "Choose a prompt" : "Choose a task set first"}</NativeSelectOption>
+          {selected?.prompts.map(({ id, text }) => <NativeSelectOption key={id} value={id}>{text}</NativeSelectOption>)}
+          <NativeSelectOption value={ONE_TIME_PROMPT}>Use a one-time prompt</NativeSelectOption>
+        </NativeSelect>
+        {promptId === ONE_TIME_PROMPT && (
+          <Textarea aria-label="One-time prompt" rows={2} required value={oneTimePrompt}
+            onChange={(event) => setOneTimePrompt(event.currentTarget.value)} />
+        )}
+        <input type="hidden" name="task" value={task} />
+      </div>
+      <label className="field">Experiment name
+        <Input name="experiment" autoComplete="off" placeholder={experimentField?.placeholder} required
+          value={experiment ?? selected?.id ?? ""} onChange={(event) => setExperiment(event.currentTarget.value)} />
+      </label>
       {configs.length > 1 ? (
         <details className="progress-details">
           <summary>Collection configuration</summary>
@@ -255,10 +324,55 @@ function CollectionForm({ fields, disabled, message, onCancel, onSubmit }: {
           </NativeSelect>
         </details>
       ) : <input type="hidden" name="config" value={configuration} />}
+      <p className="muted">
+        {driverHandoff && "Collection will take over from the standalone driver. "}
+        The arm and leader will reset at startup. Clear the work area first.
+      </p>
       <FormMessage message={message} />
       <DialogFooter>
         <Button type="button" variant="ghost" onClick={onCancel}>Cancel</Button>
-        <Button type="submit" disabled={disabled}>Start and reset</Button>
+        <Button type="submit" disabled={disabled || !task}>Start and reset</Button>
+      </DialogFooter>
+    </form>
+  )
+}
+
+function RegisterPrompt({ mode, setId, onBack, onRegistered }: {
+  mode: "set" | "prompt"
+  setId: string
+  onBack: () => void
+  onRegistered: (result: Registration) => void
+}) {
+  const command = useCommand()
+  const newSet = mode === "set"
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const values = new FormData(event.currentTarget)
+    void command.run(async () => {
+      onRegistered(await json<Registration>(TASK_SETS_PATH, { values: {
+        task_set: newSet ? values.get("task_set") : setId,
+        prompt: values.get("prompt"),
+        new_set: newSet,
+      } }))
+    })
+  }
+
+  return (
+    <form className="field-form" onSubmit={submit}>
+      <h3 className="font-semibold">{newSet ? "New task set" : "Register prompt"}</h3>
+      {newSet ? (
+        <label className="field">Task set ID
+          <Input name="task_set" autoComplete="off" placeholder="pick_blocks" maxLength={80} required />
+        </label>
+      ) : <p className="muted">Task set: {setId}</p>}
+      <label className="field">{newSet ? "First prompt" : "Prompt text"}
+        <Textarea name="prompt" rows={3} required placeholder="Place the red block in the tray" />
+      </label>
+      <FormMessage message={command.message} />
+      <DialogFooter>
+        <Button type="button" variant="ghost" disabled={command.pending} onClick={onBack}>Back</Button>
+        <Button type="submit" disabled={command.pending}>{newSet ? "Create task set" : "Register prompt"}</Button>
       </DialogFooter>
     </form>
   )

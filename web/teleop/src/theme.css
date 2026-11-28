@@ -221,6 +221,7 @@
 .collection-start { display: grid; gap: 13px; justify-items: start; }
 .collection-primary { justify-self: start; min-width: 124px; }
 .episode-count strong { font-size: 17px; font-variant-numeric: tabular-nums; }
+.recording-clock { margin-inline-start: 12px; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
 .diagnostic-detail h3 { font-size: 13px; font-weight: 650; overflow-wrap: anywhere; }
 .collection-body p, .progress-list { font-size: 13px; overflow-wrap: anywhere; }
 .collection-footer { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 8px; padding-top: 7px; border-top: 1px solid var(--border); }
@@ -254,6 +255,7 @@
 .transforms code { display: block; padding: 0 12px 9px; overflow-wrap: anywhere; }
 
 .field-form { display: grid; gap: 12px; min-width: 0; }
+.form-field-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .field { display: grid; gap: 5px; min-width: 0; font-size: 13px; font-weight: 550; }
 .field-form [data-slot="native-select-wrapper"] { width: 100%; min-width: 0; }
 .section-heading [data-slot="native-select-wrapper"] { min-width: 0; max-width: 65%; }

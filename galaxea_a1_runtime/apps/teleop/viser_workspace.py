@@ -158,7 +158,7 @@ def serve_workspace(system, telemetry, collection, model_port: int) -> None:
     app.router.add_post("/login", auth.login)
     app.router.add_post("/logout", auth.logout)
     app.router.add_post("/api/password", auth.password)
-    add_workflow_routes(app, system)
+    add_workflow_routes(app, system, repo_root=Path(__file__).resolve().parents[3])
     app.router.add_static("/workspace/assets/", _BUILD / "assets")
     app.router.add_get("/api/state", state)
     app.router.add_get("/api/signals", signals)

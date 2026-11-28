@@ -264,6 +264,9 @@ additional gripper bit latches `FAULT`.
   Collect, LingBot, Batch, Camera, Driver feedback, Reset, and hardware-free
   Dataset entrypoints.
   It never imports ROS or publishes commands itself.
+- The collection registry accepts authenticated, same-origin, create-only
+  task set and prompt requests. Registration preserves existing prompt records
+  and does not start or change a hardware workflow.
 - The standalone driver workflow opens the A1 driver to report joint feedback.
   It starts no tracker, command relay, or motion workflow. A confirmed browser
   collection start validates the form and stops the exact displayed standalone

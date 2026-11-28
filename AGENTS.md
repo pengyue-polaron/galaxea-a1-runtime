@@ -35,10 +35,11 @@ Read the relevant document; tracked configuration and executable code are author
 
 ## Repository maintenance
 
-- The Web panel runs tracked workflows and guarded inputs; repository/configuration
-  editing belongs in the CLI. Register prompts with `just prompt-register` or
-  `just prompt-catalog-create` as documented in RUNBOOK, preserving exact text and
-  marking `train` only for checkpoint training prompts.
+- The Web panel runs tracked workflows and guarded inputs and can register
+  collection task sets and prompts. Other repository/configuration editing
+  belongs in the CLI. The CLI also supports `just prompt-register` and
+  `just prompt-catalog-create`. Preserve exact prompt text and mark `train`
+  only for checkpoint training prompts.
 - Create configs with `config template`, `config validate`, and `config create`.
   Keep one owner per value, require operator-owned behavior keys, and reject
   unknown keys. Fixed implementation details belong to named code constants;

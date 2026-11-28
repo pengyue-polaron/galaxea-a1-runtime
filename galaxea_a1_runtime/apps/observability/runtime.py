@@ -14,6 +14,7 @@ from galaxea_a1_runtime.runtime.web_access import (
     local_web_directory,
 )
 from galaxea_a1_runtime.configuration.system import load_system_config
+from galaxea_a1_runtime.configuration.paths import COLLECTION_TASKS_DIR
 from galaxea_a1_runtime.observability import legacy_observation_topics
 from galaxea_a1_runtime.runtime.local_ipc import process_state_root
 from galaxea_a1_runtime.runtime.ros2 import ROS1_BRIDGE_IMAGE, ROS2_IMAGE
@@ -87,6 +88,13 @@ def main() -> int:
             "-v",
             f"{auth_directory}:{WEB_MOUNT / AUTH_DIRECTORY}:rw",
         ]
+        if system.operator_panel.control_enabled:
+            web_access.extend(
+                (
+                    "-v",
+                    f"{root / COLLECTION_TASKS_DIR}:/workspace/{COLLECTION_TASKS_DIR}:rw",
+                )
+            )
         _run(
             args.container,
             web_access,

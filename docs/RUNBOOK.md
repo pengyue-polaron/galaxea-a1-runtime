@@ -400,8 +400,8 @@ active workflow is rejected. Both terminal and Viser use the same
 run/revision-guarded input gate; typed or pasted input is not queued across
 phases. In Viser:
 
-- **Ready** offers **Start recording** and **End session**. **More actions** contains
-  the available **Return to start position** action and **Reset after saving** switch.
+- **Ready** offers **Start recording**, **Reset position**, **Reset after saving**,
+  and **End session**.
 - **Preparing to record** means the dataset transaction is open and both cameras must produce a
   new frame; episode controls remain disabled. Keep the A1 still: this window
   is not part of the episode, and motion during it aborts the start as a
@@ -473,10 +473,18 @@ seven days across browser and workspace restarts, using a login cookie. Signing
 out revokes that cookie. Changing the password invalidates all remembered logins.
 The workspace uses HTTP on the trusted LAN, so network traffic remains unencrypted.
 
-For normal collection, open **Collection → New collection**, enter the experiment name and
-exact task prompt, then choose **Start and reset**. The workflow starts the cameras and
-the A1 driver. When the status is **Ready**, choose **Start recording**. Use **Save episode**
-to finish recording, then record the next episode or choose **End session**.
+For normal collection, open **Collection → New collection** and select a **Task set**
+and **Prompt**. Use **New task set** to register a set and its first prompt or
+**Register prompt** to add a prompt to the selected set. Saving either form selects
+the registered prompt in the collection dialog. Existing prompts can be reused
+across episodes. The experiment name defaults to the selected task set ID and
+can be edited. **Use a one-time prompt** accepts an exact prompt without registering it.
+
+Choose **Start and reset** to start the cameras and A1 runtime. At **Ready**, the
+leader can teleoperate the arm. Hold the arm still after **Start recording** until
+the **Recording** indicator appears. Use **Save episode** to save the take.
+Between episodes, use **Reset position** or enable **Reset after saving**. Select
+**End session** when finished.
 Enter the exact experiment name to resume it. Existing experiment suggestions
 are available in the dataset tools.
 
@@ -501,7 +509,8 @@ updates in place. The terminal keeps durable lifecycle output in its own scroll
 area, follows new lines while it is at the bottom, and preserves the current
 position when you scroll up to inspect history.
 
-Repository configuration and Prompt maintenance use the unified CLI:
+The collection dialog can register task sets and prompts. The unified CLI can
+also register prompts and maintains other repository configuration:
 
 ```bash
 just configs
@@ -633,8 +642,8 @@ just collect plug_insertion_v1 "pick up the charger and insert it into the secon
 ```
 
 Each invocation appends episodes to the same dataset while standard LeRobot
-task metadata keeps the prompts distinct. The panel's Collect task field offers
-tracked training prompts and still accepts an exact new prompt.
+task metadata keeps the prompts distinct. The web collection dialog offers
+collection task sets, registered prompts and a one-time prompt.
 
 Collection first records original ROS 2 streams using the official rosbag2 MCAP
 recorder. `observability.enabled` must be true; collection preflight rejects a
@@ -647,6 +656,12 @@ discard, so a partially recorded motion never enters the dataset. The
 raw episode is written at `data/recordings/EXPERIMENT/BAG_ID/`, including
 `episode.json`, exact task, configuration snapshots/hashes, operator boundaries,
 and `bag/`; MCAP chunks use lossless zstd compression.
+
+One recording can span several repetitions. When `max_duration_s` is zero,
+the recording stays open until the operator stops it. Saving produces one
+episode. Splitting a long take into several training episodes requires offline
+boundaries applied consistently to the camera frames, robot state and actions.
+The web workspace and `just bag-export` currently save and export whole takes.
 
 `[collection.raw_retention]` owns raw-bag retention. When enabled, a discarded
 or quit episode deletes its raw bag, and the oldest finalized bags rotate out
