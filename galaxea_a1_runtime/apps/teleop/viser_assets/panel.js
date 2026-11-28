@@ -1,6 +1,7 @@
 "use strict";
 
 const $ = (id) => document.getElementById(id);
+const darkScheme = matchMedia("(prefers-color-scheme: dark)");
 const phases = {
   ready: "Ready", preparing: "Preparing", recording: "Recording", saving: "Saving",
   discarding: "Discarding", resetting: "Resetting", stopping: "Stopping", stopped: "Stopped",
@@ -11,8 +12,7 @@ const prompts = {
   discard: ["Discard episode", "Discard the current episode without saving it?"],
   stop: ["End session", "Stop the active collection session?"],
 };
-const jointColors = ["#69d8b9", "#9cafff", "#f4bf6e", "#f195ac", "#75b9f5", "#cda2fa"];
-const gripperColors = ["#69d8b9", "#f4bf6e", "#9cafff"];
+const signalTokens = ["--signal-1", "--signal-2", "--signal-3", "--signal-4", "--signal-5", "--signal-6"];
 const tones = ["ok", "warning", "error", "error"];
 const levels = ["OK", "Warning", "Error", "Stale"];
 
@@ -24,6 +24,7 @@ let previousRun = "";
 let selectedDiagnostic = "A1/Relay";
 let diagnosticSignature = "";
 let transformSignature = "";
+let progressSignature = "";
 let joints = [];
 let samples = [];
 let cursor = 0;
@@ -73,12 +74,14 @@ function setupTabs(tablist, onSelect) {
 
 function showCameras(cameras) {
   for (const name of ["front", "wrist"]) {
-    const fresh = cameras?.[name] === true;
+    const visible = !$("overview").hidden;
+    const fresh = visible && cameras?.[name] === true;
     const image = $(name + "-image");
     image.hidden = !fresh;
     $(name + "-empty").hidden = fresh;
     state(name + "-status", fresh ? "Streaming" : "Waiting", fresh ? "ok" : "neutral");
-    if (fresh && !image.getAttribute("src")) image.src = "/camera/" + name;
+    if (fresh && !image.hasAttribute("src")) image.src = "/camera/" + name;
+    if (!visible && image.hasAttribute("src")) image.removeAttribute("src");
   }
 }
 
@@ -97,22 +100,27 @@ function showCollection(workflow, enabled) {
   const display = session ? phases[workflow.state] || phases[phase] || "Running" : "Standby";
   const tone = {Ready: "ok", Recording: "error", Failed: "error", Stopping: "warning"}[display];
   state("collection-phase", display, tone || "neutral");
-  text($("session-title"), session ? workflow.name || "Collection session" : "No active collection");
+  $("session-title").hidden = !session;
+  text($("session-title"), session ? workflow.name || "Collection session" : "");
   const description = session
     ? [...new Set([workflow.input_detail, workflow.status_line].filter(Boolean))].join(" · ")
     : "Start a collection from the runtime terminal.";
   text($("session-detail"), description);
 
-  const updates = progress.map((item) => {
-    const card = node("div", undefined, "progress-item");
-    const count = item.current == null ? null
-      : item.total == null ? String(item.current) : item.current + " / " + item.total;
-    card.append(node("strong", item.label),
-      node("span", [count, item.detail || item.phase].filter(Boolean).join(" · ")));
-    return card;
-  });
-  $("progress").replaceChildren(...updates);
-  $("progress").hidden = !updates.length;
+  const signature = JSON.stringify(progress);
+  if (progressSignature !== signature) {
+    progressSignature = signature;
+    const updates = progress.map((item) => {
+      const card = node("div", undefined, "progress-item");
+      const count = item.current == null ? null
+        : item.total == null ? String(item.current) : item.current + " / " + item.total;
+      card.append(node("strong", item.label),
+        node("span", [count, item.detail || item.phase].filter(Boolean).join(" · ")));
+      return card;
+    });
+    $("progress").replaceChildren(...updates);
+    $("progress").hidden = !updates.length;
+  }
 
   const record = $("record-action");
   record.dataset.action = workflow?.input_phase === "recording" ? "save" : "start";
@@ -285,7 +293,7 @@ function selectedSeries(id) {
   return Array.from($(id).querySelectorAll("input:checked"), ({value}) => Number(value));
 }
 
-function paint(canvas, series) {
+function paint(canvas, series, palette) {
   const {width, height} = canvas.getBoundingClientRect();
   if (width < 100 || height < 70) return;
   const ratio = window.devicePixelRatio || 1;
@@ -308,8 +316,8 @@ function paint(canvas, series) {
   const x = (time) => left + (time - start) / duration * (right - left);
   const y = (value) => bottom - (value - min) / (max - min) * (bottom - top);
   ctx.font = "11px ui-monospace, monospace";
-  ctx.fillStyle = "#a5b5c8";
-  ctx.strokeStyle = "#304154";
+  ctx.fillStyle = palette.axis;
+  ctx.strokeStyle = palette.grid;
   for (let tick = 0; tick <= 4; tick++) {
     const fraction = tick / 4;
     const value = min + (max - min) * fraction;
@@ -345,15 +353,19 @@ function paint(canvas, series) {
 
 function drawCharts() {
   if ($("signals").hidden) return;
+  const styles = getComputedStyle(document.documentElement);
+  const colors = signalTokens.map((name) => styles.getPropertyValue(name).trim());
+  const palette = {axis: styles.getPropertyValue("--muted"), grid: styles.getPropertyValue("--line")};
   const selected = $("joint").value;
   const indices = selected === "all" ? joints.map((_, index) => index) : [Number(selected)];
   paint($("joint-chart"), selectedSeries("joint-series").flatMap((source) => indices.map((index) => ({
-    color: jointColors[index], dash: [[], [6, 4], [2, 4]][source],
+    color: colors[index], dash: [[], [6, 4], [2, 4]][source],
     values: samples.map((row) => row[2][source]?.[index]),
-  }))));
+  }))), palette);
+  const gripperColors = [colors[0], colors[2], colors[1]];
   paint($("gripper-chart"), selectedSeries("gripper-series").map((source) => ({
     color: gripperColors[source], dash: [], values: samples.map((row) => row[3][source]?.[0]),
-  })));
+  })), palette);
 }
 
 async function readPlots() {
@@ -368,7 +380,7 @@ async function readPlots() {
       joints = data.joints;
       $("joint-legend").replaceChildren(...joints.map((name, index) => {
         const entry = node("span", name, "state");
-        entry.style.color = jointColors[index];
+        entry.style.setProperty("--trace", "var(" + signalTokens[index] + ")");
         return entry;
       }));
       const all = node("option", "All joints");
@@ -391,16 +403,27 @@ async function readPlots() {
   }
 }
 
+function loadModel() {
+  if ($("overview").hidden || $("model").hidden) return;
+  const socket = new URL("/model/socket", window.location.href);
+  socket.protocol = location.protocol === "https:" ? "wss:" : "ws:";
+  const params = new URLSearchParams({websocket: socket.href});
+  if (darkScheme.matches) params.set("darkMode", "");
+  const frame = $("model-frame");
+  const url = "/model/?" + params;
+  if (frame.getAttribute("src") !== url) frame.src = url;
+}
+
 setupTabs(document.querySelector(".primary-tabs"), () => {
+  showCameras(latest?.cameras);
+  loadModel();
   showLogs();
   drawCharts();
 });
-setupTabs(document.querySelector(".inspector-tabs"), (id) => {
-  const frame = $("model-frame");
-  if (id !== "model-tab" || frame.getAttribute("src")) return;
-  const socket = new URL("/model/socket", window.location.href);
-  socket.protocol = location.protocol === "https:" ? "wss:" : "ws:";
-  frame.src = "/model/?websocket=" + encodeURIComponent(socket.href);
+setupTabs(document.querySelector(".inspector-tabs"), loadModel);
+darkScheme.addEventListener("change", () => {
+  loadModel();
+  drawCharts();
 });
 document.querySelectorAll("[data-action]").forEach((button) => {
   button.addEventListener("click", () => void sendAction(button.dataset.action));

@@ -3,14 +3,14 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="dark">
+  <meta name="color-scheme" content="light dark">
   <title>Galaxea A1 · Teleop</title>
   <link rel="stylesheet" href="/workspace/panel.css">
   <script defer src="/workspace/panel.js"></script>
 </head>
 <body>
   <header class="topbar">
-    <div class="identity"><span>GALAXEA</span><h1>A1 Teleop</h1></div>
+    <h1>A1 Teleop</h1>
     <nav class="tabs primary-tabs" aria-label="Workspace" role="tablist">
       <button id="overview-tab" role="tab" aria-controls="overview" aria-selected="true" type="button">Overview</button>
       <button id="signals-tab" role="tab" aria-controls="signals" aria-selected="false" tabindex="-1" type="button">Signals &amp; logs</button>
@@ -46,7 +46,7 @@
           <header class="panel-heading"><h2>Collection</h2><span id="collection-phase" class="state" data-tone="neutral">Standby</span></header>
           <div class="session-body">
             <div>
-              <h3 id="session-title">No active collection</h3>
+              <h3 id="session-title" hidden></h3>
               <p id="session-detail">Start a collection from the runtime terminal.</p>
             </div>
             <div id="progress" class="progress-list" hidden></div>

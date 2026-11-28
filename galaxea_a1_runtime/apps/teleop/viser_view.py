@@ -370,9 +370,7 @@ def main() -> int:
         server = viser.ViserServer(
             host="127.0.0.1", port=0, label="A1 model", verbose=False
         )
-        server.gui.configure_theme(
-            dark_mode=True, show_logo=False, show_share_button=False
-        )
+        server.gui.configure_theme(show_logo=False, show_share_button=False)
         session = CollectionSession(system)
         telemetry = TeleopTelemetry(server, node, system, session)
         worker = Thread(target=spin, name="a1-teleop-telemetry")
