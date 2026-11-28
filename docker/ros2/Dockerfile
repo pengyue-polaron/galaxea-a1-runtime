@@ -8,8 +8,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ros-jazzy-cv-bridge \
     ros-jazzy-image-transport-plugins \
     ros-jazzy-rosbag2-storage-mcap \
-    python3-numpy python3-opencv python3-msgpack python3-yaml \
+    python3-numpy python3-opencv python3-msgpack python3-yaml python3-venv \
     && rm -rf /var/lib/apt/lists/*
+
+RUN python3 -m venv --system-site-packages /opt/a1-viser \
+    && /opt/a1-viser/bin/pip install --no-cache-dir "viser[urdf]==1.1.1" "numpy<2"
 
 ENV PYTHONPATH=/workspace:/workspace/external/embodied-ops/src
 WORKDIR /workspace

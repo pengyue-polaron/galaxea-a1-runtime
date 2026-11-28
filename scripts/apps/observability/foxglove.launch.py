@@ -9,9 +9,8 @@ from galaxea_a1_runtime.configuration.system import load_system_config
 from galaxea_a1_runtime.observability import (
     NO_MATCH_ALLOWLIST,
     foxglove_asset_uri_allowlist,
-    foxglove_asset_uris,
-    foxglove_capabilities,
-    foxglove_service_whitelist,
+    observation_asset_uris,
+    FOXGLOVE_CAPABILITIES,
     foxglove_topic_whitelist,
 )
 
@@ -26,7 +25,7 @@ def generate_launch_description():
     vendor_share = Path("/workspace/third_party/A1_SDK/install/share")
     for package in {
         uri.removeprefix("package://").split("/", 1)[0]
-        for uri in foxglove_asset_uris(system)
+        for uri in observation_asset_uris(system)
     }:
         source = vendor_share / package
         if not source.is_dir():
@@ -51,10 +50,10 @@ def generate_launch_description():
                         "tls": False,
                         "sysinfo": False,
                         "topic_whitelist": list(foxglove_topic_whitelist(system)),
-                        "service_whitelist": list(foxglove_service_whitelist(system)),
+                        "service_whitelist": list(NO_MATCH_ALLOWLIST),
                         "param_whitelist": list(NO_MATCH_ALLOWLIST),
                         "client_topic_whitelist": list(NO_MATCH_ALLOWLIST),
-                        "capabilities": list(foxglove_capabilities(system)),
+                        "capabilities": list(FOXGLOVE_CAPABILITIES),
                         "asset_uri_allowlist": list(
                             foxglove_asset_uri_allowlist(system)
                         ),

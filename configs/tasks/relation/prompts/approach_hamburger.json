@@ -3,5 +3,5 @@
   "order": 10,
   "id": "approach_hamburger",
   "prompt": "approach the hamburger",
-  "distribution": "ood"
+  "distribution": "train"
 }

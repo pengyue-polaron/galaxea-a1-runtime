@@ -1,0 +1,39 @@
+# Distill-WAM A1 kitchen pick-and-place teacher release.
+#
+# LingBot-VA diffusion teacher post-trained 456 steps x 16 samples (~146 epochs)
+# from `robbyant/lingbot-va-base`, on the kitchen no-memory dataset TRUNCATED to
+# pick-and-place: each episode is cut 1 s after the gripper releases the pot on
+# the stove, dropping the switch press and the return home (38,689 -> 24,071
+# frames). Same step budget as `galaxea-a1-kitchen-no-memory-teacher-nochunk/`.
+#
+# New task: the prompt is `put the pot on the stove` and success is the pot
+# resting on the stove, so this needs its own task catalog rather than the
+# kitchen no-memory one that also covers the switch press.
+#
+#   just model-register-release configs/releases/distill_wam_a1_pick_place_20260924.toml \
+#       --from-local models/Distill-WAM
+#
+# Ports: 1172 and 29662 are clear of every other tracked deployment (1140-1144,
+# 1150-1151, 1160, 1170-1171 and 29620-29624, 29630-29631, 29640, 29660-29661).
+
+[release]
+schema_version = 1
+id = "distill-wam-a1-pick-place-20260924"
+
+[source]
+provider = "huggingface"
+repo_id = "SeanZheng/Distill-WAM"
+revision = "fb2cd4c7a774bd8eef58cd790af171b850dbb2ee"
+revision_label = "a1-kitchen-pick-place"
+
+[ports]
+server = 1172
+master = 29662
+
+[[model]]
+key = "kitchen_pick_place_teacher"
+id = "diffusion2one/a1_kitchen_pick_place_teacher_eef"
+directory = "galaxea-a1-kitchen-pick-place-teacher"
+checkpoint_step = 456
+kind = "teacher"
+catalog = "configs/tasks/kitchen_pick_place/catalog.json"

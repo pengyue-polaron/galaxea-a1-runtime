@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "order": 60,
+  "id": "place_teapot_above_cup",
+  "prompt": "place the teapot above the cup",
+  "distribution": "ood"
+}

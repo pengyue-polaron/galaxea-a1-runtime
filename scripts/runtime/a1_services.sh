@@ -11,6 +11,7 @@ A1_OBSERVABILITY_PREFIX="${A1_OBSERVABILITY_PREFIX:-a1-observability}"
 A1_OBSERVABILITY_ROSCORE_CONTAINER="${A1_OBSERVABILITY_PREFIX}-roscore"
 A1_OBSERVABILITY_TELEMETRY_CONTAINER="${A1_OBSERVABILITY_PREFIX}-telemetry"
 A1_OBSERVABILITY_FOXGLOVE_CONTAINER="${A1_OBSERVABILITY_PREFIX}-foxglove"
+A1_OBSERVABILITY_VISER_CONTAINER="${A1_OBSERVABILITY_PREFIX}-viser"
 A1_OBSERVABILITY_BRIDGE_CONTAINER="${A1_OBSERVABILITY_PREFIX}-ros1-bridge"
 A1_OBSERVABILITY_NATIVE_CONTAINER="${A1_OBSERVABILITY_PREFIX}-native"
 
@@ -182,20 +183,37 @@ a1_container_is_running() {
   [[ "$(docker inspect --format '{{.State.Running}}' "$1" 2>/dev/null || true)" == "true" ]]
 }
 
-a1_foxglove_port_is_listening() {
-  a1_require_runtime_value FOXGLOVE_PORT || return
-  timeout 1 bash -c "</dev/tcp/127.0.0.1/${FOXGLOVE_PORT}" 2>/dev/null
+a1_observation_endpoint_is_listening() {
+  timeout 1 bash -c '</dev/tcp/"$1"/"$2"' _ "$1" "$2" 2>/dev/null
 }
 
-a1_observability_stack_is_ready() {
-  local telemetry_container="$1"
-  local foxglove_container="$2"
-  a1_container_is_running "${telemetry_container}" &&
-    a1_container_is_running "${foxglove_container}" &&
+a1_observability_core_is_ready() {
+  a1_container_is_running "${A1_OBSERVABILITY_TELEMETRY_CONTAINER}" &&
     a1_container_is_running "${A1_OBSERVABILITY_BRIDGE_CONTAINER}" &&
-    a1_container_is_running "${A1_OBSERVABILITY_NATIVE_CONTAINER}" &&
-    a1_foxglove_port_is_listening
+    a1_container_is_running "${A1_OBSERVABILITY_NATIVE_CONTAINER}"
 }
+
+a1_observation_viewer_is_ready() {
+  local viewer="$1"
+  local container="$2"
+  local bind="$3"
+  local port="$4"
+  a1_container_is_running "${container}" || return
+  if [[ "${viewer}" == viser ]]; then
+    docker logs "${container}" 2>&1 | grep -F "A1 Teleop Viser ready at http://${bind}:${port}" >/dev/null &&
+      curl --fail --silent --noproxy '*' --max-time 1 "http://${bind}:${port}/" >/dev/null
+  else
+    a1_observation_endpoint_is_listening "${bind}" "${port}"
+  fi
+}
+
+a1_observability_locked() (
+  local state_root="${A1_PROCESS_STATE_ROOT:-${XDG_RUNTIME_DIR:-/tmp}/galaxea-a1-runtime-${UID}}"
+  mkdir -p "${state_root}"
+  exec 9>"${state_root}/observation.lock"
+  flock -x 9 || return
+  "$@"
+)
 
 a1_stop_observability_roscore_if_unused() {
   if a1_container_is_running "${A1_OBSERVABILITY_TELEMETRY_CONTAINER}" ||
@@ -330,65 +348,79 @@ a1_start_command_relay() {
       --config '/workspace/${relative_config}'"
 }
 
-a1_start_observability() {
-  if (( $# != 2 )); then
-    a1_fail "a1_start_observability expects <telemetry-container> <foxglove-container>."
-    return 2
-  fi
-  local telemetry_container="$1"
-  local foxglove_container="$2"
-  a1_require_runtime_value OBSERVABILITY_ENABLED
-  if [[ "${OBSERVABILITY_ENABLED}" != "true" ]]; then
+a1_run_ros2_observability() {
+  PYTHONPATH="${ROOT}:${ROOT}/external/embodied-ops/src" "${ROOT}/.venv/bin/python" \
+    "${ROOT}/scripts/apps/observability/runtime.py" --config "${SYSTEM_CONFIG_PATH}" "$@"
+}
+
+a1_start_observability_core() {
+  if a1_observability_core_is_ready; then
     return 0
   fi
-  for name in \
-    SYSTEM_CONFIG_PATH ROOT FOXGLOVE_BIND FOXGLOVE_PORT FOXGLOVE_STARTUP_TIMEOUT_S \
-    OBSERVABILITY_DIAGNOSTICS_TOPIC; do
-    a1_require_runtime_value "${name}" || return
-  done
-  if a1_observability_stack_is_ready \
-    "${telemetry_container}" "${foxglove_container}"; then
-    a1_success "Persistent Foxglove observability is already ready on port ${FOXGLOVE_PORT}."
-    return 0
-  fi
-  if a1_foxglove_port_is_listening; then
-    a1_fail "Foxglove port ${FOXGLOVE_PORT} is owned by an unexpected or unhealthy service."
-    return 2
-  fi
-  a1_remove_runtime_containers "${foxglove_container}" "${telemetry_container}" \
-    "${A1_OBSERVABILITY_BRIDGE_CONTAINER}" "${A1_OBSERVABILITY_NATIVE_CONTAINER}"
   local relative_config="${SYSTEM_CONFIG_PATH#${ROOT}/}"
   if [[ "${relative_config}" == "${SYSTEM_CONFIG_PATH}" ]]; then
     a1_fail "System config must be inside the repository for Docker: ${SYSTEM_CONFIG_PATH}"
     return 2
   fi
-  a1_container_run telemetry "${telemetry_container}" \
+  local containers=(
+    "${A1_OBSERVABILITY_TELEMETRY_CONTAINER}"
+    "${A1_OBSERVABILITY_BRIDGE_CONTAINER}"
+    "${A1_OBSERVABILITY_NATIVE_CONTAINER}"
+  )
+  a1_remove_runtime_containers "${containers[@]}"
+  if ! a1_container_run telemetry "${containers[0]}" \
     "${A1_ROS_PREFIX} && exec python3.12 \
       /workspace/scripts/apps/observability/legacy.py \
-      --config '/workspace/${relative_config}'"
-  local python_bin="${ROOT}/.venv/bin/python"
-  PYTHONPATH="${ROOT}:${ROOT}/external/embodied-ops/src" "${python_bin}" \
-    "${ROOT}/scripts/apps/observability/runtime.py" \
-    --config "${SYSTEM_CONFIG_PATH}" \
-    --bridge-container "${A1_OBSERVABILITY_BRIDGE_CONTAINER}" \
-    --native-container "${A1_OBSERVABILITY_NATIVE_CONTAINER}" \
-    --foxglove-container "${foxglove_container}"
+      --config '/workspace/${relative_config}'" ||
+    ! a1_run_ros2_observability core "${containers[1]}" "${containers[2]}" ||
+    ! docker exec "${containers[2]}" bash -lc \
+      "source /opt/ros/jazzy/setup.bash && exec python3 -m galaxea_a1_runtime.apps.observability.probe --config '/workspace/${relative_config}'"; then
+    a1_remove_runtime_containers "${containers[@]}"
+    return 1
+  fi
+}
+
+a1_start_observation_viewer() {
+  local viewer="$1"
+  local container="$2"
+  local bind="$3"
+  local port="$4"
+  a1_require_runtime_value OBSERVABILITY_ENABLED || return
+  if [[ "${OBSERVABILITY_ENABLED}" != "true" ]]; then
+    return 0
+  fi
+  local check_bind="${bind}"
+  if [[ "${check_bind}" == "0.0.0.0" ]]; then
+    check_bind="127.0.0.1"
+  fi
+  a1_start_observability_core || return
+  if a1_observation_viewer_is_ready "${viewer}" "${container}" "${check_bind}" "${port}"; then
+    return 0
+  fi
+  if a1_observation_endpoint_is_listening "${check_bind}" "${port}"; then
+    a1_fail "Observation port ${port} is owned by an unexpected or unhealthy service."
+    return 2
+  fi
+  a1_remove_runtime_containers "${container}"
+  a1_run_ros2_observability "${viewer}" "${container}" || return
   local deadline=$((SECONDS + ${FOXGLOVE_STARTUP_TIMEOUT_S%.*}))
-  while ! timeout 1 bash -c "</dev/tcp/127.0.0.1/${FOXGLOVE_PORT}" 2>/dev/null; do
-    if ! a1_require_running_container "${foxglove_container}" "Foxglove Bridge" ||
-      ! a1_require_running_container "${A1_OBSERVABILITY_BRIDGE_CONTAINER}" "ROS 1 observation bridge" ||
-      ! a1_require_running_container "${A1_OBSERVABILITY_NATIVE_CONTAINER}" "ROS 2 observation services" ||
-      ! a1_require_running_container "${telemetry_container}" "vendor telemetry"; then
-      return 1
-    fi
-    if (( SECONDS >= deadline )); then
-      a1_fail "Foxglove Bridge did not listen on port ${FOXGLOVE_PORT}."
+  while ! a1_observation_viewer_is_ready "${viewer}" "${container}" "${check_bind}" "${port}"; do
+    if ! a1_require_running_container "${container}" "${viewer}" || (( SECONDS >= deadline )); then
+      docker logs --tail 30 "${container}" >&2 || true
+      a1_remove_runtime_containers "${container}"
+      a1_fail "${viewer} did not become ready on port ${port}."
       return 1
     fi
     sleep 0.5
   done
-  docker exec "${A1_OBSERVABILITY_NATIVE_CONTAINER}" bash -lc \
-    "source /opt/ros/jazzy/setup.bash && exec python3 -m galaxea_a1_runtime.apps.observability.probe --config '/workspace/${relative_config}'"
-  a1_observability_stack_is_ready "${telemetry_container}" "${foxglove_container}"
+}
 
+a1_start_observability() {
+  a1_observability_locked a1_start_observation_viewer foxglove \
+    "${A1_OBSERVABILITY_FOXGLOVE_CONTAINER}" "${FOXGLOVE_BIND}" "${FOXGLOVE_PORT}"
+}
+
+a1_start_viser() {
+  a1_observability_locked a1_start_observation_viewer viser \
+    "${A1_OBSERVABILITY_VISER_CONTAINER}" "${VISER_BIND}" "${VISER_PORT}"
 }

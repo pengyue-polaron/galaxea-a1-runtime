@@ -1,4 +1,4 @@
-"""A1 collection actions shared by terminal, Web, and Foxglove surfaces."""
+"""A1 collection actions shared by terminal, Web, and Viser surfaces."""
 
 from __future__ import annotations
 

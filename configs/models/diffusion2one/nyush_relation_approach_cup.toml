@@ -1,0 +1,14 @@
+[model]
+schema_version = 1
+id = "diffusion2one/a1_nyush_relation_approach_cup_eef"
+backend = "diffusion2one"
+artifact_format = "diffusers"
+checkpoint_step = 119
+manifest = "configs/models/diffusion2one/nyush_relation_approach_cup.manifest.json"
+contract = "configs/models/diffusion2one/nyush_relation_approach_cup.contract.toml"
+
+[source]
+provider = "huggingface"
+repo_id = "SeanZheng/Distill-WAM"
+revision = "9e1164a3ad82e9e3b15dfb06bc981ef24b926653"
+revision_label = "a1-relation-approach"

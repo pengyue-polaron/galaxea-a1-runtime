@@ -1,0 +1,31 @@
+{
+  "files": {
+    "galaxea-a1-nyush-relation-approach-hamburger-flashwam-step40/README.md": {
+      "sha256": "e899f323f8c07665fc2fc85982e329011a034bd072d1ca1502a2213dcecce80d",
+      "size": 1453
+    },
+    "galaxea-a1-nyush-relation-approach-hamburger-flashwam-step40/eef.json": {
+      "sha256": "2c18cc634d597150693aba9eaf348fe4e892e89e28fbf8b57b3eb336a879b0fd",
+      "size": 62762
+    },
+    "galaxea-a1-nyush-relation-approach-hamburger-flashwam-step40/lingbot_norm_stat.json": {
+      "sha256": "ced4f1597dcb76474343e1b0c896b0f775c4111d38501652e4ff98df9ea9db4b",
+      "size": 470
+    },
+    "galaxea-a1-nyush-relation-approach-hamburger-flashwam-step40/transformer/config.json": {
+      "sha256": "b96b15f6804628e7c7afc51882f061a8cd01263feacafbb133574e7ca97cf3f3",
+      "size": 450
+    },
+    "galaxea-a1-nyush-relation-approach-hamburger-flashwam-step40/transformer/diffusion_pytorch_model.safetensors": {
+      "sha256": "634f19f33a99ee5806395015300b9ab2cd6faedd009c48ce6c32ea711ab3b983",
+      "size": 19997351340
+    }
+  },
+  "model_id": "diffusion2one/a1_nyush_relation_approach_hamburger_flashwam_step40_eef",
+  "schema_version": 1,
+  "source": {
+    "provider": "huggingface",
+    "repo_id": "SeanZheng/Distill-WAM",
+    "revision": "9e1164a3ad82e9e3b15dfb06bc981ef24b926653"
+  }
+}

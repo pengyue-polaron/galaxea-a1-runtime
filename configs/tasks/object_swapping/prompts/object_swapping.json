@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "order": 10,
+  "id": "object_swapping",
+  "prompt": "Object Swapping",
+  "distribution": "ood"
+}

@@ -1,0 +1,52 @@
+[paths]
+system = "configs/system/a1.toml"
+reset_pose = "configs/poses/a1_grasp_demo_start.toml"
+planning_seed_pose = "configs/poses/banana_retract_20261106.toml"
+camera_info = "outputs/calibration/model_registration_20261105/camera_info.json"
+calibration = "outputs/calibration/model_registration_20261105/deployment.accepted.json"
+tool = "outputs/calibration/model_registration_20261105/g1_tool.axis_corrected.json"
+model_python = "external/graspgenx/.venv/bin/python"
+checkpoint_root = "models/artifacts/graspgenx/7c834043c11a11417e31d6d5ea9355801e40a2c1"
+gripper_assets = "external/graspgenx-grippers/19a03c00d19aeaf052d0f6801f0041982d676e8a"
+spool = "outputs/graspgenx/pick_service"
+
+[pick]
+keep_runtime_alive = true
+gripper = "galaxea_g1"
+capture_duration_s = 1.0
+capture_joint_range_rad = 0.01
+capture_skew_s = 0.03
+selection_timeout_s = 600.0
+session_idle_timeout_s = 10.0
+scene_change_m = 0.008
+clearance_m = 0.005
+contact_distance_m = 0.010
+approach_m = 0.06
+lift_m = 0.06
+empty_gripper_max_m = 0.008
+min_move_s = 0.3
+self_mask_distance_m = 0.035
+fixture_radius_m = 0.20
+fixture_min_base_z_m = 0.12
+num_grasps = 500
+collision_samples = 2000
+arm_samples = 10000
+path_samples = 31
+ik_attempts = 48
+arrival_attempts = 5
+grasp_arrival_position_tolerance_m = 0.015
+max_candidates = 30
+generation_attempts = 3
+seed = 2
+height_offsets_m = [0.0, 0.005, 0.01, 0.015]
+
+place_release_clearance_m = 0.025
+place_edge_clearance_m = 0.01
+place_transfer_clearance_m = 0.08
+place_plane_tolerance_m = 0.01
+place_max_tilt_rad = 0.15
+place_min_depth_fraction = 0.9
+place_selection_attempts = 2
+place_source_mask_margin_m = 0.01
+
+place_yaw_offsets_rad = [0.0, -0.5235987755982988, 0.5235987755982988, -1.0471975511965976, 1.0471975511965976, 3.141592653589793]

@@ -1,0 +1,84 @@
+# Distill-WAM A1 NYUSH relation "approach" release: the single-task approach
+# checkpoints (cup / hamburger / teapot, each with student, Flash-WAM student
+# and teacher variants).
+#
+# `approach-hamburger` was already registered by the watcher's auto plan; it is
+# deliberately absent here so this plan stays create-only for the remaining
+# seven directories.
+#
+#   just model-register-release configs/releases/distill_wam_a1_approach_20260924.toml \
+#       --from-local models/Distill-WAM
+#
+# Ports take the table value plus the model order below. 1174-1180 and
+# 29664-29670 are clear of every other tracked deployment (1140-1144,
+# 1150-1151, 1172-1173 and 29620, 29630, 29662-29663).
+
+[release]
+schema_version = 1
+id = "distill-wam-a1-approach-20260924"
+
+[source]
+provider = "huggingface"
+repo_id = "SeanZheng/Distill-WAM"
+revision = "9e1164a3ad82e9e3b15dfb06bc981ef24b926653"
+revision_label = "a1-relation-approach"
+
+[ports]
+server = 1174
+master = 29664
+
+[[model]]
+key = "nyush_relation_approach_cup"
+id = "diffusion2one/a1_nyush_relation_approach_cup_eef"
+directory = "galaxea-a1-nyush-relation-approach-cup"
+checkpoint_step = 119
+kind = "student"
+catalog = "configs/tasks/relation/catalog.json"
+
+[[model]]
+key = "nyush_relation_approach_cup_flashwam_step40"
+id = "diffusion2one/a1_nyush_relation_approach_cup_flashwam_step40_eef"
+directory = "galaxea-a1-nyush-relation-approach-cup-flashwam-step40"
+checkpoint_step = 40
+kind = "student"
+catalog = "configs/tasks/relation/catalog.json"
+
+[[model]]
+key = "nyush_relation_approach_cup_teacher"
+id = "diffusion2one/a1_nyush_relation_approach_cup_teacher_eef"
+directory = "galaxea-a1-nyush-relation-approach-cup-teacher"
+checkpoint_step = 238
+kind = "teacher"
+catalog = "configs/tasks/relation/catalog.json"
+
+[[model]]
+key = "nyush_relation_approach_hamburger_flashwam_step40"
+id = "diffusion2one/a1_nyush_relation_approach_hamburger_flashwam_step40_eef"
+directory = "galaxea-a1-nyush-relation-approach-hamburger-flashwam-step40"
+checkpoint_step = 40
+kind = "student"
+catalog = "configs/tasks/relation/catalog.json"
+
+[[model]]
+key = "nyush_relation_approach_hamburger_teacher"
+id = "diffusion2one/a1_nyush_relation_approach_hamburger_teacher_eef"
+directory = "galaxea-a1-nyush-relation-approach-hamburger-teacher"
+checkpoint_step = 238
+kind = "teacher"
+catalog = "configs/tasks/relation/catalog.json"
+
+[[model]]
+key = "nyush_relation_approach_teapot"
+id = "diffusion2one/a1_nyush_relation_approach_teapot_eef"
+directory = "galaxea-a1-nyush-relation-approach-teapot"
+checkpoint_step = 119
+kind = "student"
+catalog = "configs/tasks/relation/catalog.json"
+
+[[model]]
+key = "nyush_relation_approach_teapot_teacher"
+id = "diffusion2one/a1_nyush_relation_approach_teapot_teacher_eef"
+directory = "galaxea-a1-nyush-relation-approach-teapot-teacher"
+checkpoint_step = 238
+kind = "teacher"
+catalog = "configs/tasks/relation/catalog.json"

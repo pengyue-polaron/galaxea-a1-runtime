@@ -114,7 +114,7 @@ Ownership is exclusive:
 
 | Config | Owns |
 | --- | --- |
-| System | devices, ROS topics, cameras, physical limits, relay/startup safety, the A1 Robot service contract, and the Operator Panel/Foxglove observability endpoints |
+| System | devices, ROS topics, cameras, physical limits, relay/startup safety, the A1 Robot service contract, and the Operator Panel, Viser, and Foxglove endpoints |
 | Teleop | leader identity/mapping and collection behavior |
 | Pose | reset targets and reset motion behavior |
 | Dataset | source/output packaging and conversion policy |
@@ -227,7 +227,7 @@ contract. Web JPEGs are never fed back into policy, recording, or collection.
 
 Collection, policy inference and video recording read the complete atomic pair.
 The native ROS 2 observability node preserves each image's source stamp when
-publishing Foxglove previews. The A1 vendor driver, trackers, safety relay and
+publishing observation previews. The A1 vendor driver, trackers, safety relay and
 robot service remain ROS 1. An isolated Noble/Jazzy container composes upstream
 `ros1_bridge` factories in the ROS 1-to-ROS 2 direction only. Its exact topic
 plan contains measured state, TF, relay status and validated display mirrors;
@@ -237,84 +237,43 @@ state/action history is not yet interpolated to camera time; migrating camera
 transport does not establish that stronger dataset contract. See
 [ROS 2 migration](ROS2.md) for the implemented boundary and validation results.
 
-Foxglove observability is a side branch of that runtime. Its only control path
-terminates at the existing Operator Session rather than at ROS command topics:
+Teleop observability runs alongside the execution runtime:
 
 ```text
 ROS 1 state/status/command topics
-  -> validating vendor telemetry adapter -> upstream one-way ros1_bridge
-  -> ROS 2 JointState mirrors + robot diagnostics + measured state + TF
-Camera Bridge raw consumer + Operator Session
-  -> native ROS 2 previews / diagnostics / workflow status / gated services
-  -> scoped ROS 2 foxglove_bridge WebSocket
-  -> Foxglove Desktop/Web
+  -> validating telemetry adapter -> one-way ROS 1 to ROS 2 bridge
+  -> standard JointState, TF, and diagnostics
+Camera Bridge IPC + private Operator Session
+  -> native ROS 2 previews, diagnostics, and sanitized workflow heartbeat
+Read-only ROS 2 telemetry
+  -> Teleop Viser / scoped Foxglove WebSocket
 
-Foxglove exact Trigger service
-  -> native ROS 2 adapter phase/run/input-revision validation
-  -> current-user Unix Operator Session
-  -> embodied-ops one-shot input gate
-  -> already-supervised collection child stdin
+Teleop Viser collection button
+  -> current-user Unix Operator Session with exact run id and input revision
+  -> embodied-ops one-shot input gate -> supervised collection child stdin
 ```
 
-The adapter never opens a camera, creates a target or host-command publisher,
-enables the relay, or rewrites a command. Invalid command-shaped messages are
-reported and omitted from the display mirrors. The bridge receives exact
-subscription, asset, and eight collection-service regexes derived from System
-config. Parameter access, client publication, client-advertised topics, and all
-other services use a no-match allowlist. Its capabilities are
-`connectionGraph`, `assets`, and `services`; it deliberately omits
-`clientPublish`. The current layout therefore has no Publish panel. The
-configured URDF and each referenced mesh are the only remotely retrievable
-assets. An ephemeral ament index resolves the vendor mesh package without
-sourcing ROS 1 libraries into Jazzy. Mirrors preserve original header stamps;
-zero stamps remain visibly zero rather than being replaced with forwarding time.
+The Viser node subscribes to display data and resolves the System URDF and its
+meshes from the mounted repository. It reorders joint feedback by configured
+names and hides stale images and robot state. It uses the same Camera Bridge
+owner as collection. The control view is loopback-only. Its buttons carry the
+run id and input revision of the gate shown in the browser. The Operator Session
+checks both before forwarding the declared action. Stop is scoped to that run.
+Reset enters the collector's tracked staged-reset path.
 
-The committed Foxglove layout is generated from System topic names, joint names,
-and the configured URDF, and static validation rejects drift. ROS master, vendor telemetry, one-way
-bridge, native observation services and Foxglove form one persistent stack rather than per-application
-sidecars. The public Camera lifecycle ensures that stack, and execution runtimes
-reuse it instead of opening a second port or ROS master. Normal execution
-shutdown preserves both Camera Bridge and observation stack so monitoring
-survives arm power and application transitions; their explicit public stop
-closes them. The standalone stack never starts the A1 driver, tracker, or relay.
-Joint feedback and TF appear only when an owning execution runtime supplies
-them. Camera panels intentionally use compressed images without invented
-calibration or frame transforms.
+The ROS 2 adapter publishes previews, diagnostics, and a sanitized workflow
+heartbeat. The independent Foxglove bridge is read-only and uses System-derived
+topic and asset grants. It denies service calls, parameters, client
+publication, and client-advertised topics. The generated Foxglove layout is
+published as **Galaxea A1 Operations** by the path-scoped workflow on `main`.
 
-The committed JSON is the A1 cloud-workspace source derived from System config;
-its panel state injects A1 topic and service names into the pinned, robot-neutral
-`Embodied Ops Collection Console`. That reusable extension and the fail-closed
-layout API client belong to `external/embodied-ops`; the A1 Runtime owns the
-concrete layout and native ROS adapter. A path-scoped GitHub Actions workflow
-validates the layout, builds and publishes the shared organization extension,
-then uses its API client to upsert the exact-name layout `Galaxea A1 Operations`
-in folder `Galaxea A1`. A unique
-workflow-run extension version makes retries and updates explicit. The API key
-exists only as a repository secret, and publication does not connect to a robot
-or ROS master. Exact-name lookup must find zero or one matching layout;
-duplicates fail closed instead of updating an ambiguous target.
-
-The A1 Runtime gives the generic Operator Panel application one private,
-current-user Unix socket. The telemetry adapter polls that socket at the
-System-owned rate, validates the generic status schema, removes child command
-argv and terminal logs, and publishes a versioned heartbeat summary on
-`/a1/ops/workflow_status`. Workflow identity, lifecycle, progress, semantic
-phase, current guarded input choices, and failure state are therefore visible
-in Foxglove while the native ROS mapping remains owned by the A1 Runtime.
-
-The same adapter advertises exactly eight `std_srvs/Trigger` services: start,
-save, save-without-reset, enable-reset-after-save, disable-reset-after-save,
-discard, reset, and stop. Start, both Save variants, both switch actions,
-discard, and reset are accepted only when
-their action id is present in the active `collect` gate and its semantic phase
-matches; the follow-up Unix request carries the exact `run_id` and
-`input_revision`, so a race or double click is rejected again by the generic
-supervisor. Stop is scoped to the exact active collection run. None of these
-services publish a target or motor command. Reset merely selects the collector's
-existing tracked reset branch, which continues to use the staged tracker and
-locked relay contract. Save-without-reset commits the episode identically to
-Save but returns directly to the next ready gate; it never suppresses a discard
-Reset.
+The A1 Runtime reuses one ROS master, one ROS 1 telemetry adapter, one one-way
+bridge and one native observation node with independently managed viewer
+containers. Teleop starts Viser automatically. The general camera workflow
+continues to start Foxglove. Ordinary execution shutdown preserves cameras and
+observability across runtime transitions. The camera stop workflow stops both
+viewers and observation services. Joint feedback appears when the owning
+runtime supplies it. The GraspGenX application owns its existing Viser viewers.
 
 The generic Operator Panel is a separate control plane. The A1 instance binds
 its System-owned endpoint on the trusted LAN; it has request-integrity tokens
@@ -332,7 +291,7 @@ or undeclared events are rejected rather than silently changing available input.
 The shared terminal reader binds each input to the displayed run and input-gate
 revision, flushes buffered input on phase changes, and consumes at most one
 command per gate. The A1 collection follower supplies its existing action bindings
-and routes terminal input through the same guarded process/session API as Foxglove.
+and routes terminal input through the same guarded process/session API as Viser.
 Its minimal adapter owns only catalog values and workflow launch contracts;
 camera health and repository-maintenance providers are independent optional
 capabilities. Progress is display-only, retained by stable id as latest state,
@@ -470,6 +429,17 @@ outputs are rejected. The System-owned normalized endpoint tolerance then
 absorbs only quantile arithmetic roundoff before the physical mapping;
 material protocol-level overshoot remains invalid. `/gripper_stroke_host` is
 the only gripper feedback source.
+
+LingBot-family deployments own `[execution.gripper_binary]`. Disabled mode
+contains only `enabled = false`. Enabled mode requires a finite normalized
+`threshold` strictly between 0 and 1. After normal action validation, the bridge
+maps gripper values above the threshold to 1 (open), and all others to 0
+(closed). System stroke limits still own the single physical conversion.
+The motion journal preserves raw model output alongside the transformed target;
+observed-history KV replay receives the executed binary gripper target.
+The first, unexecuted conditioning frame retains its original model values.
+Reset holds and IK subgoals retain their existing gripper behavior. The server
+contract includes this execution setting to reject mismatched sessions.
 
 The raw consumer applies the configured camera crop before recording or policy
 input. The minimal Web preview shows both full unoverlaid images. A valid
@@ -761,15 +731,30 @@ There is no local training-output root. First-party code must not create
 
 
 The LingBot bridge owns optional chunk-end settling under `execution.settle`.
-It gates final KV history-image capture on fresh measured joint/gripper stillness
+It gates final KV history-image capture on either a fixed hold duration or
+measured joint/gripper stillness, with fresh feedback and relay health checks,
 and obtains both images after that gate through PolicyCameraSession's timestamp
 lower bound. Earlier history and requested-action encoding retain their order
 and shape. This is deployment cadence, not an IK change or arrival guarantee;
 failures use normal fail-closed rollout cleanup.
-Diffusion2One Student deployments and their release template disable settling;
-the model result executes at the configured action rate, followed by ordinary
-history-cache synchronization and the next inference. Teacher deployments retain
-their explicit settling configuration.
+Diffusion2One Student and FlashWAM deployments and their release template keep
+the optional chunk-end wait disabled for normal inference. Debugging can enable
+fixed mode with a 0.5-second minimum hold and a 2-second timeout covering the hold
+and fresh camera capture. Camera-pair retries remain independent of this switch.
+Teacher deployments retain measured
+mode and their existing settings. Disabled mode has no inactive tuning fields;
+fixed mode has no measured-stillness thresholds. The service contract records
+the wait mode and values so incompatible sessions cannot be reused.
+
+`observations.wait_timeout_s` owns the bounded retry budget for unavailable
+camera pairs in the LingBot bridge. The same capture path is used before
+inference, between actions, and after settling. Transient absence retains the
+last guarded target and checks fresh feedback, joint limits, and relay health;
+the chunk and its KV commit pause until a valid pair arrives. System freshness
+and skew gates are unchanged, and transport/reader faults remain immediate
+errors. Settled capture also respects the original settle deadline. The timeout
+is explicit in deployments and the service handshake, with recovery events in
+the motion journal; no stale-frame substitution or camera restart is attempted.
 
 Subgoal arrival uses deployment-owned position/orientation tolerances separately
 from System numerical IK precision, while deployment-owned minimum
@@ -793,3 +778,26 @@ The TRAC-IK adapter records native candidate/norm-rejection counts. Consecutive
 same-target norm-only failures diversify the per-axis search envelope inside the
 existing per-attempt timeout; the first attempt, successes, and changed targets
 use the full envelope. Independent norm/limit/FK acceptance remains unchanged.
+
+## Conversational geometric picking
+
+`apps/graspgenx/pick_service.py` owns the local single-worker queue;
+`pick_protocol.py` binds chat-agent selections to the exact captured image and
+request. `pick_worker.py` composes existing camera capture, target preparation,
+GraspGenX inference and guarded execution. `pick_geometry.py` owns frame
+composition, sampled geometry screening and IK candidate selection;
+`pick_motion.py` adapts measured joints to the existing reset/relay control path.
+The resident queue creates no ROS publishers. Only its active worker owns motion,
+and each job stops its runtime on completion or failure. `pick_config.py` is the
+strict `grasp-pick` repository document kind. The read-only point-cloud viewer
+may display the latest job and candidate; that status file grants no commands.
+
+### Grasp demo adapter
+
+`apps/graspgenx/demo_web.py` supplies the A1 demo catalog and assets to the
+shared supervised Operator Panel server. `demo_frontend.py` owns the structured
+Codex intent/vision calls and the lifetime of one serialized pick/reset request.
+`pick_service.py` owns job serialization and worker cancellation; robot planning
+and staged motion remain in the existing GraspGenX app. The demo configuration
+is `configs/graspgenx/web/demo.toml`; camera and motion values stay in their
+existing System/pick configuration owners.

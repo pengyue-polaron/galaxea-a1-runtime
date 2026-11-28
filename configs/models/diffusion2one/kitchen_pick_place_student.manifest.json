@@ -1,0 +1,31 @@
+{
+  "files": {
+    "galaxea-a1-kitchen-pick-place/README.md": {
+      "sha256": "d4d3e770acaa3beaae855da3069939c42d81fd5ee047b48e84e4bd1db8109a1e",
+      "size": 1583
+    },
+    "galaxea-a1-kitchen-pick-place/eef.json": {
+      "sha256": "b4f7a15b0e048090f59bc4bd7a0752fe196978c3ae12348cd96b888feebf7b44",
+      "size": 16997
+    },
+    "galaxea-a1-kitchen-pick-place/lingbot_norm_stat.json": {
+      "sha256": "faab7a5221eb1b19847bce65f4a5755a08c7d20c371a60a1b7b24c01853edc76",
+      "size": 470
+    },
+    "galaxea-a1-kitchen-pick-place/transformer/config.json": {
+      "sha256": "b96b15f6804628e7c7afc51882f061a8cd01263feacafbb133574e7ca97cf3f3",
+      "size": 450
+    },
+    "galaxea-a1-kitchen-pick-place/transformer/diffusion_pytorch_model.safetensors": {
+      "sha256": "4c56899a7dfb6eb5aa8ef40e3011fb676dfeb7ae7dca604ec9c0fbccc1852f36",
+      "size": 19997351340
+    }
+  },
+  "model_id": "diffusion2one/a1_kitchen_pick_place_eef",
+  "schema_version": 1,
+  "source": {
+    "provider": "huggingface",
+    "repo_id": "SeanZheng/Distill-WAM",
+    "revision": "9e1164a3ad82e9e3b15dfb06bc981ef24b926653"
+  }
+}

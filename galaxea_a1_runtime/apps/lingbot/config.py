@@ -15,6 +15,7 @@ from galaxea_a1_runtime.apps.lingbot.config_schema import (
     LingBotActionModeConfig,
     LingBotConfig,
     LingBotExecutionConfig,
+    LingBotFixedWaitConfig,
     LingBotObservationConfig,
     LingBotPolicyServerConfig,
     LingBotRecordingConfig,
@@ -45,6 +46,7 @@ from galaxea_a1_runtime.models.backend import CodeBackendConfig, parse_code_back
 from galaxea_a1_runtime.models.config import ModelArtifactConfig, load_model_config
 from galaxea_a1_runtime.models.registry import resolve_registered_model
 from galaxea_a1_runtime.schema import LINGBOT_EEF_ACTION_CHANNEL_IDS
+from galaxea_a1_runtime.policies.binary_gripper import BinaryGripperConfig
 
 
 __all__ = ["bash_config", "load_lingbot_config"]
@@ -169,7 +171,9 @@ def load_lingbot_config(
         label="server",
     )
     require_exact_keys(
-        observations, required={"front_key", "wrist_key"}, label="observations"
+        observations,
+        required={"front_key", "wrist_key", "wait_timeout_s"},
+        label="observations",
     )
     require_exact_keys(
         execution,
@@ -180,6 +184,7 @@ def load_lingbot_config(
             "ik_solve_max_attempts",
             "ik_subgoal",
             "settle",
+            "gripper_binary",
             "execute_frames",
             "kv_observations_per_frame",
             "exec_rate",
@@ -190,20 +195,15 @@ def load_lingbot_config(
     )
     subgoal = required_table(execution, "ik_subgoal")
     settle = required_table(execution, "settle")
+    gripper_binary = required_table(execution, "gripper_binary")
     require_exact_keys(
-        settle,
-        required={
-            "enabled",
-            "min_wait_s",
-            "stable_window_s",
-            "timeout_s",
-            "joint_range_rad",
-            "gripper_range",
-        }
-        if boolean(settle, "enabled")
+        gripper_binary,
+        required={"enabled", "threshold"}
+        if boolean(gripper_binary, "enabled")
         else {"enabled"},
-        label="execution.settle",
+        label="execution.gripper_binary",
     )
+    settle_config = _parse_settle(settle)
     require_exact_keys(
         subgoal,
         required={
@@ -289,15 +289,12 @@ def load_lingbot_config(
             model_subdirectory=contract.model_subdirectory,
         ),
         execution=LingBotExecutionConfig(
-            settle=LingBotSettleConfig(
-                min_wait_s=floating(settle, "min_wait_s"),
-                stable_window_s=floating(settle, "stable_window_s"),
-                timeout_s=floating(settle, "timeout_s"),
-                joint_range_rad=floating(settle, "joint_range_rad"),
-                gripper_range=floating(settle, "gripper_range"),
+            gripper_binary=BinaryGripperConfig(
+                threshold=floating(gripper_binary, "threshold"),
             )
-            if boolean(settle, "enabled")
+            if boolean(gripper_binary, "enabled")
             else None,
+            settle=settle_config,
             execute=boolean(execution, "execute"),
             max_model_calls=integer(execution, "max_model_calls"),
             ik_replan_max_attempts=integer(execution, "ik_replan_max_attempts"),
@@ -333,6 +330,7 @@ def load_lingbot_config(
         observations=LingBotObservationConfig(
             front_key=string(observations, "front_key"),
             wrist_key=string(observations, "wrist_key"),
+            wait_timeout_s=floating(observations, "wait_timeout_s"),
         ),
         action=LingBotActionModeConfig(
             pose_mode=contract.pose_mode,
@@ -344,6 +342,33 @@ def load_lingbot_config(
     )
     validate_lingbot_config(config)
     return config
+
+
+def _parse_settle(
+    data: dict[str, Any],
+) -> LingBotSettleConfig | LingBotFixedWaitConfig | None:
+    if not boolean(data, "enabled"):
+        require_exact_keys(data, required={"enabled"}, label="execution.settle")
+        return None
+    mode = string(data, "mode")
+    if mode not in {"fixed", "measured"}:
+        raise ValueError("execution.settle.mode must be 'fixed' or 'measured'")
+    keys = {"enabled", "mode", "min_wait_s", "timeout_s"}
+    if mode == "measured":
+        keys |= {"stable_window_s", "joint_range_rad", "gripper_range"}
+    require_exact_keys(data, required=keys, label="execution.settle")
+    timing = {
+        "min_wait_s": floating(data, "min_wait_s"),
+        "timeout_s": floating(data, "timeout_s"),
+    }
+    if mode == "fixed":
+        return LingBotFixedWaitConfig(**timing)
+    return LingBotSettleConfig(
+        **timing,
+        stable_window_s=floating(data, "stable_window_s"),
+        joint_range_rad=floating(data, "joint_range_rad"),
+        gripper_range=floating(data, "gripper_range"),
+    )
 
 
 def _load_backend(
@@ -587,10 +612,14 @@ def validate_lingbot_config(config: LingBotConfig) -> None:
             "LingBot execution rate must be positive and deadband non-negative"
         )
     settle = config.execution.settle
+    if config.observations.wait_timeout_s <= 0:
+        raise ValueError("observations.wait_timeout_s must be positive")
     if settle is not None and (
-        settle.min_wait_s < 0
-        or min(settle.stable_window_s, settle.joint_range_rad, settle.gripper_range)
-        <= 0
+        settle.min_wait_s < 0 or settle.timeout_s <= settle.min_wait_s
+    ):
+        raise ValueError("Invalid execution.settle wait or timeout")
+    if isinstance(settle, LingBotSettleConfig) and (
+        min(settle.stable_window_s, settle.joint_range_rad, settle.gripper_range) <= 0
         or settle.gripper_range > 1
         or settle.timeout_s <= max(settle.min_wait_s, settle.stable_window_s)
     ):

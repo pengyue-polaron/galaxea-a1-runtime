@@ -1,0 +1,14 @@
+[model]
+schema_version = 1
+id = "diffusion2one/a1_kitchen_no_memory_teacher_nochunk_eef"
+backend = "diffusion2one_teacher"
+artifact_format = "diffusers"
+checkpoint_step = 456
+manifest = "configs/models/diffusion2one/kitchen_no_memory_teacher_nochunk.manifest.json"
+contract = "configs/models/diffusion2one/kitchen_no_memory_teacher_nochunk.contract.toml"
+
+[source]
+provider = "huggingface"
+repo_id = "SeanZheng/Distill-WAM"
+revision = "3e2c8a07715b82128416b9fea4fd3d4c6da321d2"
+revision_label = "a1-relation-and-nochunk-teacher"

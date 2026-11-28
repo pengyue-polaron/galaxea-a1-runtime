@@ -1,0 +1,39 @@
+# Distill-WAM A1 kitchen pick-and-place Flash-WAM baseline release.
+#
+# Official Flash-WAM distillation (DISTILL_MODE=flashwam, algorithm untouched)
+# from `galaxea-a1-kitchen-pick-place-teacher/`: EMA target student, 76 steps x
+# 48 = 3,648 samples — exactly the sample count of our student
+# `galaxea-a1-kitchen-pick-place/` (228 x 16), which is what makes it the
+# like-for-like baseline.
+#
+# Baseline for comparison, not our method. Same truncated pick-and-place dataset
+# and same `put the pot on the stove` catalog as the teacher, so it shares
+# configs/tasks/kitchen_pick_place/catalog.json.
+#
+#   just model-register-release configs/releases/distill_wam_a1_pick_place_flashwam_20260924.toml \
+#       --from-local models/Distill-WAM
+#
+# Ports: 1181 and 29671 are clear of every other tracked deployment
+# (1140-1144, 1150-1151, 1172-1180 and 29620, 29630, 29662-29670).
+
+[release]
+schema_version = 1
+id = "distill-wam-a1-pick-place-flashwam-20260924"
+
+[source]
+provider = "huggingface"
+repo_id = "SeanZheng/Distill-WAM"
+revision = "9e1164a3ad82e9e3b15dfb06bc981ef24b926653"
+revision_label = "a1-kitchen-pick-place-flashwam"
+
+[ports]
+server = 1181
+master = 29671
+
+[[model]]
+key = "kitchen_pick_place_flashwam_step76"
+id = "diffusion2one/a1_kitchen_pick_place_flashwam_step76_eef"
+directory = "galaxea-a1-kitchen-pick-place-flashwam-step76"
+checkpoint_step = 76
+kind = "student"
+catalog = "configs/tasks/kitchen_pick_place/catalog.json"

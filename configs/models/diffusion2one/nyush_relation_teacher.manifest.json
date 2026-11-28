@@ -1,0 +1,31 @@
+{
+  "files": {
+    "galaxea-a1-nyush-relation-teacher/README.md": {
+      "sha256": "2ef64d2409137b3bfdb39f76d9062c6cf6bb05fe45dddad28d4b0885f96f36ed",
+      "size": 1594
+    },
+    "galaxea-a1-nyush-relation-teacher/eef.json": {
+      "sha256": "2c18cc634d597150693aba9eaf348fe4e892e89e28fbf8b57b3eb336a879b0fd",
+      "size": 62762
+    },
+    "galaxea-a1-nyush-relation-teacher/lingbot_norm_stat.json": {
+      "sha256": "ced4f1597dcb76474343e1b0c896b0f775c4111d38501652e4ff98df9ea9db4b",
+      "size": 470
+    },
+    "galaxea-a1-nyush-relation-teacher/transformer/config.json": {
+      "sha256": "b96b15f6804628e7c7afc51882f061a8cd01263feacafbb133574e7ca97cf3f3",
+      "size": 450
+    },
+    "galaxea-a1-nyush-relation-teacher/transformer/diffusion_pytorch_model.safetensors": {
+      "sha256": "52c691e520a1b48484f76227b86d6491e8ec98fbd7a0761474148c87f32c6a2d",
+      "size": 19997351340
+    }
+  },
+  "model_id": "diffusion2one/a1_nyush_relation_teacher_eef",
+  "schema_version": 1,
+  "source": {
+    "provider": "huggingface",
+    "repo_id": "SeanZheng/Distill-WAM",
+    "revision": "3e2c8a07715b82128416b9fea4fd3d4c6da321d2"
+  }
+}

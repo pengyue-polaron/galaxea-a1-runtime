@@ -9,6 +9,7 @@ CONFIG_PATH=""
 MODEL_SELECTOR=""
 TASK_SELECTOR=""
 SCENE_NOTE_INPUT=""
+SCENE_NOTE_PROVIDED=false
 source "${ROOT}/scripts/runtime/a1_processes.sh"
 
 runtime_args=()
@@ -47,11 +48,12 @@ while (( $# > 0 )); do
       shift 2
       ;;
     --scene-note)
-      if [[ -n "${SCENE_NOTE_INPUT}" || -z "${2:-}" ]]; then
-        a1_fail "--scene-note requires one non-empty scene description."
+      if [[ "${SCENE_NOTE_PROVIDED}" == "true" || $# -lt 2 ]]; then
+        a1_fail '--scene-note requires one value; use "" to leave it blank.'
         exit 2
       fi
       SCENE_NOTE_INPUT="$2"
+      SCENE_NOTE_PROVIDED=true
       shift 2
       ;;
     *)
@@ -72,7 +74,7 @@ case "${1:-}" in
     fi
     ;;
   *)
-    if [[ -n "${TASK_SELECTOR}" || -n "${SCENE_NOTE_INPUT}" ]]; then
+    if [[ -n "${TASK_SELECTOR}" || "${SCENE_NOTE_PROVIDED}" == "true" ]]; then
       a1_fail "--task and --scene-note are valid only with run or batch."
       exit 2
     fi
@@ -126,7 +128,7 @@ if [[ -n "${TASK_SELECTOR}" ]]; then
       --task-id "${TASK_SELECTOR}"
   )"
 fi
-if [[ -n "${SCENE_NOTE_INPUT}" ]]; then
+if [[ "${SCENE_NOTE_PROVIDED}" == "true" ]]; then
   SCENE_NOTE="$(
     PYTHONPATH="${ROOT}:${PYTHONPATH:-}" "${PYTHON_BIN}" \
       -m galaxea_a1_runtime.apps.lingbot.operator_input \
@@ -345,7 +347,7 @@ select_task() {
 }
 
 read_scene_note() {
-  if [[ -n "${SCENE_NOTE}" ]]; then
+  if [[ "${SCENE_NOTE_PROVIDED}" == "true" ]]; then
     return
   fi
   local note
@@ -357,6 +359,7 @@ read_scene_note() {
     return 2
   fi
   SCENE_NOTE="${note}"
+  SCENE_NOTE_PROVIDED=true
 }
 
 run_bridge_foreground() {

@@ -71,8 +71,8 @@ urdf = "third_party/A1_SDK/install/share/mobiman/urdf/A1/urdf/A1_URDF_0607_0028.
 base_link = "base_link"
 tip_link = "arm_seg6"
 timeout_s = 0.1
-# Operator-approved 2026-09-22; replayed against the kitchen IK failure.
-position_tolerance_m = 0.02
+# Operator-requested 2026-11-05: maximum IK position error is 10 mm.
+position_tolerance_m = 0.01
 orientation_tolerance_rad = 0.05
 max_solution_delta_rad = 1.70
 
@@ -93,7 +93,10 @@ height = 480
 fps = 30
 require_usb3 = false
 # Depth requires depth_width, depth_height, and align_depth_to_color.
-depth = false
+depth = true
+depth_width = 640
+depth_height = 480
+align_depth_to_color = true
 # Manual exposure/gain and white_balance require auto=false.
 auto_exposure = true
 auto_white_balance = true
@@ -133,6 +136,8 @@ shutdown_timeout_s = 5.0
 enabled = true
 bind = "0.0.0.0"
 port = 8766
+viser_bind = "127.0.0.1"
+viser_port = 8767
 image_rate_hz = 8.0
 jpeg_quality = 75
 diagnostics_rate_hz = 5.0
@@ -159,13 +164,3 @@ diagnostics = "/a1/diagnostics"
 bind = "0.0.0.0"
 port = 8765
 control_enabled = true
-
-[operator_panel.services]
-start = "/a1/ops/collection/start"
-save = "/a1/ops/collection/save"
-save_without_reset = "/a1/ops/collection/save_without_reset"
-enable_reset_after_save = "/a1/ops/collection/reset_after_save/enable"
-disable_reset_after_save = "/a1/ops/collection/reset_after_save/disable"
-discard = "/a1/ops/collection/discard"
-reset = "/a1/ops/collection/reset"
-stop = "/a1/ops/collection/stop"

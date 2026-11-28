@@ -102,7 +102,7 @@ def build_a1_workflow_launch(
         )
         task_id = _text(values, "task")
         config.task_catalog.task(task_id)
-        scene_note = validate_scene_note(_text(values, "scene_note"))
+        scene_note = validate_scene_note(values.get("scene_note", ""))
         command = [
             str(root / "scripts/apps/lingbot/a1_lingbot_runtime.sh"),
             "--config",
@@ -131,7 +131,7 @@ def build_a1_workflow_launch(
             repo_root=root,
             model_selector=model,
         )
-        scene_note = validate_scene_note(_text(values, "scene_note"))
+        scene_note = validate_scene_note(values.get("scene_note", ""))
         resume = values.get("resume", False)
         if not isinstance(resume, bool):
             raise ValueError("resume must be a boolean")

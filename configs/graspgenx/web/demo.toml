@@ -1,0 +1,7 @@
+[demo]
+pick_config = "configs/graspgenx/agentview.toml"
+codex_executable = "/home/galaxea/.nvm/versions/node/v24.15.0/bin/codex"
+agent_timeout_s = 120.0
+pointcloud_port = 8082
+grasp_port = 8083
+fast_targets = ["香蕉", "芒果", "汉堡", "黑色把手"]

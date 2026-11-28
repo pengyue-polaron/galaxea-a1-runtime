@@ -20,7 +20,7 @@ DIAGNOSTIC_OK = 0
 DIAGNOSTIC_WARN = 1
 DIAGNOSTIC_ERROR = 2
 NO_MATCH_ALLOWLIST = ("^$",)
-BASE_FOXGLOVE_CAPABILITIES = ("connectionGraph", "assets")
+FOXGLOVE_CAPABILITIES = ("connectionGraph", "assets")
 
 
 @dataclass(frozen=True)
@@ -30,13 +30,6 @@ class DiagnosticFinding:
     message: str
     values: tuple[tuple[str, str], ...] = ()
     hardware_id: str = "galaxea-a1"
-
-
-@dataclass(frozen=True)
-class CollectionServiceBinding:
-    service_name: str
-    action_id: str
-    expected_phase: str
 
 
 def freshness_age_s(observed_at_s: float, *, now_s: float) -> float:
@@ -65,61 +58,13 @@ def foxglove_topic_whitelist(system: SystemConfig) -> tuple[str, ...]:
     return tuple(f"^{re.escape(topic)}$" for topic in sorted(topics))
 
 
-def foxglove_service_whitelist(system: SystemConfig) -> tuple[str, ...]:
-    """Return the exact service patterns granted to the Foxglove connection."""
-
-    if not system.operator_panel.control_enabled:
-        return NO_MATCH_ALLOWLIST
-    return tuple(
-        f"^{re.escape(service)}$"
-        for service in sorted(system.operator_panel.services.__dict__.values())
-    )
-
-
-def foxglove_capabilities(system: SystemConfig) -> tuple[str, ...]:
-    """Return bridge capabilities without granting client topic publication."""
-
-    if system.operator_panel.control_enabled:
-        return (*BASE_FOXGLOVE_CAPABILITIES, "services")
-    return BASE_FOXGLOVE_CAPABILITIES
-
-
-def collection_action_service_bindings(
-    system: SystemConfig,
-) -> tuple[CollectionServiceBinding, ...]:
-    """Map each configured episode service to its semantic one-shot input gate."""
-
-    services = system.operator_panel.services
-    return (
-        CollectionServiceBinding(services.start, "start", "ready"),
-        CollectionServiceBinding(services.save, "save", "recording"),
-        CollectionServiceBinding(
-            services.save_without_reset,
-            "save_without_reset",
-            "recording",
-        ),
-        CollectionServiceBinding(
-            services.enable_reset_after_save,
-            "enable_reset_after_save",
-            "ready",
-        ),
-        CollectionServiceBinding(
-            services.disable_reset_after_save,
-            "disable_reset_after_save",
-            "ready",
-        ),
-        CollectionServiceBinding(services.discard, "discard", "recording"),
-        CollectionServiceBinding(services.reset, "reset", "ready"),
-    )
-
-
 def foxglove_asset_uri_allowlist(system: SystemConfig) -> tuple[str, ...]:
     """Allow only the configured URDF and the assets it references."""
 
-    return tuple(f"^{re.escape(uri)}$" for uri in foxglove_asset_uris(system))
+    return tuple(f"^{re.escape(uri)}$" for uri in observation_asset_uris(system))
 
 
-def foxglove_asset_uris(system: SystemConfig) -> tuple[str, ...]:
+def observation_asset_uris(system: SystemConfig) -> tuple[str, ...]:
     """Return the exact configured URDF and mesh package URIs."""
 
     urdf_path = system.eef_ik.urdf.resolve()

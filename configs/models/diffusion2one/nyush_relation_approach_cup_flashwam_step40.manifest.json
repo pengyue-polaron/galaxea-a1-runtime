@@ -1,0 +1,31 @@
+{
+  "files": {
+    "galaxea-a1-nyush-relation-approach-cup-flashwam-step40/README.md": {
+      "sha256": "7a8c50461cad6bb9e02cfa24280771f7190c351b29f3e6c6525a58d01acf9dbf",
+      "size": 1417
+    },
+    "galaxea-a1-nyush-relation-approach-cup-flashwam-step40/eef.json": {
+      "sha256": "2c18cc634d597150693aba9eaf348fe4e892e89e28fbf8b57b3eb336a879b0fd",
+      "size": 62762
+    },
+    "galaxea-a1-nyush-relation-approach-cup-flashwam-step40/lingbot_norm_stat.json": {
+      "sha256": "ced4f1597dcb76474343e1b0c896b0f775c4111d38501652e4ff98df9ea9db4b",
+      "size": 470
+    },
+    "galaxea-a1-nyush-relation-approach-cup-flashwam-step40/transformer/config.json": {
+      "sha256": "b96b15f6804628e7c7afc51882f061a8cd01263feacafbb133574e7ca97cf3f3",
+      "size": 450
+    },
+    "galaxea-a1-nyush-relation-approach-cup-flashwam-step40/transformer/diffusion_pytorch_model.safetensors": {
+      "sha256": "a2d49a3e7f59458c066430bcf211c2c1bae966aa33ac816190087b653df84df1",
+      "size": 19997351340
+    }
+  },
+  "model_id": "diffusion2one/a1_nyush_relation_approach_cup_flashwam_step40_eef",
+  "schema_version": 1,
+  "source": {
+    "provider": "huggingface",
+    "repo_id": "SeanZheng/Distill-WAM",
+    "revision": "9e1164a3ad82e9e3b15dfb06bc981ef24b926653"
+  }
+}

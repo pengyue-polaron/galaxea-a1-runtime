@@ -1,0 +1,31 @@
+{
+  "files": {
+    "galaxea-a1-nyush-relation-approach-hamburger-teacher/README.md": {
+      "sha256": "907bcd8d0960c1be0dd0ff5903a715972d9d540820b81d146dab602fdcee9365",
+      "size": 1167
+    },
+    "galaxea-a1-nyush-relation-approach-hamburger-teacher/eef.json": {
+      "sha256": "2c18cc634d597150693aba9eaf348fe4e892e89e28fbf8b57b3eb336a879b0fd",
+      "size": 62762
+    },
+    "galaxea-a1-nyush-relation-approach-hamburger-teacher/lingbot_norm_stat.json": {
+      "sha256": "ced4f1597dcb76474343e1b0c896b0f775c4111d38501652e4ff98df9ea9db4b",
+      "size": 470
+    },
+    "galaxea-a1-nyush-relation-approach-hamburger-teacher/transformer/config.json": {
+      "sha256": "b96b15f6804628e7c7afc51882f061a8cd01263feacafbb133574e7ca97cf3f3",
+      "size": 450
+    },
+    "galaxea-a1-nyush-relation-approach-hamburger-teacher/transformer/diffusion_pytorch_model.safetensors": {
+      "sha256": "90f6aa31ce7bbc09efe3bdc3228f9b21e0781c2a7c9b4300564a3306530b2d16",
+      "size": 19997351340
+    }
+  },
+  "model_id": "diffusion2one/a1_nyush_relation_approach_hamburger_teacher_eef",
+  "schema_version": 1,
+  "source": {
+    "provider": "huggingface",
+    "repo_id": "SeanZheng/Distill-WAM",
+    "revision": "9e1164a3ad82e9e3b15dfb06bc981ef24b926653"
+  }
+}

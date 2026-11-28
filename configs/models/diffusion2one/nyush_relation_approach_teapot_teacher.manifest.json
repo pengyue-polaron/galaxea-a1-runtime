@@ -1,0 +1,31 @@
+{
+  "files": {
+    "galaxea-a1-nyush-relation-approach-teapot-teacher/README.md": {
+      "sha256": "b3551fe109d2d2141f9f09d93a88149bd05a7b3490e77a37fad4795cc2706efd",
+      "size": 1155
+    },
+    "galaxea-a1-nyush-relation-approach-teapot-teacher/eef.json": {
+      "sha256": "2c18cc634d597150693aba9eaf348fe4e892e89e28fbf8b57b3eb336a879b0fd",
+      "size": 62762
+    },
+    "galaxea-a1-nyush-relation-approach-teapot-teacher/lingbot_norm_stat.json": {
+      "sha256": "ced4f1597dcb76474343e1b0c896b0f775c4111d38501652e4ff98df9ea9db4b",
+      "size": 470
+    },
+    "galaxea-a1-nyush-relation-approach-teapot-teacher/transformer/config.json": {
+      "sha256": "b96b15f6804628e7c7afc51882f061a8cd01263feacafbb133574e7ca97cf3f3",
+      "size": 450
+    },
+    "galaxea-a1-nyush-relation-approach-teapot-teacher/transformer/diffusion_pytorch_model.safetensors": {
+      "sha256": "8257bd7f819c83ff11eb25650e1e91f8e549178d8a319119247fcad16182d208",
+      "size": 19997351340
+    }
+  },
+  "model_id": "diffusion2one/a1_nyush_relation_approach_teapot_teacher_eef",
+  "schema_version": 1,
+  "source": {
+    "provider": "huggingface",
+    "repo_id": "SeanZheng/Distill-WAM",
+    "revision": "9e1164a3ad82e9e3b15dfb06bc981ef24b926653"
+  }
+}

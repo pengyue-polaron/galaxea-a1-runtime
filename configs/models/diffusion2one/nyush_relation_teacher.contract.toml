@@ -1,0 +1,17 @@
+[lingbot]
+vendor_config = "galaxea_deploy"
+pose_mode = "episode-relative"
+frame_chunk_size = 4
+action_per_frame = 4
+model_action_dim = 30
+action_channel_ids = [0, 1, 2, 3, 4, 5, 6, 28]
+
+[normalization]
+method = "quantiles"
+gripper_latent_reject_limit = 1.5
+q01_source = [-0.009920889511704445, -0.2811633023619652, -0.14935794472694397, -0.13945214450359344, -0.12064539894461632, -0.11070928439497948, 0.755806097984314, 0.0531192272901535]
+q99_source = [0.4581281143426896, 0.09143948964774616, 0.23990689590573314, 0.30121618926525123, 0.6139286923408509, 0.2442081540822989, 0.9999809265136719, 0.9051401370763799]
+
+[components]
+base_model = "configs/models/diffusion2one/foundation.toml"
+model_subdirectory = "galaxea-a1-nyush-relation-teacher"

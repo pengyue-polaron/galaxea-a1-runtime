@@ -1,0 +1,26 @@
+# Auto-registered by .bench/hf-watch.py for a newly published checkpoint.
+#
+#   just model-register-release configs/releases/distill_wam_a1_nyush_relation_approach_hamburger_auto.toml \
+#       --from-local models/Distill-WAM
+
+[release]
+schema_version = 1
+id = "distill-wam-a1-nyush-relation-approach-hamburger-auto"
+
+[source]
+provider = "huggingface"
+repo_id = "SeanZheng/Distill-WAM"
+revision = "0798d032af815b7c1bd49a56730a832624faf229"
+revision_label = "auto-nyush_relation_approach_hamburger"
+
+[ports]
+server = 1173
+master = 29663
+
+[[model]]
+key = "nyush_relation_approach_hamburger"
+id = "diffusion2one/a1_nyush_relation_approach_hamburger_eef"
+directory = "galaxea-a1-nyush-relation-approach-hamburger"
+checkpoint_step = 119
+kind = "student"
+catalog = "configs/tasks/relation/catalog.json"

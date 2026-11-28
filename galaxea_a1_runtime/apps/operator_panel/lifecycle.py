@@ -1,4 +1,4 @@
-"""Shared lifecycle for terminal, Web, and Foxglove workflow surfaces."""
+"""Shared lifecycle for terminal, Web, and Viser workflow surfaces."""
 
 from __future__ import annotations
 
@@ -98,7 +98,7 @@ def _run_owned_collection(
     try:
         session.start()
         status = application.start({"workflow": "collect", "values": values})
-        success("Collection Operator Session ready for Foxglove control.")
+        success("Collection Operator Session ready for Viser control.")
         return _follow_workflow(
             application.workflow.snapshot,
             lambda run_id: application.workflow.stop(run_id=run_id),
@@ -137,15 +137,14 @@ def _follow_workflow(
     )
     if cli_mode:
         info(
-            "CLI mode: terminal and Foxglove share guarded controls; "
+            "CLI mode: terminal and Viser share guarded controls; "
             "Ctrl+C stops the session."
         )
         if not sys.stdin.isatty():
-            info("stdin is not a TTY; terminal input stays disabled, use Foxglove.")
+            info("stdin is not a TTY; terminal input stays disabled, use Viser.")
     else:
         info(
-            "Foxglove control mode: operate the episode gates in the Collection "
-            "Console; terminal input is ignored and Ctrl+C stops the session."
+            "Viser control mode: operate the episode gates in the Teleop view; terminal input is ignored and Ctrl+C stops the session."
         )
     try:
         while True:

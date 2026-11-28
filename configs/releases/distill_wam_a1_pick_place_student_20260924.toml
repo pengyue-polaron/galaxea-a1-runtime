@@ -1,0 +1,41 @@
+# Distill-WAM A1 kitchen pick-and-place student release.
+#
+# Our single-pass student: video 1 step + action 1 step, no CFG, EMA weights at
+# step 228 (228 x 16 = 3,648 samples ~= 73 epochs), action-aware Stage-2
+# distillation from `galaxea-a1-kitchen-pick-place-teacher/`.
+#
+# Kept in its own plan rather than appended to
+# distill_wam_a1_pick_place_20260924.toml so that plan stays a faithful record
+# of the teacher registration that already ran.
+#
+# Same truncated pick-and-place dataset and same `put the pot on the stove`
+# catalog as the teacher and the Flash-WAM baseline, so the three are directly
+# comparable: 228 x 16 (ours) == 76 x 48 (Flash-WAM).
+#
+#   just model-register-release configs/releases/distill_wam_a1_pick_place_student_20260924.toml \
+#       --from-local models/Distill-WAM
+#
+# Ports: 1182 and 29672 are clear of every other tracked deployment
+# (1140-1144, 1150-1151, 1172-1181 and 29620, 29630, 29662-29671).
+
+[release]
+schema_version = 1
+id = "distill-wam-a1-pick-place-student-20260924"
+
+[source]
+provider = "huggingface"
+repo_id = "SeanZheng/Distill-WAM"
+revision = "9e1164a3ad82e9e3b15dfb06bc981ef24b926653"
+revision_label = "a1-kitchen-pick-place-student"
+
+[ports]
+server = 1182
+master = 29672
+
+[[model]]
+key = "kitchen_pick_place_student"
+id = "diffusion2one/a1_kitchen_pick_place_eef"
+directory = "galaxea-a1-kitchen-pick-place"
+checkpoint_step = 228
+kind = "student"
+catalog = "configs/tasks/kitchen_pick_place/catalog.json"

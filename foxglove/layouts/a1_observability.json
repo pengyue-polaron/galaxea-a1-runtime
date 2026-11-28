@@ -310,21 +310,6 @@
       "showFullMessageForDiff": false,
       "topicPath": "/a1/ops/workflow_status"
     },
-    "embodied-ops-collection-console.Collection Console!controls": {
-      "schemaVersion": 1,
-      "statusTopic": "/a1/ops/workflow_status",
-      "services": {
-        "start": "/a1/ops/collection/start",
-        "save": "/a1/ops/collection/save",
-        "save_without_reset": "/a1/ops/collection/save_without_reset",
-        "enable_reset_after_save": "/a1/ops/collection/reset_after_save/enable",
-        "disable_reset_after_save": "/a1/ops/collection/reset_after_save/disable",
-        "discard": "/a1/ops/collection/discard",
-        "reset": "/a1/ops/collection/reset",
-        "stop": "/a1/ops/collection/stop"
-      },
-      "staleAfterMs": 3000
-    },
     "RosOut!logs": {
       "searchTerms": [],
       "minLogLevel": 1
@@ -361,12 +346,7 @@
               "first": "Image!front",
               "second": "Image!wrist"
             },
-            "second": {
-              "direction": "column",
-              "splitPercentage": 50,
-              "first": "embodied-ops-collection-console.Collection Console!controls",
-              "second": "Tab!overview-details"
-            }
+            "second": "Tab!overview-details"
           }
         },
         {

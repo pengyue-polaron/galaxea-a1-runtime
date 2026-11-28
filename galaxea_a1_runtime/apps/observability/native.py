@@ -12,12 +12,7 @@ from builtin_interfaces.msg import Time
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
 from sensor_msgs.msg import CompressedImage
 from std_msgs.msg import String
-from std_srvs.srv import Trigger
-from embodied_ops.foxglove import (
-    foxglove_workflow_status,
-    prepare_collection_action,
-    prepare_collection_stop,
-)
+from embodied_ops.foxglove import foxglove_workflow_status
 from galaxea_a1_runtime.configuration.system import load_system_config, SystemConfig
 from galaxea_a1_runtime.runtime.operator_session import (
     OperatorSessionClient,
@@ -31,7 +26,6 @@ from galaxea_a1_runtime.observability import (
     DIAGNOSTIC_ERROR,
     camera_diagnostic,
     operator_panel_diagnostic,
-    collection_action_service_bindings,
 )
 
 
@@ -50,7 +44,6 @@ class ObservabilityNode(Node):
         self._operator_session = OperatorSessionClient(
             timeout_s=system.observability.operator_session_timeout_s
         )
-        self._operator_services = []
         self._legacy_status = []
         self._legacy_received_at = 0.0
         topics = system.observability.topics
@@ -70,8 +63,6 @@ class ObservabilityNode(Node):
         self.create_subscription(
             DiagnosticArray, LEGACY_DIAGNOSTICS_TOPIC, self._legacy_cb, 1
         )
-        if system.operator_panel.control_enabled:
-            self._advertise_operator_services()
         observation = system.observability
         self.create_timer(
             1.0 / observation.image_rate_hz,
@@ -231,54 +222,6 @@ class ObservabilityNode(Node):
         )
         self._operator_telemetry = normalized
         self._workflow_status_pub.publish(String(data=payload))
-
-    def _advertise_operator_services(self) -> None:
-        services = self.system.operator_panel.services
-        for binding in collection_action_service_bindings(self.system):
-            self._operator_services.append(
-                self.create_service(
-                    Trigger,
-                    binding.service_name,
-                    self._operator_action_handler(
-                        binding.action_id, binding.expected_phase
-                    ),
-                )
-            )
-        self._operator_services.append(
-            self.create_service(Trigger, services.stop, self._operator_stop_handler)
-        )
-
-    def _operator_action_handler(self, action_id: str, expected_phase: str):
-        def handle(_request, _response) -> Trigger.Response:
-            try:
-                action = prepare_collection_action(
-                    self._operator_session.status(),
-                    action_id=action_id,
-                    expected_phase=expected_phase,
-                )
-                self._operator_session.input(
-                    action.action_id,
-                    run_id=action.run_id,
-                    input_revision=action.input_revision,
-                )
-            except (OperatorSessionUnavailable, RuntimeError, ValueError) as exc:
-                return Trigger.Response(success=False, message=str(exc))
-            return Trigger.Response(
-                success=True,
-                message=f"accepted {action_id} for run {action.run_id}",
-            )
-
-        return handle
-
-    def _operator_stop_handler(self, _request, _response) -> Trigger.Response:
-        try:
-            run_id = prepare_collection_stop(self._operator_session.status())
-            self._operator_session.stop(run_id=run_id)
-        except (OperatorSessionUnavailable, RuntimeError, ValueError) as exc:
-            return Trigger.Response(success=False, message=str(exc))
-        return Trigger.Response(
-            success=True, message=f"stopping collection run {run_id}"
-        )
 
 
 def _compressed_image(image, *, stamp, jpeg_quality: int) -> CompressedImage:

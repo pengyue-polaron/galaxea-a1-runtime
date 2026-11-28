@@ -67,7 +67,7 @@ start_services() {
   a1_wait_topic "${RELAY_CONTAINER}" "${RELAY_STATUS_TOPIC}"
 
   a1_step "4/4 Starting scoped Foxglove observability"
-  a1_start_observability "${OBSERVABILITY_CONTAINER}" "${FOXGLOVE_CONTAINER}"
+  a1_start_observability
 
   a1_success "Joint runtime services ready; relay remains LOCKED"
   startup_complete=1

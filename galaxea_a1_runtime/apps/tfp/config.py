@@ -229,7 +229,7 @@ def validate_tfp_config(config: TFPConfig) -> None:
         raise ValueError("TFP observation keys do not match the training contract")
     shapes = tuple(
         (camera.height, camera.width, camera.channels)
-        for camera in camera_specs_from_system(config.system)
+        for camera in camera_specs_from_system(config.system, include_depth=False)
     )
     if shapes != ((480, 480, 3), (480, 640, 3)):
         raise ValueError(f"TFP camera shapes differ from training: {shapes}")

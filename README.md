@@ -32,8 +32,7 @@ are kept in independent packages.
 - Operate collection, dataset inspection/export, evaluation, resets, cameras,
   and tracked batch plans from a compact shadcn/ui control panel.
 - Inspect cameras, named joint/gripper signals, diagnostics, ROS logs, TF, and
-  the configured URDF through a persistent scoped Foxglove workspace whose
-  canonical organization layout is published automatically from `main`.
+  the configured URDF through Teleop Viser or the read-only Foxglove workspace.
 
 ## Supported baseline
 
@@ -65,68 +64,33 @@ just check
 follow the acceptance and workspace checks in the
 [Runbook](docs/RUNBOOK.md).
 
-## Persistent Foxglove observability
+## Teleop Viser
 
-```bash
-just cameras start
-```
-
-That command ensures the paired-camera service and the shared observation
-stack. Connect Foxglove to `ws://<runtime-host>:8766` and select the organization
-layout **Galaxea A1 Operations**. The layout presents both camera streams,
-diagnostics, measured and commanded joint/gripper plots, ROS logs, sanitized
-Embodied Ops workflow status, the **Embodied Ops Collection Console**, and a 3D
-panel backed by the configured URDF and TF tree. The English-only collection
-console is intentionally limited to one status and five controls; the 3D view
-shares a compact tab with diagnostics and is hidden by default.
-
-The 3D panel is analogous to RViz's RobotModel plus TF view: while an execution
-runtime owns the arm and publishes measured joint feedback, the rendered model
-follows the reported physical pose. With the arm powered off, camera monitoring
-continues and unavailable robot signals remain explicitly absent rather than
-being simulated.
-
-The observation stack survives ordinary `just stop` transitions so it remains
-available between applications and across arm power cycles. `just cameras stop`
-is the explicit shutdown for both cameras and the observation stack. With the
-arm off, the camera panels remain usable and robot signals are reported as
-missing; collection buttons remain disabled until a terminal opens a validated
-collection session.
-
-Start a session by selecting only its experiment and exact prompt in the
-terminal, then leave that command running:
+Build the Jazzy observation image and bridge with `just ros2-setup` on a new
+checkout. `just teleop-test` and `just collect` open the Teleop view at
+`http://127.0.0.1:8767`. It shows both camera streams, the A1 model driven by
+measured joint feedback, joint and gripper plots, diagnostics, and ROS 2 logs.
 
 ```bash
 just collect <experiment> "<exact prompt>"
 ```
 
-The command only starts the backend; episode decisions come from the Foxglove
-Collection Console, which shows the live phase (`Ready`, `Preparing`,
-`Recording`, `Saving`, `Discarding`, `Resetting`, `Completed`, or an explicit
-unavailable/error state) and drives the same one-shot input gate. Reset,
-discard, and session stop require confirmation. Use
-`just collect-cli <experiment> "<exact prompt>"` when the terminal should accept
-the episode keys instead; the terminal otherwise shows the child log only.
+Keep the collection terminal open and use the Viser **Collection** controls.
+`just collect-cli <experiment> "<exact prompt>"` enables the terminal keys.
+`just viser status` reports the viewer state. See the
+[Runbook](docs/RUNBOOK.md#persistent-observation-and-teleop-viser) for remote
+access and standalone viewing.
 
-The trusted-LAN bridge exposes only the eight exact collection `Trigger`
-services generated from System config. It still denies client topic
-publication, parameters, client-advertised topics, and every other ROS service.
-Each action is checked against the active collection run, semantic phase, and
-one-shot input revision before it reaches the supervised child process.
-
-[`foxglove/layouts/a1_observability.json`](foxglove/layouts/a1_observability.json)
-is generated from System config and contains the A1 topic/service state for the
-pinned, robot-neutral **Embodied Ops Collection Console**. A GitHub Actions
-workflow builds that extension from `external/embodied-ops`, publishes it to the
-organization, then upserts the **Galaxea A1 Operations** layout whenever relevant
-files land on `main`. Organization members therefore receive the panel
-automatically and do not need to import a fresh JSON file.
+For general read-only monitoring, `just cameras start` brings up cameras and
+the Foxglove endpoint at `ws://<runtime-host>:8766`. Select the organization
+layout **Galaxea A1 Operations**. Ordinary `just stop` preserves the camera
+and observation processes. `just cameras stop` closes them.
 
 ## Package boundaries
 
 | Repository | Responsibility |
 | --- | --- |
-| [embodied-ops](https://github.com/pengyue-polaron/embodied-ops) | Hardware-independent workflow, versioned operator status, shared Foxglove Collection Console/layout publication, artifact, and LeRobot format mechanics |
+| [embodied-ops](https://github.com/pengyue-polaron/embodied-ops) | Hardware-independent workflow, versioned operator status, Foxglove layout publication, artifact, and LeRobot format mechanics |
 | [lerobot-robot-galaxea-a1](https://github.com/pengyue-polaron/lerobot-robot-galaxea-a1) | Auto-discovered LeRobot `Robot` client for the A1 Runtime |
 | [lerobot-teleoperator-galaxea-a1-so-leader](https://github.com/pengyue-polaron/lerobot-teleoperator-galaxea-a1-so-leader) | Auto-discovered LeRobot `Teleoperator` for the modified SO-101 leader |
 

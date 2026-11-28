@@ -24,7 +24,7 @@ camera_command() {
 }
 
 observability_command() {
-  A1_SYSTEM_CONFIG_PATH="${CONFIG_PATH}" "${OBSERVABILITY_RUNTIME}" "$@"
+  A1_SYSTEM_CONFIG_PATH="${CONFIG_PATH}" "${OBSERVABILITY_RUNTIME}" foxglove "$@"
 }
 
 start_monitoring() {
@@ -46,7 +46,7 @@ start_monitoring() {
 
 stop_monitoring() {
   local result=0
-  observability_command stop || result=$?
+  observability_command stop-all || result=$?
   camera_command stop || result=$?
   return "${result}"
 }

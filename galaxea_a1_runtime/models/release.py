@@ -35,20 +35,25 @@ class ReleaseKind:
 
 
 RELEASE_KINDS: dict[str, ReleaseKind] = {
+    # Templates are skeletons: only the model config path, task catalog,
+    # deployment id, ports, recording root, model subdirectory, and q01/q99 are
+    # substituted, so any same-kind model of the same backend serves. These
+    # point at the relation family because the original fruit-blocks templates
+    # were removed with that family on 2026-09-24.
     "student": ReleaseKind(
         name="student",
         backend_id="diffusion2one",
-        deployment_template="configs/deployments/diffusion2one/fruit_blocks_eef.toml",
-        contract_template="configs/models/diffusion2one/fruit_blocks_eef.contract.toml",
+        deployment_template="configs/deployments/diffusion2one/nyush_relation_student.toml",
+        contract_template="configs/models/diffusion2one/nyush_relation_student.contract.toml",
     ),
     "teacher": ReleaseKind(
         name="teacher",
         backend_id="diffusion2one_teacher",
         deployment_template=(
-            "configs/deployments/diffusion2one/fruit_blocks_teacher_eef.toml"
+            "configs/deployments/diffusion2one/nyush_relation_teacher.toml"
         ),
         contract_template=(
-            "configs/models/diffusion2one/fruit_blocks_teacher_eef.contract.toml"
+            "configs/models/diffusion2one/nyush_relation_teacher.contract.toml"
         ),
     ),
 }

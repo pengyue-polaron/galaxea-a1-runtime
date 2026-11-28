@@ -30,7 +30,7 @@ check:
     find {{repo}}/scripts -type f -name '*.sh' -print0 | xargs -0 -r -n1 bash -n
     {{vpy}} -m ruff check {{repo}}/galaxea_a1_runtime {{repo}}/scripts
     {{vpy}} -m ruff format --check {{repo}}/galaxea_a1_runtime {{repo}}/scripts
-    just foxglove-extension-check
+    {{vpy}} {{repo}}/scripts/runtime/render_foxglove_layout.py --check
 
 # List tracked operator configurations.
 configs:
@@ -59,12 +59,6 @@ panel:
 # Render the tracked A1 Foxglove layout from System config.
 foxglove-layout:
     {{vpy}} {{repo}}/scripts/runtime/render_foxglove_layout.py
-
-# Compile and lint the pinned shared Foxglove collection console.
-foxglove-extension-check:
-    npm --prefix {{repo}}/external/embodied-ops/foxglove/collection-console ci
-    npm --prefix {{repo}}/external/embodied-ops/foxglove/collection-console run build
-    npm --prefix {{repo}}/external/embodied-ops/foxglove/collection-console run lint
 
 ros-python-check:
     #!/usr/bin/env bash
@@ -137,15 +131,19 @@ camera-check *args:
 cameras action="start":
     scripts/apps/cameras/a1_camera_observability_runtime.sh "{{action}}"
 
-# Start Foxglove telemetry and scoped operator services without the A1 driver/relay.
+# Start the read-only Foxglove bridge without the A1 driver or relay.
 foxglove action="start":
-    scripts/runtime/a1_observability_runtime.sh "{{action}}"
+    scripts/runtime/a1_observability_runtime.sh foxglove "{{action}}"
+
+# Manage the Teleop Viser view without starting the A1 driver or relay.
+viser action="start":
+    scripts/runtime/a1_observability_runtime.sh viser "{{action}}"
 
 eef-test: trac-ik-check
     scripts/runtime/a1_joint_runtime.sh services
     scripts/runtime/a1_joint_runtime.sh eef-nudge --execute
 
-# Reset and collect episodes into one experiment. Foxglove controls the gates.
+# Reset and collect episodes into one experiment. Viser controls the gates.
 collect experiment task:
     {{vpy}} -m galaxea_a1_runtime.cli collect \
         --repo-root "{{repo}}" --task "{{task}}" "{{experiment}}"
@@ -231,6 +229,10 @@ diffusion2one-teacher action="server" *args:
 inference *args:
     {{vpy}} -m galaxea_a1_runtime.cli inference --repo-root "{{repo}}" {{args}}
 
+# Print copyable Model ID / Task ID commands for ready inference targets; starts nothing.
+infer-list:
+    {{vpy}} -m galaxea_a1_runtime.cli inference --repo-root "{{repo}}" --json | jq -r '.[] | select(.ready and .artifact_state == "ready") | .model.id as $model | .catalog.tasks[] | "just inference \($model) --task \(.id)"'
+
 tfp-verify:
     scripts/apps/tfp/a1_tfp_runtime.sh verify
 
@@ -283,3 +285,21 @@ export-v21 experiment *args:
     {{vpy}} -m galaxea_a1_runtime.cli dataset export-v21 \
         --repo-root "{{repo}}" \
         "{{experiment}}" {{args}}
+
+# Resident GraspGenX controller; chat agent supplies the fresh target box.
+grasp-service:
+    {{vpy}} -m galaxea_a1_runtime.apps.graspgenx.pick_service --config configs/graspgenx/agentview.toml serve
+
+grasp target:
+    {{vpy}} -m galaxea_a1_runtime.apps.graspgenx.pick_service --config configs/graspgenx/agentview.toml pick {{quote(target)}}
+
+grasp-status:
+    {{vpy}} -m galaxea_a1_runtime.apps.graspgenx.pick_service --config configs/graspgenx/agentview.toml status
+
+# Trusted-LAN AI chat demo, real camera/point cloud and guarded robot workflows.
+grasp-demo:
+    {{vpy}} -m galaxea_a1_runtime.apps.graspgenx.demo_web --config configs/graspgenx/web/demo.toml
+
+# One-command reset, serialized with all pick requests.
+grasp-reset:
+    {{vpy}} -m galaxea_a1_runtime.apps.graspgenx.pick_service --config configs/graspgenx/agentview.toml reset

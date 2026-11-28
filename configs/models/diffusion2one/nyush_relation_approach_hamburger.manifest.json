@@ -1,0 +1,31 @@
+{
+  "files": {
+    "galaxea-a1-nyush-relation-approach-hamburger/README.md": {
+      "sha256": "37ac79fd719ab0f2fe5c489082e88dcc4dba0576c7ab96deab77d29659e54b4a",
+      "size": 1233
+    },
+    "galaxea-a1-nyush-relation-approach-hamburger/eef.json": {
+      "sha256": "2c18cc634d597150693aba9eaf348fe4e892e89e28fbf8b57b3eb336a879b0fd",
+      "size": 62762
+    },
+    "galaxea-a1-nyush-relation-approach-hamburger/lingbot_norm_stat.json": {
+      "sha256": "ced4f1597dcb76474343e1b0c896b0f775c4111d38501652e4ff98df9ea9db4b",
+      "size": 470
+    },
+    "galaxea-a1-nyush-relation-approach-hamburger/transformer/config.json": {
+      "sha256": "b96b15f6804628e7c7afc51882f061a8cd01263feacafbb133574e7ca97cf3f3",
+      "size": 450
+    },
+    "galaxea-a1-nyush-relation-approach-hamburger/transformer/diffusion_pytorch_model.safetensors": {
+      "sha256": "5f4311bca016ab488b2a577b3d40350ce6e14cb1c99716d68a900285ea6b556c",
+      "size": 19997351340
+    }
+  },
+  "model_id": "diffusion2one/a1_nyush_relation_approach_hamburger_eef",
+  "schema_version": 1,
+  "source": {
+    "provider": "huggingface",
+    "repo_id": "SeanZheng/Distill-WAM",
+    "revision": "0798d032af815b7c1bd49a56730a832624faf229"
+  }
+}

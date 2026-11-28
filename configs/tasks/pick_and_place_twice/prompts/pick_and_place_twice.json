@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "order": 10,
+  "id": "pick_and_place_twice",
+  "prompt": "Pick and Place Twice",
+  "distribution": "ood"
+}

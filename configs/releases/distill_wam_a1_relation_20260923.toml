@@ -1,0 +1,66 @@
+# Distill-WAM A1 relation release: NYUSH relation students/teachers and the
+# non-chunked kitchen no-memory teacher.
+#
+# Use a separate plan because these models were
+# published under a later pinned Hugging Face revision.
+#
+#   just model-register-release configs/releases/distill_wam_a1_relation_20260923.toml \
+#       --from-local models/Distill-WAM
+#
+# Ports take the table value plus the model order below. 1140-1144 and
+# 29620-29624 are clear of every other tracked deployment (which use 1106,
+# 1116/1117, 1130-1136, 8001 and 29501, 29511/29512, 29600-29606).
+
+[release]
+schema_version = 1
+id = "distill-wam-a1-relation-20260923"
+
+[source]
+provider = "huggingface"
+repo_id = "SeanZheng/Distill-WAM"
+revision = "3e2c8a07715b82128416b9fea4fd3d4c6da321d2"
+revision_label = "a1-relation-and-nochunk-teacher"
+
+[ports]
+server = 1140
+master = 29620
+
+[[model]]
+key = "nyush_relation_student"
+id = "diffusion2one/a1_nyush_relation_eef"
+directory = "galaxea-a1-nyush-relation"
+checkpoint_step = 500
+kind = "student"
+catalog = "configs/tasks/relation/catalog.json"
+
+[[model]]
+key = "nyush_relation_teacher"
+id = "diffusion2one/a1_nyush_relation_teacher_eef"
+directory = "galaxea-a1-nyush-relation-teacher"
+checkpoint_step = 1000
+kind = "teacher"
+catalog = "configs/tasks/relation/catalog.json"
+
+[[model]]
+key = "nyush_relation_flashwam_step750"
+id = "diffusion2one/a1_nyush_relation_flashwam_step750_eef"
+directory = "galaxea-a1-nyush-relation-flashwam"
+checkpoint_step = 750
+kind = "student"
+catalog = "configs/tasks/relation/catalog.json"
+
+[[model]]
+key = "nyush_relation_flashwam_step250"
+id = "diffusion2one/a1_nyush_relation_flashwam_step250_eef"
+directory = "galaxea-a1-nyush-relation-flashwam-step250"
+checkpoint_step = 250
+kind = "student"
+catalog = "configs/tasks/relation/catalog.json"
+
+[[model]]
+key = "kitchen_no_memory_teacher_nochunk"
+id = "diffusion2one/a1_kitchen_no_memory_teacher_nochunk_eef"
+directory = "galaxea-a1-kitchen-no-memory-teacher-nochunk"
+checkpoint_step = 456
+kind = "teacher"
+catalog = "configs/tasks/kitchen_no_memory/catalog.json"

@@ -123,6 +123,17 @@ an isolated ROS master and DDS network; never inject it into the live graph.
   `2e-6` normalized gripper tolerance that absorbs LingBot's explicit `1e-6`
   quantile de-normalization offset; larger overshoots are rejected. No hidden
   tracking-error, speed, or action-step clamp is applied.
+- Chunk-end waits retain the last guarded target and continue relay, fresh
+  feedback, and joint-limit checks. Fixed mode waits the deployment-owned
+  duration without asserting stillness; measured mode also checks motion ranges.
+  Both require a new camera pair after the wait gate before final KV capture.
+  Timeout or interruption stops through normal fail-closed cleanup.
+- A missing valid camera pair may be retried within the deployment's
+  `observations.wait_timeout_s` while retaining the last target and continuing
+  feedback, joint-limit, and relay checks. No further policy target or partial
+  KV commit is issued during that wait. Expired or skewed images remain invalid;
+  camera transport faults, robot feedback faults, and shutdown are not retried.
+  A settled capture cannot extend the existing total settling deadline.
 - The complete episode-relative model pose is always composed into the absolute
   IK target; its quaternion is never replaced with current feedback.
 - LingBot projects only its gripper diffusion latent from the model contract's
@@ -132,12 +143,18 @@ an isolated ROS master and DDS network; never inject it into the live graph.
   physical gripper range and its narrow endpoint-roundoff tolerance.
 - Verbose action logging reports IK residuals and maximum joint deltas when
   enabled by the deployment; the operator-approved Cartesian tolerances are
-  20 mm and 0.05 rad, with a 100 ms search budget. These System values apply
+  10 mm and 0.05 rad, with a 100 ms search budget. These System values apply
   to all EEF consumers. The
   maximum single-joint IK solution delta from fresh feedback is 1.70 rad.
 - Gripper forwarding occurs only while `ACTIVE` and healthy. State/action above
   hardware is continuous `0..1`, mapped exactly once to physical stroke;
   `/gripper_stroke_host` is the only feedback source.
+- LingBot-family deployments may explicitly enable `execution.gripper_binary`.
+  Validated policy gripper values above the configured normalized threshold
+  become fully open (1); equal or lower values become fully closed (0).
+  Invalid model actions still fail before thresholding. Both endpoints use
+  System stroke limits and the existing guarded publication path. Startup holds,
+  reset poses, and arm-only IK recovery subgoals are not thresholded.
 - Normal completion, errors, and `Ctrl+C` must disable motion and stop the
   owning runtime.
 - LingBot treats only typed IK non-convergence, solution-delta rejection, and
@@ -175,7 +192,7 @@ an isolated ROS master and DDS network; never inject it into the live graph.
   original goal error normalized by those thresholds. Measured arrival uses explicit deployment-owned
   `arrival_position_tolerance_m` and `arrival_orientation_tolerance_rad`
   (Diffusion2One: 20 mm / 0.05 rad). System numerical IK precision
-  is 20 mm / 0.05 rad. Arrival precision does not change the progress
+  is 10 mm / 0.05 rad. Arrival precision does not change the progress
   thresholds or permit a numerical hold to count as a move. The bridge continues
   toward the same original pose for at most deployment-owned `max_steps`
   feedback-confirmed steps (currently 12). Only arrival at that original pose
@@ -223,33 +240,23 @@ additional gripper bit latches `FAULT`.
 - The configuration-independent shutdown fallback may stop only marked
   repository-owned containers, host process groups, and tmux sessions. Normal
   `just stop` preserves the marked camera monitor and its shared
-  roscore/vendor telemetry/one-way bridge/native ROS 2/Foxglove observation stack. Explicit `just cameras stop`
+  roscore, telemetry bridge, native ROS 2 observation, and viewers. Explicit `just cameras stop`
   closes both display services; it does not stop an active execution runtime or
   remove the shared ROS master while another marked runtime still uses it.
 - The camera preview is read-only LAN HTTP/MJPEG. It has no authentication or
   encryption and must not be port-forwarded or gain control endpoints.
-- Foxglove observability is also unauthenticated, unencrypted, and trusted-LAN
-  only. The bridge may subscribe to configured target, staged, forwarded, and
-  feedback topics for inspection. It may call only the eight exact collection
-  `std_srvs/srv/Trigger` services from System config; client publication, parameters,
-  client-advertised topics, and every other service are denied by exact
-  allowlists. Its layout contains no Publish panel. Topic visibility never
-  grants command authority, and stopping or losing Foxglove must not affect the
-  relay or collection child.
-- The persistent observation stack is independent of arm power. Red or missing
-  motor, relay, joint, and TF diagnostics while the arm is off are expected
-  visibility states, never a reason to synthesize feedback or weaken checks.
-- The observability adapter owns display publishers below `/a1/telemetry/*`,
-  `/a1/ops/workflow_status`, and `/a1/diagnostics`, plus the exact collection
-  Trigger services. It validates every command mirror, reads cameras only
-  through the sole-owner Camera Bridge, and never publishes a staged target,
-  host command, motion-enable value, or gripper command. The Trigger callbacks
-  can only proxy a currently declared one-shot input to the private current-user
-  Operator Session. Start/save/discard/reset require the active `collect` run,
-  expected semantic phase, declared action id, exact run id, and exact input
-  revision; stop requires the exact active collection run. Reset enters the
-  collector's existing tracked staged-reset path and does not bypass any relay
-  gate.
+- Foxglove is a read-only trusted-LAN view. Exact topic and asset allowlists
+  constrain its access. ROS services, client publication, client-advertised
+  topics, and parameter access are denied.
+- The Teleop Viser viewer binds to loopback. It subscribes to ROS 2 display
+  topics and communicates with the current-user Operator Session. Its buttons
+  use the exact active collection run, semantic phase, declared action,
+  and input revision shown in the browser. Reset, discard, and session stop
+  request confirmation. Reset takes the existing tracked staged-reset path.
+- The observation processes open no serial device, hold no robot command
+  publisher, and take no ownership of camera USB devices. Missing or stale
+  telemetry is shown as unavailable. The viewers may stop independently of
+  the collection child and relay.
 - The operator control panel is a separate trusted-LAN HTTP service configured
   by System. It has no user authentication or transport encryption: its random
   per-process token protects request integrity but is delivered to any browser
@@ -265,7 +272,7 @@ additional gripper bit latches `FAULT`.
   Its enable/disable actions are separately declared and revision-gated at the
   ready phase. Turning it off makes subsequent ordinary Save actions skip Reset;
   discard and explicit Reset keep their tracked behavior and guarded motion path.
-- Every Web, local-session, or Foxglove input carries the current workflow run
+- Every Web, local-session, or Viser input carries the current workflow run
   id and input-gate revision. Stale snapshots, cross-run commands, double clicks,
   undeclared actions, and actions sent in the wrong collection phase fail closed.
 - Child progress announcements are display-only latest-state events. They cannot
@@ -355,3 +362,26 @@ Print current safety settings without opening hardware:
 .venv/bin/python -m galaxea_a1_runtime.cli safety-report
 .venv/bin/python -m galaxea_a1_runtime.cli safety-report --json
 ```
+
+### Grasp demo controls
+
+The Grasp demo reuses the supervised Operator Panel server and its token, exact
+run-id stop and single-workflow ownership gates. Its only actions are structured
+chat intent and reset. Read-only Codex subprocesses return intent or a bounding
+box; they have no robot command tools. Boxes are bound to the current capture
+request and image hash. The serialized pick service cancels work when its owning
+frontend exits, and all motion retains the staged tracker/relay path above.
+
+The Grasp execution session keeps one staged publisher across movement segments.
+Its owner has a configured command-inactivity timeout independent of publishing;
+stale feedback, inactive/faulted relay or owner timeout disables motion. Initial
+alignment occurs once while LOCKED; final cleanup joins the publisher and waits
+for LOCKED. RGB-D capture remains outside ACTIVE execution. This does not permit
+host-topic publishing or bypass measured grasp-arrival acceptance.
+
+With Grasp `keep_runtime_alive`, successful workers leave only the driver,
+tracker and LOCKED relay running, not a motion publisher. Subsequent workers
+verify controller process identity, System file digest and exact container IDs,
+and still reject competing command publishers. Cancellation/failure or graceful
+controller shutdown removes the owned runtime. An unexpected ownership or
+configuration change is rejected rather than adopted.

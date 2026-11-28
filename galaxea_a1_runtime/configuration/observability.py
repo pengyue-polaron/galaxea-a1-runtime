@@ -35,6 +35,8 @@ class ObservabilityConfig:
     enabled: bool
     bind: str
     port: int
+    viser_bind: str
+    viser_port: int
     image_rate_hz: float
     jpeg_quality: int
     diagnostics_rate_hz: float
@@ -51,6 +53,16 @@ class ObservabilityConfig:
             IPv4Address(self.bind)
         except AddressValueError as exc:
             raise ValueError("observability.bind must be an IPv4 address") from exc
+        try:
+            address = IPv4Address(self.viser_bind)
+        except AddressValueError as exc:
+            raise ValueError(
+                "observability.viser_bind must be an IPv4 address"
+            ) from exc
+        if not address.is_loopback:
+            raise ValueError("observability.viser_bind must be on loopback")
+        if not 1 <= self.viser_port <= 65535:
+            raise ValueError("observability.viser_port must be in [1, 65535]")
         if not 1 <= self.port <= 65535:
             raise ValueError("observability.port must be in [1, 65535]")
         if (
@@ -81,6 +93,8 @@ def parse_observability_config(
             "enabled",
             "bind",
             "port",
+            "viser_bind",
+            "viser_port",
             "image_rate_hz",
             "jpeg_quality",
             "diagnostics_rate_hz",
@@ -104,6 +118,8 @@ def parse_observability_config(
         enabled=boolean(data, "enabled"),
         bind=string(data, "bind"),
         port=integer(data, "port"),
+        viser_bind=string(data, "viser_bind"),
+        viser_port=integer(data, "viser_port"),
         image_rate_hz=floating(data, "image_rate_hz"),
         jpeg_quality=integer(data, "jpeg_quality"),
         diagnostics_rate_hz=floating(data, "diagnostics_rate_hz"),

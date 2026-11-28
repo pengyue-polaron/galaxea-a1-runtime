@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="operator-token" content="__PANEL_TOKEN__"><title>Demo</title><link rel="stylesheet" href="/panel.css"></head>
+<body>
+<main class="layout">
+<section class="workspace" aria-label="实时工作空间">
+<div class="section-head"><div class="connection"><i id="connection-dot" aria-label="连接状态"></i></div><div class="view-switch" role="tablist" aria-label="视图"><button class="active" role="tab" aria-selected="true" data-view="camera">实时画面</button><button role="tab" aria-selected="false" data-view="cloud">实时点云</button><button role="tab" aria-selected="false" data-view="grasp">抓取位姿</button></div></div>
+<div class="stage" id="stage"><div class="stage-grid"></div><img id="camera" alt=""><iframe id="cloud" title="实时点云" hidden></iframe><iframe id="grasp" title="生成的抓取位姿" hidden></iframe><div class="stage-bottom"><button id="fullscreen" aria-label="全屏"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5"/></svg></button></div></div>
+<div class="controls"><button class="reset" id="reset" aria-label="复位" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10a8 8 0 1 1 2 8M4 4v6h6"/></svg></button><button class="stop" id="stop" aria-label="停止动作" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg></button></div>
+</section>
+<aside class="chat-panel" aria-label="指令窗口">
+<div class="messages" id="messages" role="log" aria-live="polite"></div>
+<div class="thinking" id="thinking" hidden><span></span><span></span><span></span><small hidden></small></div>
+<form id="chat-form" class="composer"><textarea id="prompt" aria-label="输入指令" rows="2" maxlength="2000" disabled></textarea><div class="composer-bottom"><button id="send" type="submit" aria-label="发送" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6"/></svg></button></div></form>
+</aside>
+</main>
+<div hidden><span id="connection-label"></span><span id="clock"></span><span id="view-label"></span><span id="scene-note"></span><span id="phase"></span><span id="target"></span><span id="elapsed"></span></div>
+<div id="toast" role="alert" hidden></div><script src="/panel.js" defer></script></body></html>

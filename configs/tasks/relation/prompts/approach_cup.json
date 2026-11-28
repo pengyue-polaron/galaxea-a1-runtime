@@ -3,5 +3,5 @@
   "order": 20,
   "id": "approach_cup",
   "prompt": "approach the cup",
-  "distribution": "ood"
+  "distribution": "train"
 }

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Any
 
@@ -35,6 +36,8 @@ from galaxea_a1_runtime.teleop.config import load_teleop_config
 
 from ..repository_config import looks_like_a1_pose
 
+_LOGGER = logging.getLogger(__name__)
+
 
 def build_a1_catalog(repo_root: Path) -> dict[str, Any]:
     root = repo_root.resolve()
@@ -55,7 +58,11 @@ def build_a1_catalog(repo_root: Path) -> dict[str, Any]:
     deployment_options = []
     task_options = []
     for path in sorted((root / "configs/deployments/lingbot").glob("*.toml")):
-        config = load_lingbot_config(path, repo_root=root)
+        try:
+            config = load_lingbot_config(path, repo_root=root)
+        except FileNotFoundError as exc:
+            _LOGGER.warning("Omitting unavailable deployment %s: %s", path, exc)
+            continue
         reference = _reference(config.path, root)
         deployment_options.append(_option(config.path, root))
         task_options.extend(
@@ -70,7 +77,11 @@ def build_a1_catalog(repo_root: Path) -> dict[str, Any]:
     batch_options = []
     reset_paths: set[Path] = set()
     for path in sorted((root / "configs/runs/lingbot").glob("*.toml")):
-        config = load_lingbot_batch_config(path, repo_root=root)
+        try:
+            config = load_lingbot_batch_config(path, repo_root=root)
+        except FileNotFoundError as exc:
+            _LOGGER.warning("Omitting unavailable batch plan %s: %s", path, exc)
+            continue
         reset_paths.add(config.reset_pose)
         batch_options.append(
             {
@@ -219,7 +230,7 @@ def _workflow_forms(
                     "config",
                     "Deployment config",
                     deployment_options,
-                    default=LINGBOT_CONFIG.as_posix(),
+                    default=_available_default(LINGBOT_CONFIG, deployment_options),
                 ),
                 select_field("model", "Model", model_options, required=False),
                 select_field("task", "Task", task_options, depends_on="config"),
@@ -227,6 +238,7 @@ def _workflow_forms(
                     "scene_note",
                     "Scene note",
                     placeholder="table centered, normal lighting",
+                    required=False,
                 ),
             ],
         },
@@ -242,19 +254,30 @@ def _workflow_forms(
                     "config",
                     "Batch config",
                     batch_options,
-                    default=LINGBOT_BATCH_CONFIG.as_posix(),
+                    default=_available_default(LINGBOT_BATCH_CONFIG, batch_options),
                 ),
                 select_field("model", "Model", model_options, required=False),
                 text_field(
                     "scene_note",
                     "Scene note",
                     placeholder="randomized setup A",
+                    required=False,
                 ),
                 checkbox_field("resume", "Resume completed plan"),
             ],
         },
     ]
-    return order_workflow_forms([*core, *extensions])
+    available_extensions = [
+        form
+        for form in extensions
+        if (deployment_options if form["id"] == "evaluate" else batch_options)
+    ]
+    return order_workflow_forms([*core, *available_extensions])
+
+
+def _available_default(path: Path, options: list[dict[str, str]]) -> str | None:
+    reference = path.as_posix()
+    return reference if any(item["value"] == reference for item in options) else None
 
 
 def _dataset_fields(

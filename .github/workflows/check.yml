@@ -21,11 +21,6 @@ jobs:
         with:
           enable-cache: true
       - uses: extractions/setup-just@v4
-      - uses: actions/setup-node@v6
-        with:
-          node-version: "24"
-          cache: npm
-          cache-dependency-path: external/embodied-ops/foxglove/collection-console/package-lock.json
       - name: Install FFmpeg
         run: |
           sudo apt-get update -qq

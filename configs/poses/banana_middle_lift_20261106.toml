@@ -1,0 +1,16 @@
+[joints]
+position_rad = [-0.12121244604609574, 2.110180198012946, -1.259772316264741, -1.8832260743442273, 0.9375545684153084, 0.13348875984511638]
+
+[gripper]
+enabled = false
+closed_stroke_mm = 104.0
+publish_hz = 10.0
+publish_s = 1.0
+
+[motion]
+hz = 30.0
+min_duration_s = 8.0
+max_velocity_rad_s = 0.080
+tracker_alignment_timeout_s = 30.0
+hold_s = 1.0
+goal_tolerance_rad = 0.08

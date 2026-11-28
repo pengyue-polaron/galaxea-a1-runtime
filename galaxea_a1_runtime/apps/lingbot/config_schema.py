@@ -11,6 +11,7 @@ from galaxea_a1_runtime.apps.lingbot.ik_subgoal import IkSubgoalConfig
 from embodied_ops import TaskCatalog
 from galaxea_a1_runtime.models.backend import CodeBackendConfig
 from galaxea_a1_runtime.models.config import ModelArtifactConfig
+from galaxea_a1_runtime.policies.binary_gripper import BinaryGripperConfig
 
 
 PoseMode = Literal["absolute", "episode-relative"]
@@ -75,6 +76,12 @@ class LingBotPolicyServerConfig:
 
 
 @dataclass(frozen=True)
+class LingBotFixedWaitConfig:
+    min_wait_s: float
+    timeout_s: float
+
+
+@dataclass(frozen=True)
 class LingBotSettleConfig:
     min_wait_s: float
     stable_window_s: float
@@ -90,7 +97,8 @@ class LingBotExecutionConfig:
     ik_replan_max_attempts: int
     ik_solve_max_attempts: int
     ik_subgoal: IkSubgoalConfig | None
-    settle: LingBotSettleConfig | None
+    settle: LingBotSettleConfig | LingBotFixedWaitConfig | None
+    gripper_binary: BinaryGripperConfig | None
     execute_frames: int
     kv_observations_per_frame: int
     exec_rate: float
@@ -102,6 +110,7 @@ class LingBotExecutionConfig:
 class LingBotObservationConfig:
     front_key: str
     wrist_key: str
+    wait_timeout_s: float
 
 
 @dataclass(frozen=True)

@@ -133,7 +133,7 @@ System numerical tolerance so the initial candidate does not always accept a hol
 Each enabled subgoal table requires `arrival_position_tolerance_m` and
 `arrival_orientation_tolerance_rad` for measured arrival. Diffusion2One
 deployments use 20 mm / 0.05 rad. Both values must be
-positive. System numerical IK uses 20 mm / 0.05 rad and a 100 ms search budget.
+positive. System numerical IK uses 10 mm / 0.05 rad and a 100 ms search budget.
 Numerical acceptance and measured arrival remain separate checks.
 
 Each enabled subgoal table also requires `min_translation_progress_m` and
@@ -243,8 +243,8 @@ just setup
 just check
 ```
 
-`just check` runs the static doctor, shell syntax/style checks, and the Foxglove
-extension build/lint checks. Individual app preflights stay with their app command
+`just check` runs the static doctor, shell syntax/style checks, and the generated
+Foxglove layout verification. Individual app preflights stay with their app command
 instead of being repeated here. `just models` is an optional deployment
 preflight; missing checkpoints do not block Teleop collection.
 
@@ -289,7 +289,7 @@ temporarily stops the bridge so it can exercise camera construction and USB/FPS
 checks, then restarts it. Normal inference and collection do not perform this
 handoff.
 
-To explicitly close the cameras, Web monitor, telemetry adapter, and Foxglove
+To explicitly close the cameras, Web monitor, telemetry adapter, and observation viewers
 Bridge:
 
 ```bash
@@ -303,11 +303,13 @@ leaves this stack running.
 The preview is unauthenticated, unencrypted, and LAN-only. Do not port-forward
 it.
 
-### Persistent Foxglove workspace and collection console
+### Persistent observation and Teleop Viser
 
-The normal A1, joint, Teleop, LingBot, pi0.5, and TFP runtime compositions ensure and
-reuse the same persistent Foxglove WebSocket at
-`ws://<this-host>:8766`; they never start a competing bridge.
+Teleop and collection start the Viser browser view at `http://127.0.0.1:8767`.
+It shows both camera streams, the A1 URDF driven by fresh measured joints,
+measured/staged/forwarded joint and gripper plots, ROS 2 logs, diagnostics,
+and guarded collection controls. This view belongs to Teleop. The separate
+GraspGenX Viser viewers have their own launchers and ports.
 
 To inspect cameras without starting the A1 driver, tracker, relay, or any
 command publisher, start the combined persistent observation stack:
@@ -316,9 +318,9 @@ command publisher, start the combined persistent observation stack:
 just cameras start
 ```
 
-The cameras, Foxglove endpoint and guarded Operator Session services run in
-ROS 2 Jazzy. Build Jazzy and the isolated Jazzy/ROS 1 observation bridge
-once before starting cameras on a new checkout:
+The cameras and observation adapters run in ROS 2 Jazzy. Build the Jazzy
+image with Viser and the isolated Jazzy/ROS 1 observation bridge before using
+a new checkout or upgrading the observation image:
 
 ```bash
 just ros2-setup
@@ -345,34 +347,24 @@ the ROS 2 owner and its consumers reload the same contract.
 also stops its ROS 2 container. `just camera-check` remains an exclusive direct
 SDK diagnostic: it stops the regular owner first and restores it afterwards.
 
-The A1 driver, trackers, safety relay and robot service remain ROS 1.
-The observation bridge forwards only the exact standard-message state/mirror
-topics to ROS 2, with no reverse route or bridged services. Foxglove connects
-to the native Jazzy endpoint at its existing URL. `just foxglove restart`
-reloads the observation stack without opening the robot serial device.
-After upgrading from the camera-only migration, run `just cameras stop` then
-`just cameras start` to reload the moved domain configuration and IPC contract.
-See [ROS 2 migration](ROS2.md) for verified coverage and remaining work.
+The A1 driver, trackers, safety relay and robot service remain ROS 1. The
+observation bridge forwards standard telemetry to ROS 2 in one direction.
+See [ROS 2 migration](ROS2.md) for the data path.
 
-In Foxglove, add a **Foxglove WebSocket** connection to
-`ws://127.0.0.1:8766` (or the host's trusted-LAN address), then import
-[`foxglove/layouts/a1_observability.json`](../foxglove/layouts/a1_observability.json).
-The canonical organization layout is named **Galaxea A1 Operations**. Pushes to
-`main` build the pinned, robot-neutral **Embodied Ops Collection Console** from
-`external/embodied-ops`, publish it privately to the organization, and then
-create or update the A1 layout through the Foxglove API. The layout supplies its
-exact A1 topic and service names, so organization members normally select it
-from the Layouts menu instead of installing the extension or importing JSON
-manually.
-The first tab contains both camera streams, A1 URDF/TF, and diagnostics; the
-second contains measured/staged/forwarded joint and gripper plots plus ROS logs.
-Staged and forwarded joint curves start disabled so the measured traces remain
-readable. The first tab keeps the English-only collection console fully visible;
-its lower **Diagnostics / 3D** tabs keep the robot model collapsed by default.
-The collection console and the second tab's raw status
-subscribe to the sanitized versioned workflow state on
-`/a1/ops/workflow_status`; child argv and terminal logs are deliberately
-excluded. The layout has no Publish panel.
+Use `just viser start` to start the viewing and telemetry processes without
+starting the driver, tracker, relay, or camera owner. `just viser status`,
+`just viser logs`, `just viser restart`, and `just viser stop` manage the
+viewer. To open it from a laptop, forward the loopback port over SSH and
+open the same address in the laptop browser.
+
+```bash
+ssh -N -L 8767:127.0.0.1:8767 <runtime-host>
+```
+
+For other workflows, Foxglove remains available for read-only monitoring.
+Connect to `ws://<runtime-host>:8766` and select **Galaxea A1 Operations** or
+import [the tracked layout](../foxglove/layouts/a1_observability.json).
+Pushes to `main` publish the generated layout to the organization.
 
 To open the session and select its prompt:
 
@@ -381,8 +373,8 @@ just collect <experiment> "<exact prompt>"
 ```
 
 The command only starts the backend: tracked services, cameras, and the single
-Operator Session, then follows the child log. Terminal input is ignored; operate
-the episode gates in Foxglove. Keep the command running; `Ctrl+C` stops the
+Operator Session, then follows the child log. Operate the episode gates in the Viser
+**Collection** folder. Keep the command running; `Ctrl+C` stops the
 session through the same supervised boundary. To accept the episode keys in the
 terminal instead, use CLI mode:
 
@@ -397,24 +389,29 @@ save, `d` + Enter discards, `r` + Enter resets, and `q` + Enter ends the
 session. Save before quitting if the episode should be kept. Redirected/non-TTY
 stdin is display-only and cannot start recording.
 
+The shared menu omits evaluation deployments and batch plans with missing
+referenced files, logging the missing path. If none remain, that evaluation
+form is hidden. These unavailable inference entries do not block collection;
+collection configuration validation and live safety gates still apply. Static
+repository validation continues to report the broken references for repair.
+
 Running the same configuration, experiment, and exact prompt in another
 terminal attaches to the existing collection without resetting hardware, and
 attaching with `collect-cli` adds terminal controls to that session. A different
-active workflow is rejected. Both terminal and Foxglove use the same
+active workflow is rejected. Both terminal and Viser use the same
 run/revision-guarded input gate; typed or pasted input is not queued across
-phases. In Foxglove:
+phases. In Viser:
 
-- `Ready`: **Start recording**, **Reset position**, and **End session** are
-  available.
+- `Ready` offers **Start recording**, **Reset position**, **End session**,
+  and the current **Reset after save** toggle.
 - `Preparing`: the dataset transaction is open and both cameras must produce a
   new frame; episode controls remain disabled. Keep the A1 still: this window
   is not part of the episode, and motion during it aborts the start as a
   discard.
-- `Recording`: **Stop & save**, **Reset after save**, **Discard episode**, and
-  **End session** are available. The status shows sampled/stored frame counts
-  and effective FPS. Turn **Reset after save** off to keep the current pose and
-  proceed directly to the next `Ready` gate; a discard still runs its configured
-  automatic Reset.
+- `Recording` offers **Stop & save**, **Stop & save, keep position**,
+  **Discard episode**, and **End session**. The status shows sampled/stored frame
+  counts and effective FPS. Keeping position skips Reset for that Save. Discard
+  still runs its configured Reset.
 - `Saving`, `Discarding`, `Resetting`, and other busy phases disable episode
   buttons until the child announces the next one-shot input gate.
 - An unavailable session, stale telemetry, rejected command, or failed workflow
@@ -434,28 +431,19 @@ show red relay/motor diagnostics with the arm off; it does not open or probe the
 arm. No `CameraInfo` or camera-to-robot calibration is currently tracked, so the
 layout keeps images in 2D panels instead of inventing a 3D camera transform.
 
-The shared stack remains alive across normal A1 runtime stop/start transitions
-and does not require the arm to be powered. It remains a background service
-until `just cameras stop`, host shutdown, or process failure; it is not installed
-as an operating-system boot service. Use these commands when managing Foxglove
-without changing Camera Bridge ownership:
+The shared observation stack survives `just stop`. Use `just cameras stop` to
+close the camera owner, both viewers, and shared telemetry. Both viewers can
+reuse the same telemetry stack. Use `just foxglove status`, `just foxglove logs`,
+`just foxglove restart`, and `just foxglove stop` to manage the Foxglove endpoint.
 
-```bash
-just foxglove status
-just foxglove logs
-just foxglove restart
-just foxglove stop
-```
-
-The endpoint has no authentication or TLS. Restrict port `8766` to the trusted
-LAN and never proxy or port-forward it. Foxglove can inspect configured command
-topics and call only the eight exact collection `std_srvs/Trigger` services; the
-bridge denies client publication, parameter access, client-advertised topics,
-and every other service. The service proxy accepts only the active `collect`
-run's exact phase/action/input revision. Regenerate the committed layout after a
-System topic, service, joint-name, or URDF change with `just foxglove-layout`;
-review the generated diff and run `just foxglove restart` after changing tracked
-observability configuration.
+Foxglove is trusted-LAN telemetry only. The bridge grants the configured topic
+and asset allowlists and denies ROS service calls, client publication, parameter
+access, and client-advertised topics. Regenerate the tracked layout with
+`just foxglove-layout` after changing System topics, joint names, or the URDF.
+Use `just cameras stop` and restart the needed viewers and cameras when
+changing their shared System configuration. Custom System files require the
+`observability.viser_bind` and `observability.viser_port` keys and should
+remove the former `operator_panel.services` table.
 
 ### Unified operator panel
 
@@ -613,9 +601,8 @@ just collect EXPERIMENT "put the fruit into the bowl"
 
 `collect` starts the tracked services and cameras, then automatically resets A1
 and the SO leader before exposing the first episode prompt. Episode gates come
-from the Foxglove console by default; `just collect-cli EXPERIMENT
-"<exact prompt>"` enables the terminal keys instead. The Foxglove collection
-console section above describes both surfaces and the shared input gate. A
+from the Viser Teleop view by default; `just collect-cli EXPERIMENT
+"<exact prompt>"` enables the terminal keys instead. The Teleop Viser section above describes both surfaces and the shared input gate. A
 separate `just reset` remains available for acceptance and recovery, but is not
 part of the normal collection sequence.
 
@@ -839,9 +826,9 @@ stopped.
 TRAC-IK Distance is the sole numerical IK implementation.
 `configs/system/a1.toml` keeps the URDF, base/tip links, solve timeout,
 Cartesian acceptance tolerances and joint displacement bound under `[eef_ik]`.
-The operator-approved 2026-09-22 settings are 20 mm position, 0.05 rad
+The operator-requested 2026-11-05 settings use 10 mm position, 0.05 rad
 orientation, and 100 ms search time. The joint displacement bound remains
-1.70 rad. This widens numerical acceptance for all consumers of this System;
+1.70 rad. These numerical settings apply to all consumers of this System;
 measured subgoal arrival and minimum progress remain deployment-owned.
 A larger IK tolerance can admit a stationary solution for a nearby target;
 recovery independently rejects such holds. Offline replay validates endpoint
@@ -887,10 +874,10 @@ entry per model with its release folder, checkpoint step, runtime class, and
 task catalog, plus the deployment port bases.
 
 ```bash
-just model-register-release configs/releases/distill_wam_a1_20260922.toml \
+just model-register-release configs/releases/distill_wam_a1_pour_water_20261105.toml \
     --from-local models/Distill-WAM
 # iterate on one model at a time
-just model-register-release configs/releases/distill_wam_a1_20260922.toml \
+just model-register-release configs/releases/distill_wam_a1_pour_water_20261105.toml \
     --only kitchen_pour_water_student
 ```
 
@@ -911,9 +898,21 @@ and the static doctor parses every release plan.
 ### Selecting a registered model
 
 ```bash
+just infer-list            # copyable model/task commands for ready targets; starts nothing
 just inference --list       # deployments, models, prompts, and artifact state
 just inference              # numbered target selection, then prompt selection
 just inference <selector>   # deployment id or path, model id, or descriptor name
+```
+
+`just infer-list` requires `jq` and prints one `just inference MODEL_ID --task
+TASK_ID` command per catalog task for deployments marked ready whose model files
+are present with the expected sizes. It does not run inference or verify weight
+hashes/GPU readiness. Copy a printed line to launch that model/task. This list
+covers the same LingBot-family targets as `just inference`; TFP uses `just tfp`.
+Each output line is a plain command without labels or surrounding quotes, e.g.:
+
+```bash
+just inference diffusion2one/a1_nyush_relation_left_eef --task place_teapot_left_of_cup
 ```
 
 A catalog with one prompt starts directly; a multi-prompt catalog asks for the
@@ -1018,7 +1017,8 @@ tmux attach -t pi05-a1
 just tfp
 ```
 
-`just lingbot` first requires a non-empty scene note, then starts a fresh marked
+`just lingbot` first asks for an optional scene note (press Enter to leave it
+blank; `q` cancels), then starts a fresh marked
 policy-server process and the A1 services and runs the bridge directly in the
 invoking terminal. Before the first policy call the bridge stages a current-joint
 hold and waits for the staged tracker to answer it, because `jointTracker`
@@ -1065,6 +1065,9 @@ successful recorded run contains
 `__wrist.mp4`, `camera_timeline.jsonl`, `camera_recording.json`, `runtime.log`,
 `policy_server.log`, and `metadata.json`. Filename components retain Unicode
 letters/digits and replace punctuation or whitespace with `_`. The metadata
+stores a skipped scene note as an empty string; its filename component uses
+`note`. CLI `--scene-note ""` skips the prompt explicitly. Evaluation and batch
+Web forms also allow a blank scene note. The metadata
 binds the original scene note, exact prompt, task id and distribution,
 deployment/System/model configuration, model and Git revisions, timestamps,
 exit status, and artifact names to that run. The final absolute run directory
@@ -1107,7 +1110,8 @@ just lingbot-batch configs/runs/lingbot/plug_insertion.toml
 
 Edit `retries_per_prompt` and the ordered `task_ids` in the tracked run plan.
 `retries_per_prompt=0` means one attempt per prompt; `2` means one initial
-attempt plus two repetitions. Enter one scene note for the batch. Before every
+attempt plus two repetitions. Enter one optional scene note for the batch;
+press Enter to leave it blank for all attempts. Before every
 attempt, the command displays its task/repetition index and waits: `Enter`
 starts the tracked A1-only reset and then inference, while `q` stops before the
 next reset. The SO leader is not opened. Every attempt gets its own paired
@@ -1136,7 +1140,8 @@ just lingbot-batch-resume
 just lingbot-batch-resume --model mango_placement_eef configs/runs/lingbot/mango_placement.toml
 ```
 
-Enter the exact same scene note. Resume validates the current plan's batch id,
+Enter the exact same scene note (or leave it blank again if previously skipped).
+Resume validates the current plan's batch id,
 task position, attempt number, both videos, camera timeline/sidecar, shared frame
 count, and both logs. It skips
 `completed` slots and `safety_stopped` slots explicitly counted by the operator;
@@ -1195,32 +1200,111 @@ successfully. A
 genuine feedback or safety failure remains a nonzero error and identifies the
 stale feedback source.
 
+### Binary gripper for LingBot / Diffusion2One
+
+Each deployment declares `[execution.gripper_binary]`. To use binary control:
+
+```toml
+[execution.gripper_binary]
+enabled = true
+threshold = 0.5
+```
+
+The threshold applies to the validated, de-normalized `0..1` model gripper
+output: strictly greater than the threshold opens fully; equal or lower closes
+fully. Current System endpoints are 0 and 104 mm. The threshold must be finite
+and strictly between 0 and 1. This is a per-action switch with no hysteresis.
+It does not force a grasp if the model keeps predicting values above threshold.
+Existing server latent-envelope validation and quantile clipping remain in place.
+
+To restore continuous control, replace the table with only `enabled = false`;
+remove `threshold` when disabled. Configuration validation rejects unknown keys
+and inactive tuning fields. Edit the deployment through the CLI, then start a
+new inference session through the standard workflow. The handshake includes
+the binary setting and rejects stale server contracts.
+
+When binary mode is enabled, the `policy_target` motion event retains the
+original `model_action` and the binary `absolute_action`. KV history receives
+the executed binary target. Relation Left Teacher, Student, and FlashWAM step24
+deployments currently disable binary mode and use continuous gripper outputs.
+Their deployment configs contain only `enabled = false` in this table; other
+deployments retain their configured mode.
+
+The previously evaluated Relation Left threshold was selected from the sparse
+interval between low and larger gripper commands in the 30 recorded Left-task
+episodes. It was a candidate boundary, not a validated grasp classifier. Offline Student replays
+showed that feeding binary targets into KV history can make predictions remain
+at one endpoint; changing the threshold alone did not restore both opening and
+closure. Start a new inference session to load any deployment threshold change.
+
 ### Settled observations for LingBot / Diffusion2One
 
-Each deployment declares `[execution.settle]`. Disabled settling contains only
-`enabled = false`; enabled settling requires `min_wait_s`, `stable_window_s`,
-`timeout_s`, `joint_range_rad`, and normalized `gripper_range`. Diffusion2One
-Student deployments (including Flash-WAM) disable settling: an inference result
-executes immediately at the configured action rate, then ordinary observed-history
-cache synchronization leads to the next inference without an added stillness
-delay. The Student release-registration template has the same setting.
-Teacher deployments retain the settling experiment. When enabled, after the
-last action of each chunk, the bridge retains the staged target, checks fresh
-joint/gripper feedback and relay health, waits at least `min_wait_s`, and requires
-measured joint and gripper ranges within the configured bounds for a continuous
-stable window. This detects stillness, not target arrival or grasp success.
-Timeout or invalid feedback stops the rollout through normal cleanup.
+All LingBot-family deployments declare `observations.wait_timeout_s = 2.0`.
+An observation read returning no valid pair is retried within that budget while
+retaining the last target and checking relay health, feedback freshness, and
+joint limits. This applies before inference, inside each action chunk, and to
+the final history image. A valid image returns immediately; this is not an
+extra fixed delay. The existing System image-age and pair-skew limits still
+apply. Reader/transport errors, stale robot feedback, relay faults, and shutdown
+are not masked or retried. Persistent missing frames stop the rollout on timeout.
+The bridge does not advance another action, insert a replacement history frame,
+or commit partial KV history while waiting.
+
+`CAMERA-WAIT` status and `camera_wait_start`, `camera_wait_complete`, and
+`camera_wait_failed` motion events record transient recovery or timeout. During
+chunk-end capture, the earlier of the observation deadline and the existing
+settle deadline applies, so retries do not extend the total settling budget.
+
+Each deployment declares `[execution.settle]`. Disabled mode contains only
+`enabled = false`. Diffusion2One Student and FlashWAM deployments, including the
+Student release-registration template, keep this optional debug wait disabled:
+
+```toml
+[execution.settle]
+enabled = false
+```
+
+To enable a 500 ms wait once after each executed chunk for debugging, replace
+that table with the following and restart inference. Camera-pair retries under
+`observations.wait_timeout_s` remain active independently of this switch.
+
+```toml
+[execution.settle]
+enabled = true
+mode = "fixed"
+min_wait_s = 0.5
+timeout_s = 2.0
+```
+
+When enabled, the bridge holds the last target for at least 500 ms, then captures a new camera
+pair for the final history frame before KV synchronization and the next inference.
+Camera arrival and scheduling can add a small delay. The two-second timeout covers
+both the wait and fresh-image capture; it is not an additional sleep. Fixed mode
+checks feedback freshness, joint limits and relay health throughout the wait,
+but does not claim measured stillness or target arrival. It applies once per
+successfully executed chunk (normally eight actions), not once per action;
+non-executing previews and rejected/incomplete chunks do not perform this wait.
+
+The kitchen pour-water teacher and student deployments execute three model
+frames (twelve actions) per call and disable chunk-end settling. Other teacher
+deployments retain `mode = "measured"` with their existing timing and motion
+bounds. Measured mode additionally requires `stable_window_s`,
+`joint_range_rad`, and normalized `gripper_range`, and waits for joint/gripper
+ranges to remain within those bounds for a continuous stable window. Fixed mode
+rejects these inactive tuning fields. Both modes require `timeout_s > min_wait_s`;
+measured mode also requires `timeout_s > stable_window_s`.
+Timeout, interruption, or invalid feedback uses normal fail-closed cleanup.
 
 The final history image is captured from both cameras strictly after the
-stillness gate, preserving the earlier history images and requested-action
+configured wait gate, preserving the earlier history images and requested-action
 cache shape. Only then is `compute_kv_cache` called. The upstream service encodes
 ordinary query images only on the initial call, so sleeping after cache update
 does not provide a settled image to later predictions. No extra temporal token
 or fabricated repeated frame is inserted. The changed final sampling interval
 is an experimental deployment cadence and is not equivalent to training timing.
 Motion events `settle_start`, `settle_complete`, and
-`settled_history_observation` retain duration, measured ranges, endpoint tracking
-error and the camera capture lower bound. Full paired video and feedback remain
+`settled_history_observation` retain mode, duration, endpoint tracking error and
+the camera capture lower bound; measured mode also records motion ranges. Full paired video and feedback remain
 recorded. To disable it, replace the table with only `enabled = false`. The same
 enabled/disabled schema rule applies to `[execution.ik_subgoal]`.
 
@@ -1228,3 +1312,43 @@ The validated native Foxglove bridge is 3.5.0 and negotiates `foxglove.sdk.v1`.
 Use a Foxglove client supporting this protocol; clients that offer only the old
 `foxglove.websocket.v1` handshake receive HTTP 400. This is a local WebSocket
 connection, not an automatic upload to Foxglove cloud storage.
+
+### Conversational GraspGenX pick
+
+Start `just grasp-service` in a persistent terminal, then use `just grasp "香蕉"`
+(or another visible target name). The chat agent supplies the requested object's
+box from the newly captured image; the worker then generates and executes a
+GraspGenX grasp. `just grasp-status` reports the current job. Observe the lift;
+the robot then places the object back and resets. See [GraspGenX](GRASPGENX.md)
+for artifacts, tool calibration and the exact frame-bound selector contract.
+Stop the foreground service with Ctrl+C; it interrupts its worker and stops the
+owned motion runtime.
+
+For the LAN demo, keep `just grasp-service` running and start `just grasp-demo`.
+Open `http://<robot-LAN-IP>:8765`, enter a target such as “抓芒果”, or use
+“一键复位”. `just grasp-reset` submits the same standalone reset from the CLI.
+The demo uses the authenticated local Codex CLI for structured intent and fresh
+image selection, then the existing GraspGenX worker for motion. Each pick resets,
+captures a new scene, grasps, returns the object and resets again. The stop button
+cancels the owned workflow. Camera, live point-cloud and generated-grasp views use ports 8088/8082/8083.
+Demo configuration lives in `configs/graspgenx/web/demo.toml`; keep this service
+on the trusted LAN.
+
+Demo fast-command object names are owned by `fast_targets` in
+`configs/graspgenx/web/demo.toml`. Standard pick phrases for these names skip
+intent inference; visual selection still runs on a fresh image for each job.
+
+The demo currently sets `keep_runtime_alive = true` in the pick configuration.
+After a successful job the control services remain warm with motion disabled.
+Stop `just grasp-service` with Ctrl+C to release them before another workflow.
+Set the option false to restore per-job service shutdown.
+
+For Pick and Place, enter an explicit instruction such as
+“把香蕉放到香蕉左侧的空桌面”. Both the object and destination are selected from
+one fresh capture; destination support, object footprint and the complete carry/
+release/retreat route must pass before grasping. Vague destinations such as “那里”
+need clarification. This first version supports visible empty flat support areas,
+not stacking, insertion or handover. The gripper opens above the support and
+returns home closed. Physical pickup/release success still requires observation.
+The equivalent CLI request (with a frame-bound selector supplying both boxes) is:
+`.venv/bin/python -m galaxea_a1_runtime.apps.graspgenx.pick_service --config configs/graspgenx/agentview.toml pick 香蕉 --destination 香蕉左侧的空桌面`.

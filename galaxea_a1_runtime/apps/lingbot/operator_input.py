@@ -17,9 +17,9 @@ class SceneNoteCancelled(RuntimeError):
 
 
 def validate_scene_note(value: str) -> str:
+    if not isinstance(value, str):
+        raise ValueError("scene note must be a string")
     note = value.strip()
-    if not note:
-        raise ValueError("scene note must not be empty")
     if "\n" in note or "\r" in note:
         raise ValueError("scene note must be a single line")
     if len(note) > MAX_SCENE_NOTE_LENGTH:
@@ -33,7 +33,7 @@ def prompt_scene_note(
     output: TextIO = sys.stderr,
 ) -> str:
     while True:
-        output.write("Scene note (q=cancel) > ")
+        output.write("Scene note (Enter=skip, q=cancel) > ")
         output.flush()
         try:
             raw = input_fn()

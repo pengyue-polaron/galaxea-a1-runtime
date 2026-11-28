@@ -1,0 +1,43 @@
+# Distill-WAM A1 kitchen no-memory NON-CHUNK release: the whole-episode student
+# and its Flash-WAM baseline.
+#
+# Separate plan from distill_wam_a1_relation_20260923.toml so the relation
+# family could register as soon as its own downloads finished; both share the
+# same pinned revision.
+#
+#   just model-register-release configs/releases/distill_wam_a1_kitchen_nochunk_20260923.toml \
+#       --from-local models/Distill-WAM
+#
+# Ports take the table value plus the model order below. 1150-1151 and
+# 29630-29631 are clear of every other tracked deployment (1106, 1116/1117,
+# 1130-1136, 1140-1144, 8001 and 29501, 29511/29512, 29600-29606, 29620-29624).
+
+[release]
+schema_version = 1
+id = "distill-wam-a1-kitchen-nochunk-20260923"
+
+[source]
+provider = "huggingface"
+repo_id = "SeanZheng/Distill-WAM"
+revision = "3e2c8a07715b82128416b9fea4fd3d4c6da321d2"
+revision_label = "a1-relation-and-nochunk-teacher"
+
+[ports]
+server = 1150
+master = 29630
+
+[[model]]
+key = "kitchen_no_memory_nochunk_student"
+id = "diffusion2one/a1_kitchen_no_memory_nochunk_eef"
+directory = "galaxea-a1-kitchen-no-memory-nochunk"
+checkpoint_step = 76
+kind = "student"
+catalog = "configs/tasks/kitchen_no_memory/catalog.json"
+
+[[model]]
+key = "kitchen_no_memory_flashwam_nochunk_step114"
+id = "diffusion2one/a1_kitchen_no_memory_flashwam_nochunk_step114_eef"
+directory = "galaxea-a1-kitchen-no-memory-flashwam-nochunk-step114"
+checkpoint_step = 114
+kind = "student"
+catalog = "configs/tasks/kitchen_no_memory/catalog.json"

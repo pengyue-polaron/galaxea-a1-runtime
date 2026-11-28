@@ -5,24 +5,21 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from embodied_ops.foxglove import (
-    COLLECTION_CONSOLE_PANEL_TYPE,
-    collection_console_panel_config,
-)
-
 from galaxea_a1_runtime.configuration.system import SystemConfig
-from galaxea_a1_runtime.observability import foxglove_asset_uris
+from galaxea_a1_runtime.observability import observation_asset_uris
 
 
 _JOINT_COLORS = ("#4e98e2", "#f5774d", "#f7df71", "#7ac36a", "#be6bff", "#5ac8c8")
 
 
 def build_foxglove_layout(system: SystemConfig) -> dict[str, Any]:
-    """Build the canonical A1 observation and collection-control layout."""
+    """Build the canonical A1 read-only observation layout."""
 
     topics = system.observability.topics
     primary = system.topics
-    urdf_uri = next(uri for uri in foxglove_asset_uris(system) if uri.endswith(".urdf"))
+    urdf_uri = next(
+        uri for uri in observation_asset_uris(system) if uri.endswith(".urdf")
+    )
     measured_paths = [
         _plot_path(
             f"{primary.joint_states}.position[{index}]",
@@ -53,10 +50,6 @@ def build_foxglove_layout(system: SystemConfig) -> dict[str, Any]:
         (topics.gripper_feedback_state, "measured", "#4e98e2", True),
         (topics.gripper_target_state, "target", "#f7df71", True),
         (topics.gripper_command_state, "forwarded", "#f5774d", True),
-    )
-    collection_console = collection_console_panel_config(
-        status_topic=topics.workflow_status,
-        services=system.operator_panel.services.__dict__,
     )
     return {
         "configById": {
@@ -162,7 +155,6 @@ def build_foxglove_layout(system: SystemConfig) -> dict[str, Any]:
                 "showFullMessageForDiff": False,
                 "topicPath": topics.workflow_status,
             },
-            f"{COLLECTION_CONSOLE_PANEL_TYPE}!controls": collection_console,
             "RosOut!logs": {"searchTerms": [], "minLogLevel": 1},
             "Tab!overview-details": {
                 "activeTabIdx": 0,
@@ -193,12 +185,7 @@ def build_foxglove_layout(system: SystemConfig) -> dict[str, Any]:
                                 "first": "Image!front",
                                 "second": "Image!wrist",
                             },
-                            "second": {
-                                "direction": "column",
-                                "splitPercentage": 50,
-                                "first": f"{COLLECTION_CONSOLE_PANEL_TYPE}!controls",
-                                "second": "Tab!overview-details",
-                            },
+                            "second": "Tab!overview-details",
                         },
                     },
                     {

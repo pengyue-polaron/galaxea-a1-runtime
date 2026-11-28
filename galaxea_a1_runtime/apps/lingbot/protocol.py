@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
+from dataclasses import asdict
 from typing import Any
 
 import numpy as np
 from embodied_ops import add_contract_digest, validate_exact_metadata
 
-from galaxea_a1_runtime.apps.lingbot.config_schema import LingBotConfig
+from galaxea_a1_runtime.apps.lingbot.config_schema import (
+    LingBotConfig,
+    LingBotFixedWaitConfig,
+)
 from galaxea_a1_runtime.configuration.cameras import required_front_roi
 
 
-PROTOCOL_VERSION = "galaxea_a1_lingbot_eef_v6"
+PROTOCOL_VERSION = "galaxea_a1_lingbot_eef_v8"
 
 
 def project_gripper_quantile_latent(
@@ -70,6 +74,29 @@ def server_metadata(config: LingBotConfig) -> dict[str, Any]:
         "action_channel_ids": list(policy.action_channel_ids),
         "pose_mode": config.action.pose_mode,
         "gripper_range": [0.0, 1.0],
+        "observation_wait_timeout_s": config.observations.wait_timeout_s,
+        "chunk_end_wait": (
+            {"enabled": False}
+            if config.execution.settle is None
+            else {
+                "enabled": True,
+                "mode": "fixed"
+                if isinstance(config.execution.settle, LingBotFixedWaitConfig)
+                else "measured",
+                **asdict(config.execution.settle),
+            }
+        ),
+        "gripper_execution": (
+            {"enabled": False}
+            if config.execution.gripper_binary is None
+            else {
+                "enabled": True,
+                "threshold": config.execution.gripper_binary.threshold,
+                "above_threshold": "open",
+                "otherwise": "closed",
+                "cache_action_source": "executed-binary-target",
+            }
+        ),
         "normalization": {
             "method": "quantiles",
             "q01_source": list(policy.q01_source),
@@ -112,7 +139,7 @@ def server_metadata(config: LingBotConfig) -> dict[str, Any]:
     }
     if policy.backend.adapter == "diffusion2one":
         assert policy.base_model is not None
-        contract["protocol"] = "galaxea_a1_diffusion2one_eef_v1"
+        contract["protocol"] = "galaxea_a1_diffusion2one_eef_v4"
         contract["model_subdirectory"] = policy.model_subdirectory
         contract["foundation"] = {
             "repo_id": policy.base_model.source.repo_id,

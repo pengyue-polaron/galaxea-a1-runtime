@@ -20,7 +20,7 @@ Read the relevant document; tracked configuration and executable code are author
   standard workflow, including its documented startup/reset sequence. Proceed
   after preflight; do not ask again for power or workspace confirmation.
 - Use `just collect EXPERIMENT "EXACT PROMPT"` for collection and keep its terminal
-  open; it starts the backend and the guarded Operator Session/Foxglove controls
+  open; it starts the backend and the guarded Operator Session/Viser controls
   own the recording actions. Use `just collect-cli` when the terminal should
   accept the episode keys instead.
   `just cameras start` starts cameras and observation services only.

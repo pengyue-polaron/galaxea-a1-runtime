@@ -151,7 +151,7 @@ def main(argv: list[str] | None = None) -> int:
     collect.add_argument(
         "--cli",
         action="store_true",
-        help="enable terminal episode controls; by default Foxglove controls them",
+        help="enable terminal episode controls; by default Viser controls them",
     )
     collect.add_argument("--config", type=Path, default=TELEOP_CONFIG)
     collect.add_argument("--repo-root", type=Path, default=Path.cwd())
@@ -160,7 +160,7 @@ def main(argv: list[str] | None = None) -> int:
         "evaluate", help="MOVES HARDWARE: run one tracked LingBot evaluation"
     )
     evaluate.add_argument("task")
-    evaluate.add_argument("--scene-note", required=True)
+    evaluate.add_argument("--scene-note", default="")
     evaluate.add_argument("--config", type=Path, default=LINGBOT_CONFIG)
     evaluate.add_argument("--model")
     evaluate.add_argument("--repo-root", type=Path, default=Path.cwd())
@@ -174,7 +174,7 @@ def main(argv: list[str] | None = None) -> int:
         type=Path,
         default=LINGBOT_BATCH_CONFIG,
     )
-    batch.add_argument("--scene-note", required=True)
+    batch.add_argument("--scene-note", default="")
     batch.add_argument("--model")
     batch.add_argument("--resume", action="store_true")
     batch.add_argument("--repo-root", type=Path, default=Path.cwd())

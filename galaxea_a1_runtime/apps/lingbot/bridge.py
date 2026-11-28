@@ -30,11 +30,15 @@ from galaxea_a1_runtime.policies.eef_actions import (
     build_action_transform_config,
     gripper_stroke_from_norm,
 )
+from galaxea_a1_runtime.policies.binary_gripper import apply_binary_gripper
 from galaxea_a1_runtime.apps.eef_policy_executor import (
     EefPolicyExecutor,
     close_policy_resources,
 )
-from galaxea_a1_runtime.apps.lingbot.config_schema import LingBotConfig
+from galaxea_a1_runtime.apps.lingbot.config_schema import (
+    LingBotConfig,
+    LingBotFixedWaitConfig,
+)
 from galaxea_a1_runtime.apps.lingbot.ik_subgoal import (
     IkSubgoalExecuted,
     intermediate_targets,
@@ -240,13 +244,77 @@ class A1LingBotEEBridge:
                 ) from None
             raise
 
-    def _read_lingbot_obs(self) -> dict | None:
+    def _wait_lingbot_obs(
+        self,
+        call_index: int,
+        *,
+        after_monotonic_s: float | None = None,
+        deadline: float | None = None,
+    ) -> dict:
+        """Retry unavailable pairs, retaining the last target and all input gates."""
         if self.cameras is None:
             raise RuntimeError("LingBot cameras are closed")
-        obs = self.cameras.read_observation()
-        if obs is None:
-            return None
-        return {"obs": [obs], "prompt": self.task.prompt}
+        started = time.monotonic()
+        capture_deadline = started + self.config.observations.wait_timeout_s
+        if deadline is not None:
+            capture_deadline = min(capture_deadline, deadline)
+        retries = 0
+        while not rospy.is_shutdown() and time.monotonic() < capture_deadline:
+            self.motion_recording.check()
+            if self.execution.execute:
+                self._check_observation_wait_health()
+            # Transport/reader faults propagate immediately. Only an absent,
+            # stale, or unpaired frame is retryable; freshness is never relaxed.
+            obs = self.cameras.read_observation(after_monotonic_s=after_monotonic_s)
+            if obs is not None:
+                if retries:
+                    self.motion_recording.record(
+                        "camera_wait_complete",
+                        {
+                            "call_index": call_index,
+                            "elapsed_s": time.monotonic() - started,
+                            "retries": retries,
+                        },
+                    )
+                return {"obs": [obs], "prompt": self.task.prompt}
+            if retries == 0:
+                self._update_live_status(call_index, phase="CAMERA-WAIT", force=True)
+                self.motion_recording.record(
+                    "camera_wait_start",
+                    {
+                        "call_index": call_index,
+                        "timeout_s": capture_deadline - started,
+                        "camera_after_perf_counter_s": after_monotonic_s,
+                    },
+                )
+            retries += 1
+            remaining = capture_deadline - time.monotonic()
+            if remaining > 0:
+                time.sleep(min(1.0 / self.execution.exec_rate, remaining))
+        reason = "interrupted" if rospy.is_shutdown() else "timed out"
+        elapsed = time.monotonic() - started
+        self.motion_recording.record(
+            "camera_wait_failed",
+            {"call_index": call_index, "elapsed_s": elapsed, "reason": reason},
+        )
+        raise RuntimeError(
+            f"Camera observation wait {reason} after {elapsed:.3f}s: "
+            "no fresh synchronized pair; stopping without advancing the action chunk"
+        )
+
+    def _check_observation_wait_health(self) -> tuple[np.ndarray, np.ndarray]:
+        self.executor.enable_motion()
+        joints = self.joints.positions(
+            max_age_s=self.system.joint_safety.max_feedback_age_s
+        )
+        actual = self.state.current_absolute_action()
+        if joints is None or actual is None:
+            raise RuntimeError("Feedback became stale while waiting for observation")
+        if np.any(joints < self.ik_solver.lower_limits) or np.any(
+            joints > self.ik_solver.upper_limits
+        ):
+            raise RuntimeError("Joint limits exceeded while waiting for observation")
+        return joints, actual
 
     def _wait_for_fresh_feedback(self) -> None:
         deadline = time.monotonic() + self.eef.feedback_wait_timeout_s
@@ -355,6 +423,12 @@ class A1LingBotEEBridge:
             raise RuntimeError("Cannot establish the episode EEF origin")
         self.executor.enable_motion()
         info("Relay activated on a fresh current-joint hold.")
+        binary = self.execution.gripper_binary
+        info(
+            "Gripper mode: continuous"
+            if binary is None
+            else f"Gripper mode: binary; > {binary.threshold:g} opens, otherwise closes"
+        )
         info(
             "Continuous execution armed: "
             f"calls={self.execution.max_model_calls or 'unbounded'} "
@@ -372,13 +446,9 @@ class A1LingBotEEBridge:
         if self.client is None:
             raise RuntimeError("LingBot client is closed")
         self.motion_recording.check()
-        observation = None
-        while observation is None and not rospy.is_shutdown():
-            observation = self._read_lingbot_obs()
-            if observation is None:
-                time.sleep(0.01)
         if rospy.is_shutdown():
             return None
+        observation = self._wait_lingbot_obs(call_index)
         self._update_live_status(call_index, phase="INFER")
         started = time.monotonic()
         response = self.client.infer(observation)
@@ -406,6 +476,9 @@ class A1LingBotEEBridge:
         key_frames: list = []
         for frame_index, step_index, cache_frame_index, raw_action in chunk.steps():
             validated_action = self.state.validate(raw_action)
+            validated_action[7] = apply_binary_gripper(
+                float(validated_action[7]), self.execution.gripper_binary
+            )
             self.motion_recording.record(
                 "policy_target",
                 {
@@ -466,47 +539,40 @@ class A1LingBotEEBridge:
                 ):
                     observation = self._settled_observation(call_index, executed)
                 else:
-                    observation = self._read_lingbot_obs()
-                if observation is None:
-                    raise RuntimeError(
-                        "Camera frame unavailable during KV-cache collection"
-                    )
+                    observation = self._wait_lingbot_obs(call_index)
                 key_frames.extend(observation["obs"])
         return key_frames
 
     def _settled_observation(self, call_index: int, target: np.ndarray) -> dict:
-        """Wait on measured stillness, then capture the final KV history frame."""
+        """Wait for the configured gate, then capture a fresh final KV history frame."""
         config = self.execution.settle
         if config is None:
             raise RuntimeError("Settling is disabled for this deployment")
+        fixed_wait = isinstance(config, LingBotFixedWaitConfig)
         started = time.monotonic()
         deadline = started + config.timeout_s
         stable_since = None
         low = high = None
         previous_stamps = (started, started)
         self._update_live_status(call_index, phase="SETTLE", force=True)
-        self.motion_recording.record("settle_start", {"call_index": call_index})
+        self.motion_recording.record(
+            "settle_start",
+            {
+                "call_index": call_index,
+                "mode": "fixed" if fixed_wait else "measured",
+                "min_wait_s": config.min_wait_s,
+            },
+        )
         while not rospy.is_shutdown() and time.monotonic() < deadline:
-            self.executor.enable_motion()
             self.motion_recording.check()
+            joints, actual = self._check_observation_wait_health()
             _, joint_stamp = self.joints.cache.snapshot()
             _, gripper_stamp = self.state.gripper_feedback.snapshot()
-            joints = self.joints.positions(
-                max_age_s=self.system.joint_safety.max_feedback_age_s
-            )
-            actual = self.state.current_absolute_action()
-            if joints is None or actual is None:
-                raise RuntimeError(
-                    "Feedback became stale while waiting for settled observation"
-                )
-            if np.any(joints < self.ik_solver.lower_limits) or np.any(
-                joints > self.ik_solver.upper_limits
-            ):
-                raise RuntimeError(
-                    "Joint limits exceeded while waiting for settled observation"
-                )
+            now = time.monotonic()
+            ready = fixed_wait and now - started >= config.min_wait_s
             if (
-                joint_stamp is not None
+                not fixed_wait
+                and joint_stamp is not None
                 and gripper_stamp is not None
                 and joint_stamp > previous_stamps[0]
                 and gripper_stamp > previous_stamps[1]
@@ -527,45 +593,41 @@ class A1LingBotEEBridge:
                     stable_since = now
                 else:
                     low, high = next_low, next_high
-                if (
+                ready = (
                     now - started >= config.min_wait_s
                     and now - stable_since >= config.stable_window_s
-                ):
-                    # Camera Bridge timestamps use perf_counter, feedback uses monotonic.
-                    barrier = time.perf_counter()
-                    self.motion_recording.record(
-                        "settle_complete",
-                        {
-                            "call_index": call_index,
-                            "elapsed_s": now - started,
-                            "stable_s": now - stable_since,
-                            "joint_range_rad": float(np.max((high - low)[:-1])),
-                            "gripper_range": float((high - low)[-1]),
-                            "actual_action": actual.tolist(),
-                            "target_action": target.tolist(),
-                            "position_error_m": float(
-                                np.linalg.norm(actual[:3] - target[:3])
-                            ),
-                            "camera_after_perf_counter_s": barrier,
-                        },
+                )
+            if ready:
+                # Camera Bridge timestamps use perf_counter, feedback uses monotonic.
+                barrier = time.perf_counter()
+                details = {
+                    "call_index": call_index,
+                    "mode": "fixed" if fixed_wait else "measured",
+                    "elapsed_s": now - started,
+                    "actual_action": actual.tolist(),
+                    "target_action": target.tolist(),
+                    "position_error_m": float(np.linalg.norm(actual[:3] - target[:3])),
+                    "camera_after_perf_counter_s": barrier,
+                }
+                if not fixed_wait:
+                    details.update(
+                        stable_s=now - stable_since,
+                        joint_range_rad=float(np.max((high - low)[:-1])),
+                        gripper_range=float((high - low)[-1]),
                     )
-                    if self.cameras is None:
-                        raise RuntimeError("Cameras closed during settle")
-                    while not rospy.is_shutdown() and time.monotonic() < deadline:
-                        self.executor.enable_motion()
-                        obs = self.cameras.read_observation(after_monotonic_s=barrier)
-                        if obs is not None:
-                            self.motion_recording.record(
-                                "settled_history_observation",
-                                {
-                                    "call_index": call_index,
-                                    "camera_after_perf_counter_s": barrier,
-                                    "elapsed_s": time.monotonic() - started,
-                                },
-                            )
-                            return {"obs": [obs], "prompt": self.task.prompt}
-                        time.sleep(1.0 / self.execution.exec_rate)
-                    break
+                self.motion_recording.record("settle_complete", details)
+                observation = self._wait_lingbot_obs(
+                    call_index, after_monotonic_s=barrier, deadline=deadline
+                )
+                self.motion_recording.record(
+                    "settled_history_observation",
+                    {
+                        "call_index": call_index,
+                        "camera_after_perf_counter_s": barrier,
+                        "elapsed_s": time.monotonic() - started,
+                    },
+                )
+                return observation
             time.sleep(1.0 / self.execution.exec_rate)
         raise RuntimeError("Settled history observation timed out or was interrupted")
 
