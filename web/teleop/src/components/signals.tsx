@@ -45,8 +45,8 @@ function useSignals(enabled: boolean) {
   return data
 }
 
-const jointLabels = ["实测", "待执行", "已转发"]
-const gripperLabels = ["实测", "目标", "已转发"]
+const jointLabels = ["Measured", "Staged", "Forwarded"]
+const gripperLabels = ["Measured", "Target", "Forwarded"]
 const jointDashes = [[], [6, 4], [2, 4]]
 const gripperColors = [0, 2, 1]
 
@@ -66,27 +66,27 @@ export default function Signals({ telemetry, active }: { telemetry: Telemetry | 
   return (
     <div className="signals-grid">
       <div className="workspace-column">
-        <section className="workspace-section" aria-label="关节位置">
+        <section className="workspace-section" aria-label="Joint position">
           <header className="section-heading">
-            <h2>关节位置 <span className="unit">rad</span></h2>
-            <NativeSelect size="sm" aria-label="关节" value={selectedJoint} onChange={(event) => setJoint(event.currentTarget.value)}>
-              <NativeSelectOption value="all">全部关节</NativeSelectOption>
+            <h2>Joint position <span className="unit">rad</span></h2>
+            <NativeSelect size="sm" aria-label="Joint" value={selectedJoint} onChange={(event) => setJoint(event.currentTarget.value)}>
+              <NativeSelectOption value="all">All joints</NativeSelectOption>
               {joints.map((name) => <NativeSelectOption key={name} value={name}>{name}</NativeSelectOption>)}
             </NativeSelect>
           </header>
           <div className="section-body">
             <SeriesControls labels={jointLabels} selection={jointSelection} onChange={setJointSelection} />
-            <div className="joint-legend" aria-label="关节颜色">
+            <div className="joint-legend" aria-label="Joint colors">
               {joints.map((name, index) => <StatusTrace key={name} color={signalColor(index)} name={name} />)}
             </div>
-            <Plot label="关节位置时序图" empty="等待关节反馈" samples={samples} series={jointSeries} />
+            <Plot label="Joint position over time" empty="Waiting for joint feedback" samples={samples} series={jointSeries} />
           </div>
         </section>
-        <section className="workspace-section" aria-label="夹爪行程">
-          <header className="section-heading"><h2>夹爪行程 <span className="unit">mm</span></h2></header>
+        <section className="workspace-section" aria-label="Gripper stroke">
+          <header className="section-heading"><h2>Gripper stroke <span className="unit">mm</span></h2></header>
           <div className="section-body">
             <SeriesControls labels={gripperLabels} selection={gripperSelection} onChange={setGripperSelection} />
-            <Plot label="夹爪行程时序图" empty="等待夹爪反馈" samples={samples} series={gripperSeries} />
+            <Plot label="Gripper stroke over time" empty="Waiting for gripper feedback" samples={samples} series={gripperSeries} />
           </div>
         </section>
       </div>
@@ -139,33 +139,33 @@ function Logs({ telemetry }: { telemetry: Telemetry | null }) {
   const logs = telemetry?.logs.filter(({ level }) => level >= threshold).reverse() ?? []
   return (
     <div className="workspace-column">
-      <section className="workspace-section" aria-label="原始数据">
+      <section className="workspace-section" aria-label="Raw data">
         <header className="section-heading">
-          <h2>原始数据</h2>
-          <NativeSelect size="sm" aria-label="来源" value={source} onChange={(event) => setSource(event.currentTarget.value === "workflow" ? "workflow" : "diagnostics")}>
-            <NativeSelectOption value="diagnostics">诊断</NativeSelectOption>
-            <NativeSelectOption value="workflow">运行状态</NativeSelectOption>
+          <h2>Raw data</h2>
+          <NativeSelect size="sm" aria-label="Source" value={source} onChange={(event) => setSource(event.currentTarget.value === "workflow" ? "workflow" : "diagnostics")}>
+            <NativeSelectOption value="diagnostics">Diagnostics</NativeSelectOption>
+            <NativeSelectOption value="workflow">Operation status</NativeSelectOption>
           </NativeSelect>
         </header>
         <pre className="log-view">{telemetry && JSON.stringify(telemetry[source], null, 2)}</pre>
       </section>
-      <section className="workspace-section" aria-label="ROS 日志">
+      <section className="workspace-section" aria-label="ROS logs">
         <header className="section-heading">
-          <h2>ROS 日志</h2>
-          <NativeSelect size="sm" aria-label="日志级别" value={threshold} onChange={(event) => setThreshold(Number(event.currentTarget.value))}>
-            <NativeSelectOption value={10}>全部级别</NativeSelectOption>
-            <NativeSelectOption value={20}>信息及以上</NativeSelectOption>
-            <NativeSelectOption value={30}>警告及以上</NativeSelectOption>
-            <NativeSelectOption value={40}>错误及以上</NativeSelectOption>
+          <h2>ROS logs</h2>
+          <NativeSelect size="sm" aria-label="Log level" value={threshold} onChange={(event) => setThreshold(Number(event.currentTarget.value))}>
+            <NativeSelectOption value={10}>All levels</NativeSelectOption>
+            <NativeSelectOption value={20}>Info and above</NativeSelectOption>
+            <NativeSelectOption value={30}>Warning and above</NativeSelectOption>
+            <NativeSelectOption value={40}>Error and above</NativeSelectOption>
           </NativeSelect>
         </header>
         <div className="log-list">
           {logs.length ? logs.map((item, index) => (
             <div className="log-line" key={`${item.seconds}:${index}`}>
-              <strong>{new Date(item.seconds * 1000).toLocaleTimeString()} {item.name}</strong>
+              <strong>{new Date(item.seconds * 1000).toLocaleTimeString("en-GB")} {item.name}</strong>
               <p>{item.message}</p>
             </div>
-          )) : <p className="inline-empty">该级别暂无日志</p>}
+          )) : <p className="inline-empty">No logs at this level</p>}
         </div>
       </section>
     </div>

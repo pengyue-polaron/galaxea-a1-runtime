@@ -26,25 +26,25 @@ export default function Workspace() {
     <Tabs className="workspace" value={tab} onValueChange={navigate}>
       <header className="topbar">
         <div className="topbar-inner">
-          <h1 className="brand">A1 遥操</h1>
-          <TabsList className="primary-tabs" variant="line" aria-label="工作台">
-            <TabsTrigger value="overview">采集</TabsTrigger>
-            <TabsTrigger value="operations">操作</TabsTrigger>
-            <TabsTrigger value="signals">信号与日志</TabsTrigger>
+          <h1 className="brand">A1 Teleop</h1>
+          <TabsList className="primary-tabs" variant="line" aria-label="Workspace">
+            <TabsTrigger value="overview">Collection</TabsTrigger>
+            <TabsTrigger value="operations">Operations</TabsTrigger>
+            <TabsTrigger value="signals">Signals &amp; logs</TabsTrigger>
           </TabsList>
           <div className="account">
             <Status tone={telemetry ? "ok" : error ? "error" : "neutral"} role="status">
-              {telemetry ? "已连接" : error ? "已断开" : "连接中"}
+              {telemetry ? "Connected" : error ? "Disconnected" : "Connecting"}
             </Status>
             <PasswordSettings />
-            <form action="/logout" method="post"><Button variant="ghost" size="sm" type="submit">退出</Button></form>
+            <form action="/logout" method="post"><Button variant="ghost" size="sm" type="submit">Sign out</Button></form>
           </div>
         </div>
       </header>
       <main className="workspace-main">
         <TabsContent value="overview" forceMount><Overview telemetry={telemetry} active={tab === "overview"} registry={registry}
           confirm={confirm} openOperations={() => navigate("operations")} /></TabsContent>
-        <Suspense fallback={<p className="inline-empty" role="status">加载中…</p>}>
+        <Suspense fallback={<p className="inline-empty" role="status">Loading…</p>}>
           {visited.has("signals") && <TabsContent value="signals" forceMount><Signals telemetry={telemetry} active={tab === "signals"} /></TabsContent>}
           {visited.has("operations") && <TabsContent value="operations" forceMount><Operations active={tab === "operations"} confirm={confirm} registry={registry} /></TabsContent>}
         </Suspense>

@@ -13,21 +13,21 @@ import { inputGate, type FieldValue, type FormValues, type WorkflowField, type W
 type Request = { path: string; values: object; description?: string; title: string }
 
 const operationLabels = {
-  hardware: { label: "检查硬件", action: "开始检查", icon: ScanLine },
-  reset: { label: "机械臂复位", action: "复位", icon: RotateCcw },
-  "dataset-doctor": { label: "检查数据集", action: "检查数据", icon: Database },
-  "export-v21": { label: "导出数据集", action: "导出 v2.1", icon: Download },
-  evaluate: { label: "模型评估", action: "开始评估", icon: Activity },
-  batch: { label: "批量评估", action: "开始批量评估", icon: ListChecks },
+  hardware: { label: "Hardware check", action: "Run check", icon: ScanLine },
+  reset: { label: "Reset robot", action: "Reset", icon: RotateCcw },
+  "dataset-doctor": { label: "Check dataset", action: "Run dataset check", icon: Database },
+  "export-v21": { label: "Export dataset", action: "Export v2.1", icon: Download },
+  evaluate: { label: "Model evaluation", action: "Start evaluation", icon: Activity },
+  batch: { label: "Batch evaluation", action: "Start batch evaluation", icon: ListChecks },
 } as const
 type Operation = keyof typeof operationLabels
 const stateLabels: Record<string, string> = {
-  idle: "空闲", running: "进行中", stopping: "正在停止", waiting_for_input: "等待操作",
-  succeeded: "已完成", failed: "失败", stopped: "已停止",
+  idle: "Idle", running: "Running", stopping: "Stopping", waiting_for_input: "Waiting for input",
+  succeeded: "Completed", failed: "Failed", stopped: "Stopped",
 }
 const fieldLabels: Record<string, string> = {
-  config: "配置", pose: "目标位置", model: "模型", task: "评估任务",
-  experiment: "实验名", scene_note: "现场备注", resume: "从上次进度继续",
+  config: "Configuration", pose: "Target pose", model: "Model", task: "Evaluation task",
+  experiment: "Experiment name", scene_note: "Scene notes", resume: "Resume from last attempt",
 }
 
 export function Operations({ active, confirm, registry }: {
@@ -59,20 +59,20 @@ export function Operations({ active, confirm, registry }: {
   return (
     <div className="operations-grid">
       <div className="workspace-column">
-        <section className="workspace-section" aria-label="相机">
-          <header className="section-heading"><h2>相机</h2></header>
+        <section className="workspace-section" aria-label="Cameras">
+          <header className="section-heading"><h2>Cameras</h2></header>
           <div className="section-body workflow-actions">
             {catalog?.camera_controls.map(({ workflow, values }) => {
               const stopping = values.action === "stop"
-              const title = stopping ? "停止相机" : "启动相机"
+              const title = stopping ? "Stop cameras" : "Start cameras"
               return <Button key={title} variant="secondary" size="sm" disabled={unavailable} onClick={() => run({
-                path: "/api/start", title, values: { workflow, values }, description: stopping ? "前置和腕部相机的实时画面将关闭。" : undefined,
+                path: "/api/start", title, values: { workflow, values }, description: stopping ? "Stop the front and wrist camera feeds." : undefined,
               }, startKey)}>{stopping ? <VideoOff /> : <Camera />}{title}</Button>
             })}
           </div>
         </section>
-        <section className="workspace-section" aria-label="工具">
-          <header className="section-heading"><h2>工具</h2></header>
+        <section className="workspace-section" aria-label="Tools">
+          <header className="section-heading"><h2>Tools</h2></header>
           <div className="section-body field-form">
             <div className="tool-list">
               {catalog?.workflows.filter(({ id }) => Object.hasOwn(operationLabels, id)).map(({ id }) => {
@@ -82,24 +82,24 @@ export function Operations({ active, confirm, registry }: {
                 </Button>
               })}
             </div>
-            {catalogError && <Button variant="secondary" size="sm" onClick={retry}>重新加载工具</Button>}
-            {!catalog && !catalogError && <p className="muted">正在加载工具…</p>}
+            {catalogError && <Button variant="secondary" size="sm" onClick={retry}>Reload tools</Button>}
+            {!catalog && !catalogError && <p className="muted">Loading tools…</p>}
             {form && <WorkflowFields key={form.id} form={form} disabled={unavailable} onSubmit={(values) => {
               const title = operationLabels[form.id as Operation].label
               const moves = ["reset", "evaluate", "batch"].includes(form.id)
               run({
                 path: "/api/start", title, values: { workflow: form.id, values },
-                description: moves ? "机械臂将移动，请确认操作区域已清空。" : form.confirm,
+                description: moves ? "The arm will move. Clear the work area before continuing." : form.confirm,
               }, startKey)
             }} />}
           </div>
         </section>
       </div>
-      <section className="workspace-section activity" aria-label="运行状态">
+      <section className="workspace-section activity" aria-label="Activity">
         <header className="section-heading">
-          <h2>运行状态</h2>
+          <h2>Activity</h2>
           <Status tone={error || snapshot?.state === "failed" ? "error" : snapshot?.active ? "ok" : "neutral"}>
-            {snapshot ? stateLabels[snapshot.state] ?? snapshot.state : error ? "不可用" : "连接中"}
+            {snapshot ? stateLabels[snapshot.state] ?? snapshot.state : error ? "Unavailable" : "Connecting"}
           </Status>
         </header>
         <div className="section-body field-form">
@@ -115,13 +115,13 @@ export function Operations({ active, confirm, registry }: {
               ))}
               <Button variant="secondary" className="danger" size="sm" disabled={!enabled || accepted === `stop:${running.run_id}`}
                 onClick={() => run({
-                  path: "/api/stop", title: "停止操作", description: "将结束当前操作并关闭它启动的服务。", values: { run_id: running.run_id },
-                }, `stop:${running.run_id}`)}>停止操作</Button>
+                  path: "/api/stop", title: "Stop operation", description: "Stop the current operation and the services it started.", values: { run_id: running.run_id },
+                }, `stop:${running.run_id}`)}>Stop operation</Button>
             </div>
           )}
           <FormMessage message={error ? { text: error, error: true } : command.message} />
           {log && <details className="progress-details" open={snapshot?.state === "failed" || undefined}>
-            <summary>运行日志</summary>
+            <summary>Operation log</summary>
             <WorkflowLog log={log} />
           </details>}
         </div>
@@ -188,7 +188,7 @@ function WorkflowControl({ field, values, onChange }: { field: WorkflowField; va
       <Label htmlFor={id}>{label}</Label>
       {type === "select" ? (
         <NativeSelect id={id} name={name} required={required} value={String(value)} onChange={(event) => onChange(event.currentTarget.value)}>
-          {!options.some(({ value }) => value === "") && <NativeSelectOption value="">请选择</NativeSelectOption>}
+          {!options.some(({ value }) => value === "") && <NativeSelectOption value="">Select an option</NativeSelectOption>}
           {options.map(({ value, label }) => <NativeSelectOption key={value} value={value}>{label || value}</NativeSelectOption>)}
         </NativeSelect>
       ) : <Input id={id} name={name} required={required} placeholder={placeholder} value={String(value)}
@@ -204,7 +204,7 @@ function WorkflowLog({ log }: { log: string }) {
   useLayoutEffect(() => {
     if (follow.current && ref.current) ref.current.scrollTop = ref.current.scrollHeight
   }, [log])
-  return <pre className="log-view" aria-label="运行日志" ref={ref} onScroll={({ currentTarget: element }) => {
+  return <pre className="log-view" aria-label="Operation log" ref={ref} onScroll={({ currentTarget: element }) => {
     follow.current = element.scrollHeight - element.scrollTop <= element.clientHeight + 16
   }}>{log}</pre>
 }

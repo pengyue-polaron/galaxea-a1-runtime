@@ -306,11 +306,11 @@ it.
 
 The Viser workspace listens on `0.0.0.0:8767`. Open
 `http://<runtime-host>:8767` from the trusted LAN and sign in.
-**采集** keeps the front and wrist streams beside the collection controls.
+**Collection** keeps the front and wrist streams beside the collection controls.
 Camera status appears beside each preview and uses fresh driver timestamps.
 The short SO-Leader and A1 follower row uses successful Teleop reads and
-measured A1 joint feedback. **诊断** shows paired-preview and relay health.
-**3D 与坐标系** shows the A1 model and transforms. **信号与日志** shows joint and gripper plots, raw
+measured A1 joint feedback. **Diagnostics** shows paired-preview and relay health.
+**3D & TF** shows the A1 model and transforms. **Signals & logs** shows joint and gripper plots, raw
 diagnostics and workflow status, and ROS 2 logs. GraspGenX Viser viewers have
 their own launchers and ports.
 
@@ -372,7 +372,7 @@ just collect <experiment> "<exact prompt>"
 
 The command only starts the backend: tracked services, cameras, and the single
 Operator Session, then follows the child log. Operate the episode gates in the Viser
-**采集** tab. Keep the command running; `Ctrl+C` stops the
+**Collection** tab. Keep the command running; `Ctrl+C` stops the
 session through the same supervised boundary. To accept the episode keys in the
 terminal instead, use CLI mode:
 
@@ -400,14 +400,14 @@ active workflow is rejected. Both terminal and Viser use the same
 run/revision-guarded input gate; typed or pasted input is not queued across
 phases. In Viser:
 
-- **已就绪** offers **开始录制** and **结束采集**. **更多操作** contains
-  the available **回到起始位置** action and **保存后自动复位** switch.
-- `Preparing`: the dataset transaction is open and both cameras must produce a
+- **Ready** offers **Start recording** and **End session**. **More actions** contains
+  the available **Return to start position** action and **Reset after saving** switch.
+- **Preparing to record** means the dataset transaction is open and both cameras must produce a
   new frame; episode controls remain disabled. Keep the A1 still: this window
   is not part of the episode, and motion during it aborts the start as a
   discard.
-- **正在录制** offers **保存本条** and **结束采集**. **更多操作** contains
-  **保存并保持姿势** and **丢弃本条**. The progress details show sampled/stored frame
+- **Recording** offers **Save episode** and **End session**. **More actions** contains
+  **Save and hold pose** and **Discard episode**. The progress details show sampled/stored frame
   counts and effective FPS. Keeping position skips Reset for that Save. Discard
   still runs its configured Reset.
 - `Saving`, `Discarding`, `Resetting`, and other busy phases disable episode
@@ -460,35 +460,35 @@ serves the build from the checkout over the existing HTTP endpoint. Restart
 The user service starts at host boot and owns the private Operator Session.
 It starts observation processes without launching an arm, leader, or collection
 workflow. Check it with `systemctl --user status a1-workspace.service` and
-`journalctl --user -u a1-workspace.service`. The workspace's **操作**
+`journalctl --user -u a1-workspace.service`. The workspace's **Operations**
 tab provides camera start and stop, hardware checks, reset, evaluation, batch,
 and dataset tools.
 
 First setup stores the initial password in
 `~/.config/galaxea-a1-runtime/web/initial-password` outside the repository.
-The **密码** menu changes it and signs out other sessions. Re-running setup
+The **Password** menu changes it and signs out other sessions. Re-running setup
 preserves the current password. Normal sign-in lasts for the browser session,
-with an eight-hour server limit. **记住此浏览器** keeps that browser signed in for
+with an eight-hour server limit. **Remember this browser** keeps that browser signed in for
 seven days across browser and workspace restarts, using a login cookie. Signing
 out revokes that cookie. Changing the password invalidates all remembered logins.
 The workspace uses HTTP on the trusted LAN, so network traffic remains unencrypted.
 
-For normal collection, open **采集 → 开始新采集**, enter the experiment name and
-exact task prompt, then choose **启动并复位**. The workflow starts the cameras and
-the A1 driver. When the status is **已就绪**, choose **开始录制**. Use **保存本条**
-to finish recording, then record the next episode or choose **结束采集**.
+For normal collection, open **Collection → New collection**, enter the experiment name and
+exact task prompt, then choose **Start and reset**. The workflow starts the cameras and
+the A1 driver. When the status is **Ready**, choose **Start recording**. Use **Save episode**
+to finish recording, then record the next episode or choose **End session**.
 Enter the exact experiment name to resume it. Existing experiment suggestions
 are available in the dataset tools.
 
-To inspect A1 feedback before collecting, use **采集 → 启动驱动**. It owns the
-driver until **停止驱动**. Stop that workflow before starting collection. Use
-**操作 → 检查硬件** for the device probe and **运行日志** for startup failures.
+To inspect A1 feedback before collecting, use **Collection → Start driver**. It owns the
+driver until **Stop driver**. Stop that workflow before starting collection. Use
+**Operations → Hardware check** for the device probe and **Operation log** for startup failures.
 
 Buttons that start Collect, Evaluation, Batch, or Reset **MOVE HARDWARE**. They
 launch the existing repository entrypoints and never publish ROS messages from
 the Web server. Only one workflow may run at a time. Input buttons appear only
 when the child is at the corresponding prompt; one click locks them until the
-next prompt, so decisions cannot queue through a later step. **Stop** sends
+next prompt, so decisions cannot queue through a later step. **Stop operation** sends
 `SIGINT` so the owning script can lock the relay and clean up. If cleanup does
 not finish, the panel stays available and requires `just stop` before retrying.
 The Reset view is A1-only: it validates the selected System and pose first,

@@ -261,7 +261,7 @@
 .check-field:has(:disabled) { opacity: 0.68; }
 .workflow-actions, .plot-tools, .joint-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .tool-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 8px; }
-.tool-list [data-slot="button"] { justify-content: start; min-width: 0; }
+.tool-list [data-slot="button"] { justify-content: start; min-width: 0; min-height: 36px; height: auto; text-align: start; white-space: normal; }
 .tool-list [aria-pressed="true"] { background: var(--selected); }
 .tool-arrow { margin-left: auto; color: var(--muted-foreground); }
 .tool-form { border-top: 1px solid var(--border); padding-top: 12px; }
@@ -300,9 +300,9 @@
 }
 
 @media (max-width: 640px) {
-  .topbar-inner { grid-template-columns: auto 1fr; gap: 1px 8px; padding-top: 5px; }
+  .topbar-inner { grid-template-columns: auto minmax(0, 1fr); gap: 1px 8px; padding-top: 5px; }
   .topbar [data-slot="tabs-list"] { grid-row: 2; grid-column: 1 / -1; height: 42px; }
-  .account { justify-content: end; }
+  .account { justify-content: end; flex-wrap: wrap; }
   .account .status { margin-right: 0; }
   .account button { padding-inline: 5px; font-size: 12px; }
   .brand { font-size: 14px; }

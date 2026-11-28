@@ -13,23 +13,23 @@ import type { useCatalog } from "@/lib/catalog"
 import { inputGate, type CollectionStatus, type WorkflowField } from "@/lib/contracts"
 
 const phases: Record<string, { label: string; tone?: Tone }> = {
-  ready: { label: "已就绪", tone: "ok" },
-  preparing: { label: "准备录制" },
-  recording: { label: "正在录制", tone: "error" },
-  saving: { label: "正在保存" },
-  discarding: { label: "正在丢弃" },
-  resetting: { label: "正在复位" },
-  stopping: { label: "正在结束" },
-  stopped: { label: "已结束" },
-  succeeded: { label: "已完成", tone: "ok" },
-  completed: { label: "已完成", tone: "ok" },
-  failed: { label: "启动或采集失败", tone: "error" },
+  ready: { label: "Ready", tone: "ok" },
+  preparing: { label: "Preparing to record" },
+  recording: { label: "Recording", tone: "error" },
+  saving: { label: "Saving" },
+  discarding: { label: "Discarding" },
+  resetting: { label: "Resetting" },
+  stopping: { label: "Ending session" },
+  stopped: { label: "Ended" },
+  succeeded: { label: "Completed", tone: "ok" },
+  completed: { label: "Completed", tone: "ok" },
+  failed: { label: "Collection failed", tone: "error" },
 }
 
 const confirmations: Record<string, Parameters<Confirm>[0]> = {
-  reset: { title: "回到起始位置", description: "机械臂将移动到采集起始位置。", action: "复位" },
-  discard: { title: "丢弃本条录制", description: "本条录制不会保存，机械臂将回到采集起始位置。", action: "丢弃本条" },
-  stop: { title: "结束采集", description: "将停止本次采集并关闭它启动的驱动。", action: "结束采集" },
+  reset: { title: "Return to start position", description: "The arm will move to the collection start position.", action: "Reset" },
+  discard: { title: "Discard this recording", description: "Discard this recording and reset the arm to the start position.", action: "Discard episode" },
+  stop: { title: "End session", description: "End this collection and stop its driver.", action: "End session" },
 }
 
 export function Collection({ status, enabled, registry, confirm, openOperations }: {
@@ -60,24 +60,24 @@ export function Collection({ status, enabled, registry, confirm, openOperations 
   const episode = progress.find(({ id }) => id === "collection")
   const activity = episode?.phase || progress.at(-1)?.phase
   const phase = session?.input_phase || (activity === "ready" ? "" : activity) || ""
-  const display = session ? phases[session.state] || phases[phase] || { label: "正在启动" } : null
+  const display = session ? phases[session.state] || phases[phase] || { label: "Starting" } : null
   const saving = session?.input_phase === "recording"
   const primary = saving ? "save" : "start"
   const resetPending = session?.active && actions.has(toggleAction)
   const secondary = session?.active ? [
-    { id: "save_without_reset", label: "保存并保持姿势" },
-    { id: "reset", label: "回到起始位置" },
-    { id: "discard", label: "丢弃本条", danger: true },
+    { id: "save_without_reset", label: "Save and hold pose" },
+    { id: "reset", label: "Return to start position" },
+    { id: "discard", label: "Discard episode", danger: true },
   ].filter(({ id }) => actions.has(id)) : []
   const starting = revision !== null && submitted === revision
   const occupied = workflow?.active && !session
-  const title = session?.active ? session.name.replace(/^collect:/, "") || "正在采集" : "新建采集"
+  const title = session?.active ? session.name.replace(/^collect:/, "") || "Collecting" : "Collect episodes"
 
   function send(action: string) {
     if (!allowed || !session || (action !== "stop" && !actions.has(action))) return
     void command.run(async () => {
       const prompt = action === "stop" && saving
-        ? { ...confirmations.stop, description: "本条录制尚未保存。结束后会关闭本次采集启动的驱动。" }
+        ? { ...confirmations.stop, description: "Save this recording before ending the session if you want to keep it. Ending the session stops its driver." }
         : confirmations[action]
       if (prompt && !(await confirm(prompt))) return
       await json("/api/action", { values: { action, run_id: session.run_id, revision: session.input_revision } })
@@ -86,7 +86,7 @@ export function Collection({ status, enabled, registry, confirm, openOperations 
   }
 
   return (
-    <section className="collection-section" aria-label="数据采集">
+    <section className="collection-section" aria-label="Data collection">
       <header className="collection-heading">
         <h2>{title}</h2>
         {display && <Status role="status" tone={display.tone}>{display.label}</Status>}
@@ -94,17 +94,17 @@ export function Collection({ status, enabled, registry, confirm, openOperations 
       <div className="collection-body">
         {session?.active ? (
           <>
-            {episode?.current != null && <p className="episode-count">第 <strong>{episode.current}</strong> 条录制</p>}
+            {episode?.current != null && <p className="episode-count">Episode <strong>{episode.current}</strong></p>}
             {actions.has(primary) && (
               <Button className="collection-primary" disabled={!allowed} onClick={() => send(primary)}>
-                {saving ? <Save /> : <Circle />}{saving ? "保存本条" : "开始录制"}
+                {saving ? <Save /> : <Circle />}{saving ? "Save episode" : "Start recording"}
               </Button>
             )}
             <div className="collection-footer">
-              <Button variant="ghost" className="danger" size="sm" disabled={!allowed} onClick={() => send("stop")}>结束采集</Button>
+              <Button variant="ghost" className="danger" size="sm" disabled={!allowed} onClick={() => send("stop")}>End session</Button>
               {(resetPending || secondary.length > 0) && (
                 <details className="collection-more">
-                  <summary>更多操作</summary>
+                  <summary>More actions</summary>
                   <div className="collection-extra">
                     {secondary.map(({ id, label, danger }) => (
                       <Button key={id} variant="secondary" size="sm" className={danger ? "danger" : ""}
@@ -113,7 +113,7 @@ export function Collection({ status, enabled, registry, confirm, openOperations 
                     {resetPending && <Label className="check-field">
                       <Switch checked={resetAfterSave} disabled={!allowed || session.input_phase !== "ready"}
                         onCheckedChange={() => send(toggleAction)} />
-                      保存后自动复位
+                      Reset after saving
                     </Label>}
                   </div>
                 </details>
@@ -122,22 +122,22 @@ export function Collection({ status, enabled, registry, confirm, openOperations 
           </>
         ) : occupied ? (
           <div className="workflow-actions">
-            <p className="muted">{workflow.workflow === "driver" ? "驱动正在运行，请先停止驱动。" : "有操作正在进行。"}</p>
-            <Button variant="ghost" size="sm" onClick={openOperations}>查看操作 <ArrowRight /></Button>
+            <p className="muted">{workflow.workflow === "driver" ? "Stop the driver to start a collection." : "Another operation is running."}</p>
+            <Button variant="ghost" size="sm" onClick={openOperations}>View operations <ArrowRight /></Button>
           </div>
-        ) : starting ? <p className="muted" role="status">正在启动采集…</p> : (
+        ) : starting ? <p className="muted" role="status">Starting collection…</p> : (
           <div className="collection-start">
-            <p className="muted">填写实验名和操作指令，然后开始录制。</p>
+            <p className="muted">Enter an experiment name and task prompt.</p>
             <CollectionSetup disabled={!enabled || !workflow} registry={registry}
               onStarted={() => { setSubmitted(revision); command.setMessage(undefined) }} />
-            {workflow && !enabled && <p className="muted">当前为只读模式。</p>}
-            {!workflow && <p className="muted">操作服务暂不可用。</p>}
-            {session?.state === "failed" && <Button variant="ghost" size="sm" onClick={openOperations}>查看失败原因 <ArrowRight /></Button>}
+            {workflow && !enabled && <p className="muted">Read-only mode.</p>}
+            {!workflow && <p className="muted">The operation service is unavailable.</p>}
+            {session?.state === "failed" && <Button variant="ghost" size="sm" onClick={openOperations}>View error <ArrowRight /></Button>}
           </div>
         )}
         {progress.length > 0 && session?.active && (
           <details className="progress-details">
-            <summary>采集进度</summary>
+            <summary>Collection progress</summary>
             <dl className="progress-list">{progress.map(({ id, label, current, total, detail, phase }) => (
               <div key={id}><dt>{label}</dt><dd>{[
                 current === null ? "" : total === null ? current : `${current} / ${total}`,
@@ -169,11 +169,11 @@ function CollectionSetup({ disabled, registry, onStarted }: {
 
   return (
     <Dialog open={open} onOpenChange={changeOpen}>
-      <DialogTrigger asChild><Button className="collection-primary" disabled={disabled}><Plus />开始新采集</Button></DialogTrigger>
+      <DialogTrigger asChild><Button className="collection-primary" disabled={disabled}><Plus />New collection</Button></DialogTrigger>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>新建采集</DialogTitle>
-          <DialogDescription>启动时机械臂和主控会复位。请先清空操作区域。</DialogDescription>
+          <DialogTitle>New collection</DialogTitle>
+          <DialogDescription>The arm and leader will reset at startup. Clear the work area first.</DialogDescription>
         </DialogHeader>
         {fields?.some(({ name, options }) => name === "config" && options?.length) ? (
           <CollectionForm fields={fields} disabled={disabled || command.pending} message={command.message}
@@ -185,11 +185,11 @@ function CollectionSetup({ disabled, registry, onStarted }: {
         ) : (
           <>
             {error || catalog ? (
-              <FormMessage message={{ text: error || "没有可用的采集配置。", error: true }} />
-            ) : <p className="muted" role="status">正在读取采集配置…</p>}
+              <FormMessage message={{ text: error || "No collection configuration is available.", error: true }} />
+            ) : <p className="muted" role="status">Loading collection configuration…</p>}
             <DialogFooter>
-              {error && <Button variant="secondary" onClick={retry}>重试</Button>}
-              <Button variant="ghost" onClick={() => changeOpen(false)}>取消</Button>
+              {error && <Button variant="secondary" onClick={retry}>Retry</Button>}
+              <Button variant="ghost" onClick={() => changeOpen(false)}>Cancel</Button>
             </DialogFooter>
           </>
         )}
@@ -219,33 +219,33 @@ function CollectionForm({ fields, disabled, message, onCancel, onSubmit }: {
 
   return (
     <form className="field-form" onSubmit={submit}>
-      <label className="field">实验名<Input name="experiment" autoComplete="off"
+      <label className="field">Experiment name<Input name="experiment" autoComplete="off"
         placeholder={experiment?.placeholder} required /></label>
-      <label className="field">操作指令
+      <label className="field">Task prompt
         <Textarea name="task" rows={3} required value={task} onChange={(event) => setTask(event.currentTarget.value)}
-          placeholder="例：把红色积木放进托盘" />
+          placeholder="Example: Place the red block in the tray" />
       </label>
       {prompts.length > 0 && (
         <div className="field">
-          <Label htmlFor="registered-prompt">已注册任务</Label>
+          <Label htmlFor="registered-prompt">Registered tasks</Label>
           <NativeSelect id="registered-prompt" defaultValue="" onChange={(event) => { if (event.currentTarget.value) setTask(event.currentTarget.value) }}>
-            <NativeSelectOption value="">选择指令</NativeSelectOption>
+            <NativeSelectOption value="">Choose a prompt</NativeSelectOption>
             {prompts.map(({ value, label }, index) => <NativeSelectOption key={index} value={value}>{label || value}</NativeSelectOption>)}
           </NativeSelect>
         </div>
       )}
       {configs.length > 1 ? (
         <details className="progress-details">
-          <summary>采集配置</summary>
-          <NativeSelect name="config" aria-label="采集配置" required value={configuration} onChange={(event) => setConfiguration(event.currentTarget.value)}>
+          <summary>Collection configuration</summary>
+          <NativeSelect name="config" aria-label="Collection configuration" required value={configuration} onChange={(event) => setConfiguration(event.currentTarget.value)}>
             {configs.map(({ value, label }) => <NativeSelectOption key={value} value={value}>{label || value}</NativeSelectOption>)}
           </NativeSelect>
         </details>
       ) : <input type="hidden" name="config" value={configuration} />}
       <FormMessage message={message} />
       <DialogFooter>
-        <Button type="button" variant="ghost" onClick={onCancel}>取消</Button>
-        <Button type="submit" disabled={disabled}>启动并复位</Button>
+        <Button type="button" variant="ghost" onClick={onCancel}>Cancel</Button>
+        <Button type="submit" disabled={disabled}>Start and reset</Button>
       </DialogFooter>
     </form>
   )
