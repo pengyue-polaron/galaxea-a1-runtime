@@ -5,6 +5,7 @@ from __future__ import annotations
 import socket
 import socketserver
 import threading
+from collections.abc import Callable
 from contextlib import suppress
 from pathlib import Path
 from typing import Any
@@ -41,8 +42,10 @@ class OperatorSessionServer:
         application: OperatorPanelApplication,
         *,
         socket_path: Path | None = None,
+        devices: Callable[[], dict[str, bool | None]] | None = None,
     ) -> None:
         self.application = application
+        self._devices = devices
         self.socket_path = socket_path or operator_session_socket_path()
         self._server = _OperatorUnixServer(self.socket_path, self)
         self._thread: threading.Thread | None = None
@@ -105,6 +108,9 @@ class OperatorSessionServer:
         if operation == "catalog":
             _require_exact_keys(request, {"schema_version", "operation"})
             return self.application.catalog()
+        if operation == "devices":
+            _require_exact_keys(request, {"schema_version", "operation"})
+            return self._devices() if self._devices is not None else {}
         if operation == "start":
             _require_exact_keys(
                 request,
@@ -165,6 +171,9 @@ class OperatorSessionClient:
 
     def catalog(self) -> dict[str, Any]:
         return self._request("catalog")
+
+    def devices(self) -> dict[str, Any]:
+        return self._request("devices")
 
     def start(self, workflow: str, values: dict[str, Any]) -> dict[str, Any]:
         return self._request("start", workflow=workflow, values=values)

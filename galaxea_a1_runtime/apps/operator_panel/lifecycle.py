@@ -25,8 +25,9 @@ from galaxea_a1_runtime.runtime.operator_session import (
 def serve_operator_session(repo_root: Path) -> int:
     """Supervise tracked workflows on the current-user Unix socket."""
 
-    application = OperatorPanelApplication(A1OperatorPanelAdapter(repo_root))
-    session = OperatorSessionServer(application)
+    adapter = A1OperatorPanelAdapter(repo_root)
+    application = OperatorPanelApplication(adapter)
+    session = OperatorSessionServer(application, devices=adapter.devices)
     session.start()
     success("Local Operator Session is ready.")
     try:
@@ -98,7 +99,7 @@ def _run_owned_collection(
     cli_mode: bool,
 ) -> int:
     application = OperatorPanelApplication(adapter)
-    session = OperatorSessionServer(application)
+    session = OperatorSessionServer(application, devices=adapter.devices)
     try:
         session.start()
         status = application.start({"workflow": "collect", "values": values})

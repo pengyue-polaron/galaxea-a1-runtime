@@ -13,11 +13,18 @@ from galaxea_a1_runtime.apps.lingbot.config import load_lingbot_config
 from galaxea_a1_runtime.apps.lingbot.operator_input import validate_scene_note
 from galaxea_a1_runtime.apps.reset.config import load_a1_home_pose
 from galaxea_a1_runtime.apps.teleop.collection_task import normalize_collection_task
-from galaxea_a1_runtime.apps.teleop.interaction import A1_COLLECTION_INTERACTION
+from galaxea_a1_runtime.apps.teleop.interaction import (
+    A1_COLLECTION_INTERACTION,
+    GUIDED_COLLECTION_ACTIONS,
+)
+from galaxea_a1_runtime.apps.teleop.reset_config import require_guided_reset
 from galaxea_a1_runtime.collection import validate_experiment_name
 from galaxea_a1_runtime.configuration.paths import SYSTEM_CONFIG
 from galaxea_a1_runtime.configuration.system import load_system_config
-from galaxea_a1_runtime.teleop.config import load_teleop_config
+from galaxea_a1_runtime.teleop.config import (
+    load_teleop_config,
+    validate_collection_config,
+)
 
 
 def build_a1_workflow_launch(
@@ -61,6 +68,12 @@ def build_a1_workflow_launch(
         config = load_teleop_config(config_path, repo_root=root)
         experiment = validate_experiment_name(_text(values, "experiment"))
         task = normalize_collection_task(_text(values, "task"))
+        guided = values.get("guided", False)
+        if not isinstance(guided, bool):
+            raise ValueError("guided must be a boolean")
+        if guided:
+            validate_collection_config(config)
+            require_guided_reset(config)
         return WorkflowLaunch(
             workflow="collect",
             name=f"collect:{experiment}",
@@ -70,10 +83,14 @@ def build_a1_workflow_launch(
                 str(config.path),
                 "--task",
                 task,
+                *(("--guided",) if guided else ()),
                 "collect",
                 experiment,
             ),
-            input_actions=A1_COLLECTION_INTERACTION.input_actions,
+            input_actions=(
+                A1_COLLECTION_INTERACTION.input_actions
+                + (GUIDED_COLLECTION_ACTIONS if guided else ())
+            ),
         )
 
     if workflow in {"dataset-doctor", "export-v21"}:

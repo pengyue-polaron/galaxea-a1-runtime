@@ -108,7 +108,7 @@ def run_teleop_session(
     hz: float,
     stop_requested: threading.Event,
     on_live: Callable[[], None] = lambda: None,
-    on_leader_read: Callable[[], None] = lambda: None,
+    on_leader_read: Callable[[Mapping[str, object]], None] = lambda _: None,
     monotonic: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
 ) -> int:
@@ -142,7 +142,7 @@ def _control_loop(
     hz: float,
     stop_requested: threading.Event,
     on_live: Callable[[], None],
-    on_leader_read: Callable[[], None],
+    on_leader_read: Callable[[Mapping[str, object]], None],
     monotonic: Callable[[], float],
     sleep: Callable[[float], None],
 ) -> int:
@@ -157,9 +157,11 @@ def _control_loop(
     while not stop_requested.is_set():
         started = monotonic()
         observation = dict(robot.get_observation())
-        raw_action = dict(teleop.get_action())
-        on_leader_read()
-        teleop_action = dict(teleop_action_processor((raw_action, observation)))
+        leader_positions = teleop.get_action()
+        on_leader_read(leader_positions)
+        teleop_action = dict(
+            teleop_action_processor((dict(leader_positions), observation))
+        )
         robot_action = dict(robot_action_processor((teleop_action, observation)))
         robot.send_action(robot_action)
         frames += 1

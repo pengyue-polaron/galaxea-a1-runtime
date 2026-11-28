@@ -10,6 +10,7 @@ from embodied_ops import print_dataset_report, standard_dataset_report
 from galaxea_a1_runtime.apps.teleop.collection_task import normalize_collection_task
 from galaxea_a1_runtime.apps.teleop.dataset_contract import direct_dataset_identity
 from galaxea_a1_runtime.apps.teleop.metadata import collection_lifecycle_provenance
+from galaxea_a1_runtime.apps.teleop.reset_config import require_guided_reset
 from galaxea_a1_runtime.collection import validate_experiment_name
 from galaxea_a1_runtime.console import ArgumentParser, failure
 from galaxea_a1_runtime.lerobot.direct_recording import (
@@ -67,12 +68,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--task")
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--allow-absent", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--guided", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
 
     try:
         root = args.repo_root.resolve()
         config_path = args.config or default_config_path(root)
         config = load_teleop_config(config_path, repo_root=root)
+        if args.guided:
+            require_guided_reset(config)
         report = dataset_report(
             config,
             experiment=args.experiment,

@@ -153,9 +153,10 @@ A task registry has one `catalog.json` identity and one create-only
 stable id, train/OOD provenance, and deterministic display order. Registration
 creates a new record atomically; it never rewrites the catalog or an existing
 record. Top-level task catalogs are collection-facing and provide the workspace's
-task set and prompt selector and the default `just prompts` listing. The
-authenticated collection dialog creates these catalogs and prompts through
-the shared create-only registry. New Web prompts are registered as OOD.
+Task Name list and the default `just prompts` listing. Each choice binds an exact
+prompt record to its collection ID. A web registration uses the Task Name as
+the exact prompt and derives a stable collection ID from it. The web workspace
+uses the shared create-only registry with OOD provenance.
 A nested model-bound catalog may expose the strict
 prompt subset and provenance of one checkpoint without reclassifying the
 collection experiment's catalog; nested catalogs are not offered as collection

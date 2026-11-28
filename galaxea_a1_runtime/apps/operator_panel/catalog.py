@@ -182,6 +182,7 @@ def _workflow_forms(
         hardware_fields=[collection_config],
         collect_fields=[
             collection_config,
+            checkbox_field("guided", "Start recording after startup reset"),
             text_field(
                 "experiment",
                 "Experiment",

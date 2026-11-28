@@ -29,12 +29,14 @@ export type CameraName = "front" | "wrist"
 export type Diagnostic = { name: string; level: number; message: string; values: Record<string, string> }
 export type Transform = { parent: string; child: string; static: boolean; position: number[]; quaternion: number[] }
 export type RosLog = { seconds: number; level: number; name: string; message: string }
+export type ArmPresence = Record<"leader" | "follower", boolean | null>
 export type Telemetry = {
   cameras: Record<CameraName, boolean>
   devices: Record<CameraName | "leader" | "follower", boolean | null>
   workflow: CollectionStatus
   control_enabled: boolean
   robot_live: boolean
+  leader_positions: Record<string, number> | null
   diagnostics: Diagnostic[]
   transforms: Transform[]
   logs: RosLog[]

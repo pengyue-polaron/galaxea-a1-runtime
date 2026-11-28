@@ -7,6 +7,7 @@ BASE_RUNTIME="${ROOT}/scripts/runtime/a1_runtime.sh"
 CAMERA_RUNTIME="${ROOT}/scripts/apps/cameras/a1_camera_web_runtime.sh"
 CONFIG_PATH=""
 COLLECTION_TASK=""
+GUIDED_COLLECTION=false
 
 runtime_args=()
 while (( $# > 0 )); do
@@ -27,6 +28,10 @@ while (( $# > 0 )); do
       COLLECTION_TASK="$2"
       shift 2
       ;;
+    --guided)
+      GUIDED_COLLECTION=true
+      shift
+      ;;
     *)
       runtime_args+=("$1")
       shift
@@ -35,8 +40,8 @@ while (( $# > 0 )); do
 done
 set -- "${runtime_args[@]}"
 
-if [[ -n "${COLLECTION_TASK}" && "${1:-}" != "collect" ]]; then
-  a1_fail "--task is valid only with collect."
+if [[ "${1:-}" != "collect" && ( -n "${COLLECTION_TASK}" || "${GUIDED_COLLECTION}" == true ) ]]; then
+  a1_fail "--task and --guided are valid only with collect."
   exit 2
 fi
 
@@ -308,7 +313,10 @@ collect() {
     --allow-absent
   )
   if [[ -n "${COLLECTION_TASK}" ]]; then
-    preflight_args+=(--task "${COLLECTION_TASK}")
+    preflight_args+=("--task=${COLLECTION_TASK}")
+  fi
+  if [[ "${GUIDED_COLLECTION}" == true ]]; then
+    preflight_args+=(--guided)
   fi
   if ! PYTHONPATH="${ROOT}:${PYTHONPATH:-}" "${PYTHON_BIN}" \
     -m galaxea_a1_runtime.apps.teleop.dataset_doctor \
@@ -325,14 +333,19 @@ collect() {
   trap cleanup_collect EXIT
   "${CAMERA_RUNTIME}" --config "${SYSTEM_CONFIG_PATH}"
   start_services
-  start_bridge
+  if [[ "${GUIDED_COLLECTION}" != true ]]; then
+    start_bridge
+  fi
   a1_step "Recording a canonical LeRobotDataset v3 from the persistent Camera Bridge."
   local collector_args=(
     --experiment "${experiment}"
     --config "${CONFIG_PATH}"
   )
   if [[ -n "${COLLECTION_TASK}" ]]; then
-    collector_args+=(--task "${COLLECTION_TASK}")
+    collector_args+=("--task=${COLLECTION_TASK}")
+  fi
+  if [[ "${GUIDED_COLLECTION}" == true ]]; then
+    collector_args+=(--guided)
   fi
   PYTHONPATH="${ROOT}/third_party/A1_SDK/install/lib/python3/dist-packages:${ROOT}/.cache/ros1_python_overlay:${PYTHONPATH:-}" \
     uv run --project "${ROOT}" python "${ROOT}/scripts/apps/teleop/teleop_collect.py" \

@@ -11,6 +11,7 @@ from embodied_ops import (
     announce_episode_capture,
     announce_episode_outcome,
 )
+from embodied_ops.operator_panel import announce_input
 
 from galaxea_a1_runtime.apps.teleop.bag_retention import (
     announce_removals,
@@ -67,6 +68,7 @@ class TeleopEpisodeSession:
         *,
         on_recording_ready: Callable[[], None],
         reset_after_save: bool,
+        choose_reset_after_stop: Callable[[], bool] | None = None,
     ) -> EpisodeCompletion:
         try:
             recording = record_episode(
@@ -78,6 +80,9 @@ class TeleopEpisodeSession:
                 on_ready=lambda: self._announce_recording_ready(
                     episode_index, on_recording_ready
                 ),
+                on_stopping=(
+                    _announce_stopping if choose_reset_after_stop is not None else None
+                ),
             )
             decision = recording.decision
             if decision == EpisodeDecision.SAVE:
@@ -88,6 +93,10 @@ class TeleopEpisodeSession:
                         elapsed_s=recording.elapsed_s,
                     )
                 )
+                if choose_reset_after_stop is not None:
+                    return EpisodeCompletion(
+                        decision, reset_required=choose_reset_after_stop()
+                    )
             else:
                 remove_raw_episode(
                     self.config,
@@ -189,3 +198,7 @@ class TeleopEpisodeSession:
             override=recording.reset_required_override,
             reset_after_save=reset_after_save,
         )
+
+
+def _announce_stopping() -> None:
+    announce_input((), phase="saving", detail="Finalizing the recording.")

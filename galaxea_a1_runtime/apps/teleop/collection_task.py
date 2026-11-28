@@ -45,6 +45,44 @@ def list_collection_task_sets(repo_root: Path) -> list[dict[str, Any]]:
     return sets
 
 
+def collection_tasks(task_sets: list[dict[str, Any]]) -> list[dict[str, str]]:
+    return [
+        {
+            "id": f"{task_set['id']}/{prompt['id']}",
+            "name": prompt["text"],
+            "collection": task_set["id"],
+            "prompt": prompt["text"],
+        }
+        for task_set in task_sets
+        for prompt in task_set["prompts"]
+    ]
+
+
+def register_collection_task(repo_root: Path, name: Any) -> dict[str, Any]:
+    if not isinstance(name, str):
+        raise ValueError("Enter a task name.")
+    name = normalize_collection_task(name)
+    if "\x00" in name:
+        raise ValueError("The task name contains a null character.")
+    slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+    digest = sha256(name.encode("utf-8")).hexdigest()[:16]
+    set_id = f"{slug[:63].rstrip('-') or 'task'}-{digest}"
+    sets = list_collection_task_sets(repo_root)
+    tasks = collection_tasks(sets)
+    matches = [task for task in tasks if task["name"] == name]
+    if len(matches) > 1:
+        raise ValueError("This task name is in multiple collections. Select one.")
+    if matches:
+        return {"tasks": tasks, "task_id": matches[0]["id"]}
+    result = register_collection_prompt(
+        repo_root, {"task_set": set_id, "prompt": name, "new_set": True}
+    )
+    return {
+        "tasks": collection_tasks(result["task_sets"]),
+        "task_id": f"{set_id}/{result['prompt_id']}",
+    }
+
+
 def register_collection_prompt(
     repo_root: Path, payload: dict[str, Any]
 ) -> dict[str, Any]:

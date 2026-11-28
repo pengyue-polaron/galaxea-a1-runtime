@@ -41,9 +41,12 @@ from galaxea_a1_runtime.apps.teleop.collection_task import (
 )
 from galaxea_a1_runtime.apps.teleop.interaction import (
     A1_COLLECTION_INTERACTION,
+    GUIDED_RECORDING_ACTION_IDS,
+    GUIDED_REVIEW_ACTION_IDS,
     CollectionReadyAction,
     collection_ready_action_ids,
     normalize_collection_ready_action,
+    normalize_collection_recording_decision,
 )
 from galaxea_a1_runtime.apps.teleop.bag_capture import require_source_topics_delivered
 from galaxea_a1_runtime.apps.teleop.bag_export import (
@@ -57,6 +60,7 @@ from galaxea_a1_runtime.apps.teleop.bag_retention import (
 )
 from galaxea_a1_runtime.apps.teleop.export_queue import ExportStats
 from galaxea_a1_runtime.apps.teleop.ros_state import RosTeleopState
+from galaxea_a1_runtime.apps.teleop.reset_config import require_guided_reset
 from galaxea_a1_runtime.configuration.cameras import required_front_roi
 from galaxea_a1_runtime.collection import (
     validate_experiment_name,
@@ -92,7 +96,15 @@ def load_or_prompt_task(
     return normalize_collection_task(task)
 
 
-def run(config: TeleopConfig, *, experiment: str, task: str | None = None) -> int:
+def run(
+    config: TeleopConfig,
+    *,
+    experiment: str,
+    task: str | None = None,
+    guided: bool = False,
+) -> int:
+    if guided:
+        require_guided_reset(config)
     experiment = validate_experiment_name(experiment)
     front_crop = required_front_roi(config.system.cameras)
     identity = direct_dataset_identity(config, experiment)
@@ -113,15 +125,13 @@ def run(config: TeleopConfig, *, experiment: str, task: str | None = None) -> in
             f"· agent_view_roi={'full-frame' if front_crop is None else front_crop.xywh}"
         ),
     )
+    if guided:
+        announce_progress("destination", "Prompt", 0, None, detail=task, force=True)
 
     rospy.init_node("a1_teleop_collect", anonymous=False, disable_signals=True)
     ros_state = RosTeleopState(config)
-    step("Waiting for ROS state")
-    ros_state.wait_ready(timeout_s=config.collection.ready_timeout_s)
-    success("ROS state ready.")
-    step("Verifying robot telemetry delivery")
-    require_source_topics_delivered(config.system)
-    success("Robot telemetry streams are live.")
+    if not guided:
+        _require_collection_feedback(config, ros_state)
     announce_removals(enforce_raw_retention(config))
     usage = raw_recordings_usage(config)
     if usage is not None:
@@ -132,15 +142,29 @@ def run(config: TeleopConfig, *, experiment: str, task: str | None = None) -> in
 
     discarded = 0
     interrupted = False
+    auto_start = guided
+    episodes: TeleopEpisodeSession | None = None
     cameras = TeleopCameraSession(config)
     try:
         step("Starting cameras")
         camera_summary = cameras.start()
         success(f"Cameras ready: {camera_summary}")
         if config.collection.reset_policy.before_collection:
+            announce_progress(
+                "collection",
+                "Collection episode",
+                episode_index,
+                None,
+                phase="resetting",
+                detail="Returning both arms to the start position",
+                force=True,
+            )
             step("Resetting A1 and leader before the first episode")
             reset_for_next_episode(config.path)
-            ros_state.wait_ready(timeout_s=config.collection.ready_timeout_s)
+            if guided:
+                _require_collection_feedback(config, ros_state)
+            else:
+                ros_state.wait_ready(timeout_s=config.collection.ready_timeout_s)
             success("Pre-collection Reset complete; fresh ROS state ready.")
         episodes = TeleopEpisodeSession(
             config=config,
@@ -159,37 +183,16 @@ def run(config: TeleopConfig, *, experiment: str, task: str | None = None) -> in
                 task=task,
                 stats=episodes.export_stats(),
             )
-            announce_progress(
-                "collection",
-                "Collection episode",
-                episode_index,
-                None,
-                phase="ready",
-                detail=status_detail,
-                force=True,
-            )
-            ready_action_ids = collection_ready_action_ids(
-                reset_after_save=reset_after_save
-            )
-            announce_input(
-                ready_action_ids,
-                phase="ready",
-                detail=(
-                    f"{status_detail} · Reset after save="
-                    f"{'on' if reset_after_save else 'off'}"
-                ),
-            )
-            command = (
-                input(
-                    style(
-                        A1_COLLECTION_INTERACTION.start_prompt(episode_index),
-                        Tone.STEP,
-                    )
+            if auto_start:
+                auto_start = False
+                ready_action = CollectionReadyAction.START
+            else:
+                ready_action = _wait_for_episode_start(
+                    episode_index,
+                    status_detail,
+                    guided=guided,
+                    reset_after_save=reset_after_save,
                 )
-                .strip()
-                .lower()
-            )
-            ready_action = normalize_collection_ready_action(command)
             if ready_action is CollectionReadyAction.QUIT:
                 break
             if ready_action is CollectionReadyAction.ENABLE_RESET_AFTER_SAVE:
@@ -240,7 +243,9 @@ def run(config: TeleopConfig, *, experiment: str, task: str | None = None) -> in
                     force=True,
                 )
                 announce_input(
-                    A1_COLLECTION_INTERACTION.recording_action_ids,
+                    GUIDED_RECORDING_ACTION_IDS
+                    if guided
+                    else A1_COLLECTION_INTERACTION.recording_action_ids,
                     phase="recording",
                     detail=recording_detail,
                 )
@@ -249,8 +254,10 @@ def run(config: TeleopConfig, *, experiment: str, task: str | None = None) -> in
                 episode_index,
                 on_recording_ready=announce_recording_ready,
                 reset_after_save=reset_after_save,
+                choose_reset_after_stop=_choose_reset_after_stop if guided else None,
             )
             episodes.poll_exports()
+            _raise_export_failure(episodes)
             if completion.decision == EpisodeDecision.QUIT:
                 break
             if completion.decision == EpisodeDecision.SAVE:
@@ -272,11 +279,14 @@ def run(config: TeleopConfig, *, experiment: str, task: str | None = None) -> in
                     force=True,
                 )
                 reset_for_next_episode(config.path)
+                ros_state.wait_ready(timeout_s=config.collection.ready_timeout_s)
     except (KeyboardInterrupt, EOFError):
         print()
         interrupted = True
     finally:
         cameras.close()
+    if episodes is None:
+        return 130 if interrupted or rospy.is_shutdown() else 1
     if not interrupted and not rospy.is_shutdown():
         _raise_export_failure(episodes)
         pending = episodes.drain_exports()
@@ -314,6 +324,57 @@ def run(config: TeleopConfig, *, experiment: str, task: str | None = None) -> in
         force=True,
     )
     return 0
+
+
+def _require_collection_feedback(
+    config: TeleopConfig, ros_state: RosTeleopState
+) -> None:
+    step("Waiting for ROS state")
+    ros_state.wait_ready(timeout_s=config.collection.ready_timeout_s)
+    success("ROS state ready.")
+    step("Verifying robot telemetry delivery")
+    require_source_topics_delivered(config.system)
+    success("Robot telemetry streams are live.")
+
+
+def _wait_for_episode_start(
+    episode_index: int, detail: str, *, guided: bool, reset_after_save: bool
+) -> CollectionReadyAction:
+    announce_progress(
+        "collection",
+        "Collection episode",
+        episode_index,
+        None,
+        phase="ready",
+        detail=detail,
+        force=True,
+    )
+    actions = ("start", "reset", "quit")
+    if guided:
+        detail = "Ready for the next episode."
+    else:
+        actions = collection_ready_action_ids(reset_after_save=reset_after_save)
+        detail += f" · Reset after save={'on' if reset_after_save else 'off'}"
+    announce_input(actions, phase="ready", detail=detail)
+    command = input(
+        style(A1_COLLECTION_INTERACTION.start_prompt(episode_index), Tone.STEP)
+    )
+    return normalize_collection_ready_action(command)
+
+
+def _choose_reset_after_stop() -> bool:
+    announce_input(
+        GUIDED_REVIEW_ACTION_IDS,
+        phase="review",
+        detail="Recording stopped. Reset both arms or keep the current pose.",
+    )
+    while True:
+        command = input(style("Recording stopped. Reset both arms? [y/n] ", Tone.STEP))
+        # A Stop sent as the duration limit elapsed may already be in stdin.
+        if command.strip():
+            response = normalize_collection_recording_decision(command)
+            if response.reset_required_override is not None:
+                return response.reset_required_override
 
 
 def _raise_export_failure(episodes: TeleopEpisodeSession) -> None:
@@ -356,10 +417,14 @@ def reset_for_next_episode(teleop_config: Path) -> None:
 
 
 def run_safely(
-    config: TeleopConfig, *, experiment: str, task: str | None = None
+    config: TeleopConfig,
+    *,
+    experiment: str,
+    task: str | None = None,
+    guided: bool = False,
 ) -> int:
     try:
-        return run(config, experiment=experiment, task=task)
+        return run(config, experiment=experiment, task=task, guided=guided)
     except (RuntimeError, ValueError) as exc:
         failure(str(exc))
         return 1

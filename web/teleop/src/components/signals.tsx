@@ -89,6 +89,20 @@ export default function Signals({ telemetry, active }: { telemetry: Telemetry | 
             <Plot label="Gripper stroke over time" empty="Waiting for gripper feedback" samples={samples} series={gripperSeries} />
           </div>
         </section>
+        <section className="workspace-section" aria-label="Leader positions">
+          <header className="section-heading"><h2>SO Leader</h2></header>
+          <div className="section-body">
+            {telemetry?.leader_positions ? (
+              <dl className="position-list">
+                {Object.entries(telemetry.leader_positions).map(([name, value]) => (
+                  <div key={name}><dt>{name.replace(/\.pos$/, "").replace(/^joint(\d+)$/, (_, index) => `Joint ${Number(index) + 1}`)}</dt>
+                    <dd>{value.toFixed(1)}{name === "gripper.pos" ? "%" : "°"}</dd>
+                  </div>
+                ))}
+              </dl>
+            ) : <p className="muted">Waiting for leader feedback</p>}
+          </div>
+        </section>
       </div>
       <Logs telemetry={telemetry} />
     </div>

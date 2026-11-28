@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react"
-import { Maximize, Minimize, Power, Video, VideoOff } from "lucide-react"
+import { Maximize, Minimize, Video, VideoOff } from "lucide-react"
 import { Collection } from "@/components/collection"
 import { FormMessage, Status, type Confirm, type Tone } from "@/components/feedback"
 import { Button } from "@/components/ui/button"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { json, useCommand } from "@/lib/api"
+import { json, useCommand, usePoll } from "@/lib/api"
 import type { useCatalog } from "@/lib/catalog"
-import type { CameraName, Diagnostic, Telemetry, Transform } from "@/lib/contracts"
+import type { ArmPresence, CameraName, Diagnostic, Telemetry, Transform } from "@/lib/contracts"
 
 const systemTheme = window.matchMedia("(prefers-color-scheme: dark)")
 export function subscribeTheme(update: () => void) {
@@ -26,7 +26,7 @@ export function Overview({ telemetry, active, registry, confirm, openOperations 
 }) {
   return (
     <div className="collection-page">
-      <DeviceControls telemetry={telemetry} registry={registry} confirm={confirm} openOperations={openOperations} />
+      <DeviceControls telemetry={telemetry} active={active} registry={registry} openOperations={openOperations} />
       <div className="overview-grid">
         <div className="camera-previews">
           {(["front", "wrist"] as const).map((camera) => (
@@ -42,57 +42,42 @@ export function Overview({ telemetry, active, registry, confirm, openOperations 
   )
 }
 
-function DeviceControls({ telemetry, registry, confirm, openOperations }: {
+function DeviceControls({ telemetry, active, registry, openOperations }: {
   telemetry: Telemetry | null
+  active: boolean
   registry: ReturnType<typeof useCatalog>
-  confirm: Confirm
   openOperations: () => void
 }) {
   const command = useCommand()
   const [submitted, setSubmitted] = useState("")
   const workflow = telemetry?.workflow.available ? telemetry.workflow : null
-  const driver = workflow?.active && workflow.workflow === "driver" ? workflow : null
+  const { value: presence } = usePoll<ArmPresence>("/api/devices", 1500, active)
   const run = workflow ? `${workflow.run_id}:${workflow.revision}` : ""
   const busy = !telemetry?.control_enabled || !workflow || command.pending || run === submitted
-  const driverConfig = registry.catalog?.workflows.find(({ id }) => id === "driver")?.fields
-    .find(({ name }) => name === "config")?.default
   const startCamera = registry.catalog?.camera_controls.find(({ values }) => values.action === "start")
   const showStartCamera = startCamera && !workflow?.active && !(telemetry?.cameras.front && telemetry.cameras.wrist)
   const deviceFailure = workflow?.state === "failed" && ["driver", "camera"].includes(workflow.workflow)
-  const follower = telemetry?.devices.follower
-  const leader = telemetry?.devices.leader
-
-  function toggleDriver() {
-    if (busy) return
-    void command.run(async () => {
-      if (driver) {
-        await json("/api/stop", { values: { run_id: driver.run_id } })
-      } else {
-        if (workflow?.active || typeof driverConfig !== "string") return
-        if (!(await confirm({ title: "Start A1 driver", description: "Make sure the arm is powered on and the work area is clear.", action: "Start driver" }))) return
-        await json("/api/start", { values: { workflow: "driver", values: { config: driverConfig } } })
-      }
-      setSubmitted(run)
-    })
-  }
 
   return (
     <section className="device-controls" aria-label="Devices">
       <dl className="device-bar" aria-label="Device status">
-        <div><dt>SO-Leader</dt><dd><Status tone={leader ? "ok" : "neutral"}>{leader ? "Connected" : leader === false ? "No feedback" : "Unknown"}</Status></dd></div>
-        <div><dt>A1 follower</dt><dd><Status tone={follower ? "ok" : "neutral"}>
-          {follower ? "Connected" : driver?.state === "stopping" ? "Stopping" : driver ? "Waiting for feedback" : follower === false ? "No feedback" : "Unknown"}
-        </Status></dd></div>
+        {(["leader", "follower"] as const).map((arm) => (
+          <div key={arm}>
+            <dt>{arm === "leader" ? "SO Leader" : "A1 Follower"}</dt>
+            <dd><Status tone={presence?.[arm] ? "ok" : "neutral"}>
+              {presence?.[arm] === true ? "USB detected" : presence?.[arm] === false ? "USB missing" : "USB unknown"}
+            </Status></dd>
+            <dd><Status tone={telemetry?.devices[arm] ? "ok" : "neutral"}>
+              {telemetry?.devices[arm] === true ? "Live feedback" : telemetry?.devices[arm] === false ? "No feedback" : "Feedback unknown"}
+            </Status></dd>
+          </div>
+        ))}
       </dl>
       <div className="device-actions">
         {showStartCamera && <Button variant="ghost" size="sm" disabled={busy} onClick={() => void command.run(async () => {
           await json("/api/start", { values: { workflow: startCamera.workflow, values: startCamera.values } })
           setSubmitted(run)
         })}><Video />Start cameras</Button>}
-        {(driver || !workflow?.active && follower !== true && typeof driverConfig === "string") && (
-          <Button variant="secondary" size="sm" disabled={busy || driver?.state === "stopping"}
-            onClick={toggleDriver}><Power />{driver ? "Stop driver" : "Start driver"}</Button>
-        )}
         {workflow?.active && workflow.workflow === "camera" && <Status role="status">Updating cameras</Status>}
         {deviceFailure && <Button variant="ghost" className="danger" size="sm" onClick={openOperations}>View device error</Button>}
       </div>

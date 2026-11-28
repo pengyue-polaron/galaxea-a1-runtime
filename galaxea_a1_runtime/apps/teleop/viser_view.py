@@ -16,7 +16,11 @@ from embodied_ops.foxglove import (
     prepare_collection_stop,
 )
 
-from galaxea_a1_runtime.apps.teleop.interaction import A1_COLLECTION_INTERACTION
+from galaxea_a1_runtime.apps.teleop.interaction import (
+    A1_COLLECTION_INTERACTION,
+    GUIDED_RECORDING_ACTION_IDS,
+    GUIDED_REVIEW_ACTION_IDS,
+)
 from galaxea_a1_runtime.apps.teleop.leader_feedback import LeaderFeedback
 from galaxea_a1_runtime.configuration.system import SystemConfig, load_system_config
 from galaxea_a1_runtime.observability import observation_asset_uris
@@ -31,7 +35,9 @@ _PLOT_SAMPLES = 300
 _GRIPPER_NAME = ("gripper_stroke_mm",)
 _PHASE_ACTIONS = {
     "ready": A1_COLLECTION_INTERACTION.start_action_ids,
-    "recording": A1_COLLECTION_INTERACTION.recording_action_ids,
+    "recording": A1_COLLECTION_INTERACTION.recording_action_ids
+    + GUIDED_RECORDING_ACTION_IDS,
+    "review": GUIDED_REVIEW_ACTION_IDS,
 }
 
 
@@ -169,7 +175,7 @@ class TeleopTelemetry:
     def status(self) -> dict:
         now = monotonic()
         wall_ns = time_ns()
-        leader_online = self.leader_feedback.online(
+        leader_positions = self.leader_feedback.sample(
             max_age_s=self.system.joint_safety.max_feedback_age_s
         )
         observation = self.system.observability
@@ -191,10 +197,11 @@ class TeleopTelemetry:
                 "devices": {
                     "front": self._camera_online("front", wall_ns),
                     "wrist": self._camera_online("wrist", wall_ns),
-                    "leader": leader_online,
+                    "leader": leader_positions is not None,
                     "follower": measured is not None,
                 },
                 "robot_live": measured is not None,
+                "leader_positions": leader_positions,
                 "diagnostics": self.diagnostics
                 if now - self.diagnostic_at <= lifetime
                 else [],

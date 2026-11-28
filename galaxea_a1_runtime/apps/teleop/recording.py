@@ -39,7 +39,9 @@ class RecordedEpisode:
     reset_required_override: bool | None = None
 
 
-def record_episode(*, config, experiment, task, cameras, ros_state, on_ready):
+def record_episode(
+    *, config, experiment, task, cameras, ros_state, on_ready, on_stopping=None
+):
     import rospy
 
     initial = _position_vector(ros_state)
@@ -90,6 +92,8 @@ def record_episode(*, config, experiment, task, cameras, ros_state, on_ready):
             ):
                 decision = normalize_collection_recording_decision(user_input)
                 outcome = decision.decision
+                if on_stopping is not None:
+                    on_stopping()
                 break
             announce_progress(
                 "capture",

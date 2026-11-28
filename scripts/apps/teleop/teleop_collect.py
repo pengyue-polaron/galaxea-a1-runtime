@@ -23,13 +23,16 @@ def main() -> int:
     parser = ArgumentParser(description="Record Galaxea A1 teleop episodes.")
     parser.add_argument("--experiment", required=True)
     parser.add_argument("--task")
+    parser.add_argument("--guided", action="store_true")
     parser.add_argument("--config", type=Path, default=default_config_path(ROOT))
     args = parser.parse_args()
     config = load_teleop_config(args.config, repo_root=ROOT)
     validate_collection_config(config)
     from galaxea_a1_runtime.apps.teleop.collector import run_safely
 
-    return run_safely(config, experiment=args.experiment, task=args.task)
+    return run_safely(
+        config, experiment=args.experiment, task=args.task, guided=args.guided
+    )
 
 
 if __name__ == "__main__":

@@ -23,9 +23,12 @@ try:  # LeRobot 0.6.0 source layout
 except ModuleNotFoundError:  # LeRobot 0.6.1 wheel layout
     from lerobot.lerobot_types import RobotAction, TransitionKey
 
-DEFAULT_LEADER_JOINT_KEYS = tuple(f"joint{index}.pos" for index in range(6))
+from galaxea_a1_runtime.teleop.config_schema import (
+    DEFAULT_GRIPPER_INPUT_KEY,
+    DEFAULT_LEADER_JOINT_KEYS,
+)
+
 DEFAULT_A1_JOINT_KEYS = tuple(f"joint_{index}_rad" for index in range(1, 7))
-DEFAULT_GRIPPER_INPUT_KEY = "gripper.pos"
 DEFAULT_GRIPPER_OUTPUT_KEY = "gripper_normalized"
 LEADER_DEGREE_PERIOD = 360.0
 

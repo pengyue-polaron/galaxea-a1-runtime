@@ -60,6 +60,14 @@ A1_COLLECTION_INTERACTION = CollectionInteraction(
     recording_action_ids=("save", "save_without_reset", "discard", "quit"),
 )
 
+GUIDED_COLLECTION_ACTIONS = (
+    InputAction("stop_recording", "Stop recording", "\n", "primary"),
+    InputAction("reset_after_stop", "Reset both arms", "y\n", "primary"),
+    InputAction("keep_pose_after_stop", "Keep current pose", "n\n"),
+)
+GUIDED_RECORDING_ACTION_IDS = ("stop_recording",)
+GUIDED_REVIEW_ACTION_IDS = ("reset_after_stop", "keep_pose_after_stop")
+
 
 def normalize_collection_ready_action(text: str | None) -> CollectionReadyAction:
     """Accept only one explicit action at the pre-episode gate."""

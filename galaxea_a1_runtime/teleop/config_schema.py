@@ -10,6 +10,10 @@ from embodied_ops import CollectionResetPolicy, LeadingStillnessConfig
 from galaxea_a1_runtime.configuration.system import SystemConfig
 
 
+DEFAULT_LEADER_JOINT_KEYS = tuple(f"joint{index}.pos" for index in range(6))
+DEFAULT_GRIPPER_INPUT_KEY = "gripper.pos"
+
+
 @dataclass(frozen=True)
 class JointMappingConfig:
     scale: tuple[float, ...]

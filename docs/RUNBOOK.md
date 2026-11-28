@@ -473,25 +473,24 @@ seven days across browser and workspace restarts, using a login cookie. Signing
 out revokes that cookie. Changing the password invalidates all remembered logins.
 The workspace uses HTTP on the trusted LAN, so network traffic remains unencrypted.
 
-For normal collection, open **Collection → New collection** and select a **Task set**
-and **Prompt**. Use **New task set** to register a set and its first prompt or
-**Register prompt** to add a prompt to the selected set. Saving either form selects
-the registered prompt in the collection dialog. Existing prompts can be reused
-across episodes. The experiment name defaults to the selected task set ID and
-can be edited. **Use a one-time prompt** accepts an exact prompt without registering it.
+On **Collection**, each arm shows **USB detected** when the host sees its
+configured serial device and **Live feedback** when it receives fresh readings.
+Before a collection starts, either arm can be detected without live feedback.
+**Signals & logs** shows the SO Leader positions after its bridge starts.
 
-Choose **Start and reset** to start the cameras and A1 runtime. At **Ready**, the
-leader can teleoperate the arm. Hold the arm still after **Start recording** until
-the **Recording** indicator appears. Use **Save episode** to save the take.
-Between episodes, use **Reset position** or enable **Reset after saving**. Select
-**End session** when finished.
-Enter the exact experiment name to resume it. Existing experiment suggestions
-are available in the dataset tools.
+Select a **Task Name** or use **New task** to register one on the same page.
+The page shows its **Collection** and exact **Prompt**. A new task uses the
+entered name as its prompt and gets a stable collection ID. Select the same
+registered task in a later session to continue recording into that collection.
 
-To inspect A1 feedback before collecting, use **Collection → Start driver**. It owns the
-driver until **Stop driver** or **Start and reset** in the collection dialog.
-The latter stops the standalone driver before starting collection. Use
-**Operations → Hardware check** for the device probe and **Operation log** for startup failures.
+Choose **Start collection**, then confirm **Reset and record**. The runtime
+starts the cameras and A1 driver, resets both arms, and starts the first
+recording automatically. Hold still until **Recording** appears.
+**Stop recording** closes the take and queues its dataset export. Then choose
+**Reset both arms** or **Keep current pose**. Use **Record next episode** for
+another take, or **End session** to close the collection runtime. Use
+**Operations → Hardware check** for a device probe and **Operation log** for
+startup failures.
 
 Buttons that start Collect, Evaluation, Batch, or Reset **MOVE HARDWARE**. They
 launch the existing repository entrypoints and never publish ROS messages from
@@ -509,8 +508,8 @@ updates in place. The terminal keeps durable lifecycle output in its own scroll
 area, follows new lines while it is at the bottom, and preserves the current
 position when you scroll up to inspect history.
 
-The collection dialog can register task sets and prompts. The unified CLI can
-also register prompts and maintains other repository configuration:
+The unified CLI can register exact prompts and maintain other repository
+configuration:
 
 ```bash
 just configs

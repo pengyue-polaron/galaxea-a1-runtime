@@ -11,8 +11,9 @@ from embodied_ops.operator_panel import (
     fetch_camera_health,
 )
 
-from galaxea_a1_runtime.configuration.paths import SYSTEM_CONFIG
+from galaxea_a1_runtime.configuration.paths import SYSTEM_CONFIG, TELEOP_CONFIG
 from galaxea_a1_runtime.configuration.system import load_system_config
+from galaxea_a1_runtime.teleop.config import load_teleop_config
 
 from .catalog import build_a1_catalog
 from .workflows import build_a1_workflow_launch
@@ -28,6 +29,21 @@ class A1OperatorPanelAdapter:
         )
         self._camera_web_port = system.web_preview.port
         self.capabilities = PanelCapabilities(camera=self)
+
+    def devices(self) -> dict[str, bool | None]:
+        teleop = load_teleop_config(
+            self.repo_root / TELEOP_CONFIG, repo_root=self.repo_root
+        )
+        result: dict[str, bool | None] = {}
+        for name, port in (
+            ("leader", teleop.leader.port),
+            ("follower", teleop.system.host.a1_serial),
+        ):
+            try:
+                result[name] = Path(port).is_char_device()
+            except OSError:
+                result[name] = None
+        return result
 
     def catalog(self) -> dict[str, Any]:
         return build_a1_catalog(self.repo_root)

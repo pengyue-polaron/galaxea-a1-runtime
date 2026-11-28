@@ -265,8 +265,10 @@ additional gripper bit latches `FAULT`.
   Dataset entrypoints.
   It never imports ROS or publishes commands itself.
 - The collection registry accepts authenticated, same-origin, create-only
-  task set and prompt requests. Registration preserves existing prompt records
-  and does not start or change a hardware workflow.
+  Task Name requests. Registration preserves existing prompt records and
+  leaves hardware workflow ownership untouched. Host USB status checks only the
+  configured character devices. Live feedback requires a fresh measurement
+  from the driver or SO Leader bridge.
 - The standalone driver workflow opens the A1 driver to report joint feedback.
   It starts no tracker, command relay, or motion workflow. A confirmed browser
   collection start validates the form and stops the exact displayed standalone
@@ -276,10 +278,10 @@ additional gripper bit latches `FAULT`.
   input actions at each prompt; one accepted action clears that permission until
   the child announces another prompt. Repeated clicks cannot queue decisions for
   a later reset or inference step.
-- The collection console's **Reset after save** switch is collector-owned state.
-  Its enable/disable actions are separately declared and revision-gated at the
-  ready phase. Turning it off makes subsequent ordinary Save actions skip Reset;
-  discard and explicit Reset keep their tracked behavior and guarded motion path.
+- Guided web collection finalizes the raw recording and queues the dataset
+  export before announcing the post-stop reset choices. Resetting from that
+  screen requires an explicit, revision-gated choice. The terminal collection
+  keeps its configured Save/Discard reset policy and explicit overrides.
 - Every Web, local-session, or Viser input carries the current workflow run
   id and input-gate revision. Stale snapshots, cross-run commands, double clicks,
   undeclared actions, and actions sent in the wrong collection phase fail closed.
@@ -300,8 +302,9 @@ additional gripper bit latches `FAULT`.
 - Collection records original streams with read-only rosbag2 subscriptions; offline
   export runs with network disabled and never replays messages into the live graph.
   Original bags are retained even on discard or failure.
-- Collection uses the same tracked reset path automatically after startup and
-  before its first episode gate. Leading-stillness trimming changes only which
+- Guided web collection uses the tracked dual-arm reset before starting the
+  SO Leader control bridge and opening the first recording. Leading-stillness
+  trimming changes only which
   already-validated frames enter the dataset; it never changes or publishes an
   action.
 

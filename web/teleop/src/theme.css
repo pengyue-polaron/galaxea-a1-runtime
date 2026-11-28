@@ -219,6 +219,17 @@
 .collection-heading h2 { font-size: clamp(19px, 2vw, 24px); font-weight: 660; letter-spacing: -0.035em; overflow-wrap: anywhere; }
 .collection-body { display: grid; gap: 12px; }
 .collection-start { display: grid; gap: 13px; justify-items: start; }
+.task-form, .task-field { display: grid; gap: 8px; width: 100%; min-width: 0; }
+.task-form { gap: 14px; align-items: start; }
+.task-select-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+.task-select-row [data-slot="native-select-wrapper"] { width: 100%; min-width: 0; }
+.collection-destination { display: grid; gap: 5px; font-size: 13px; }
+.collection-destination > div { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 8px; }
+.collection-destination dt { color: var(--muted-foreground); }
+.collection-destination dd { overflow-wrap: anywhere; }
+.position-list { display: flex; flex-wrap: wrap; gap: 10px 20px; font-size: 13px; }
+.position-list dt { color: var(--muted-foreground); }
+.position-list dd { font-variant-numeric: tabular-nums; }
 .collection-primary { justify-self: start; min-width: 124px; }
 .episode-count strong { font-size: 17px; font-variant-numeric: tabular-nums; }
 .recording-clock { margin-inline-start: 12px; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
@@ -316,7 +327,7 @@
   .camera-previews { grid-template-columns: minmax(0, 1fr); }
   .device-bar { gap: 4px 11px; }
   .device-bar > div { gap: 5px; }
-  .device-bar > div + div { padding-left: 11px; }
+  .device-bar > div + div { border-left: 0; padding-left: 0; }
 }
 
 @media (prefers-reduced-motion: reduce) {
