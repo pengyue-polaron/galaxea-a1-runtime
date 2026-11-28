@@ -27,7 +27,11 @@ from galaxea_a1_runtime.lerobot.integrity import (
     read_lerobot_v3_tasks,
     validate_lerobot_v3_payloads,
 )
-from galaxea_a1_runtime.schema import DIRECT_DATASET_SCHEMA_VERSION, DatasetContract
+from galaxea_a1_runtime.schema import (
+    DIRECT_DATASET_SCHEMA_VERSION,
+    DatasetContract,
+    normalize_dataset_task,
+)
 
 PROVENANCE_PATH = Path("meta/galaxea_a1.json")
 
@@ -79,17 +83,6 @@ def dataset_repo_id(prefix: str, experiment: str) -> str:
     repo_id = f"{prefix}-{experiment}"
     validate_dataset_repo_id(repo_id, label="collection dataset repo_id")
     return repo_id
-
-
-def normalize_dataset_task(value: str) -> str:
-    """Return one canonical single-line task or reject ambiguous text."""
-
-    task = value.strip()
-    if not task:
-        raise ValueError("dataset task must not be empty")
-    if "\n" in task or "\r" in task:
-        raise ValueError("dataset task must be a single line")
-    return task
 
 
 def validate_no_staging_outputs(target_root: Path) -> None:

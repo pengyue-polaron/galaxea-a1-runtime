@@ -265,8 +265,10 @@ additional gripper bit latches `FAULT`.
   Dataset entrypoints.
   It never imports ROS or publishes commands itself.
 - The standalone driver workflow opens the A1 driver to report joint feedback.
-  It starts no tracker, command relay, or motion workflow. Stop it before
-  starting collection. Driver startup rejects a second managed driver.
+  It starts no tracker, command relay, or motion workflow. A confirmed browser
+  collection start validates the form and stops the exact displayed standalone
+  driver run before collection takes ownership. A failed stop blocks the
+  launch. Driver startup rejects a second managed driver.
 - Interactive Web input is fail-closed. A child must announce the exact accepted
   input actions at each prompt; one accepted action clears that permission until
   the child announces another prompt. Repeated clicks cannot queue decisions for

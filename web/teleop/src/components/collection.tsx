@@ -31,6 +31,7 @@ const confirmations: Record<string, Parameters<Confirm>[0]> = {
   discard: { title: "Discard this recording", description: "Discard this recording and reset the arm to the start position.", action: "Discard episode" },
   stop: { title: "End session", description: "End this collection and stop its driver.", action: "End session" },
 }
+const DRIVER_HANDOFF_TIMEOUT_MS = 50000
 
 export function Collection({ status, enabled, registry, confirm, openOperations }: {
   status?: CollectionStatus
@@ -42,6 +43,7 @@ export function Collection({ status, enabled, registry, confirm, openOperations 
   const command = useCommand()
   const workflow = status?.available ? status : null
   const session = workflow?.workflow === "collect" ? workflow : null
+  const driver = workflow?.active && workflow.workflow === "driver" ? workflow : null
   const revision = workflow ? `${workflow.run_id}:${workflow.revision}` : null
   const [submitted, setSubmitted] = useState<string | null>(null)
   const [accepted, setAccepted] = useState("")
@@ -70,7 +72,7 @@ export function Collection({ status, enabled, registry, confirm, openOperations 
     { id: "discard", label: "Discard episode", danger: true },
   ].filter(({ id }) => actions.has(id)) : []
   const starting = revision !== null && submitted === revision
-  const occupied = workflow?.active && !session
+  const occupied = workflow?.active && !session && !driver
   const title = session?.active ? session.name.replace(/^collect:/, "") || "Collecting" : "Collect episodes"
 
   function send(action: string) {
@@ -122,13 +124,14 @@ export function Collection({ status, enabled, registry, confirm, openOperations 
           </>
         ) : occupied ? (
           <div className="workflow-actions">
-            <p className="muted">{workflow.workflow === "driver" ? "Stop the driver to start a collection." : "Another operation is running."}</p>
+            <p className="muted">Another operation is running.</p>
             <Button variant="ghost" size="sm" onClick={openOperations}>View operations <ArrowRight /></Button>
           </div>
         ) : starting ? <p className="muted" role="status">Starting collection…</p> : (
           <div className="collection-start">
             <p className="muted">Enter an experiment name and task prompt.</p>
-            <CollectionSetup disabled={!enabled || !workflow} registry={registry}
+            <CollectionSetup disabled={!enabled || !workflow || driver?.state === "stopping"}
+              driverRunId={driver?.run_id} registry={registry}
               onStarted={() => { setSubmitted(revision); command.setMessage(undefined) }} />
             {workflow && !enabled && <p className="muted">Read-only mode.</p>}
             {!workflow && <p className="muted">The operation service is unavailable.</p>}
@@ -152,18 +155,21 @@ export function Collection({ status, enabled, registry, confirm, openOperations 
   )
 }
 
-function CollectionSetup({ disabled, registry, onStarted }: {
+function CollectionSetup({ disabled, driverRunId, registry, onStarted }: {
   disabled: boolean
+  driverRunId?: string
   registry: ReturnType<typeof useCatalog>
   onStarted: () => void
 }) {
   const [open, setOpen] = useState(false)
+  const [driverAtOpen, setDriverAtOpen] = useState<string>()
   const { catalog, error, retry } = registry
   const command = useCommand()
   const fields = catalog?.workflows.find(({ id }) => id === "collect")?.fields
   function changeOpen(next: boolean) {
     if (command.pending && !next) return
     command.setMessage(undefined)
+    if (next) setDriverAtOpen(driverRunId)
     setOpen(next)
   }
 
@@ -173,12 +179,19 @@ function CollectionSetup({ disabled, registry, onStarted }: {
       <DialogContent>
         <DialogHeader>
           <DialogTitle>New collection</DialogTitle>
-          <DialogDescription>The arm and leader will reset at startup. Clear the work area first.</DialogDescription>
+          <DialogDescription>
+            {driverAtOpen && "Collection will take over from the standalone driver. "}
+            The arm and leader will reset at startup. Clear the work area first.
+          </DialogDescription>
         </DialogHeader>
         {fields?.some(({ name, options }) => name === "config" && options?.length) ? (
           <CollectionForm fields={fields} disabled={disabled || command.pending} message={command.message}
             onCancel={() => changeOpen(false)} onSubmit={(values) => void command.run(async () => {
-              await json("/api/collect", { values })
+              command.setMessage({ text: "Starting collection…" })
+              await json("/api/collect", driverAtOpen ? {
+                values: { ...values, driver_run_id: driverAtOpen },
+                timeoutMs: DRIVER_HANDOFF_TIMEOUT_MS,
+              } : { values })
               onStarted()
               setOpen(false)
             })} />

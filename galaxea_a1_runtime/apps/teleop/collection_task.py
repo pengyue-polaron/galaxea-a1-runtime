@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from galaxea_a1_runtime.lerobot.direct_recording import normalize_dataset_task
+from galaxea_a1_runtime.schema import normalize_dataset_task
 
 
 def collection_catalog_paths(repo_root: Path) -> list[Path]:

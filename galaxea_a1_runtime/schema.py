@@ -59,6 +59,17 @@ BAG_CAPTURE_CONTRACT = "rosbag2_mcap_aligned_v1"
 DIRECT_DATASET_SCHEMA_VERSION = "galaxea_a1_lerobot_dataset_v3_v3"
 
 
+def normalize_dataset_task(value: str) -> str:
+    """Return one canonical single-line task or reject ambiguous text."""
+
+    task = value.strip()
+    if not task:
+        raise ValueError("dataset task must not be empty")
+    if "\n" in task or "\r" in task:
+        raise ValueError("dataset task must be a single line")
+    return task
+
+
 @dataclass(frozen=True)
 class CameraSpec:
     name: str

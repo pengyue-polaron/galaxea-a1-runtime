@@ -3,9 +3,9 @@ import { useEffect, useRef, useState } from "react"
 const READ_TIMEOUT_MS = 3000
 const WRITE_TIMEOUT_MS = 15000
 
-export async function json<T>(path: string, options?: { values?: object; signal?: AbortSignal }): Promise<T> {
+export async function json<T>(path: string, options?: { values?: object; signal?: AbortSignal; timeoutMs?: number }): Promise<T> {
   const values = options?.values
-  const timeout = AbortSignal.timeout(values ? WRITE_TIMEOUT_MS : READ_TIMEOUT_MS)
+  const timeout = AbortSignal.timeout(options?.timeoutMs ?? (values ? WRITE_TIMEOUT_MS : READ_TIMEOUT_MS))
   const response = await fetch(path, {
     cache: "no-store",
     signal: options?.signal ? AbortSignal.any([options.signal, timeout]) : timeout,

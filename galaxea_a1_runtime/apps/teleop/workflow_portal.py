@@ -3,20 +3,38 @@
 from __future__ import annotations
 
 import asyncio
+import signal
+from threading import Lock
+from typing import Any
 
 from aiohttp import web
+from embodied_ops.operator_panel import validate_workflow_submission
 
+from galaxea_a1_runtime.apps.teleop.collection_task import normalize_collection_task
 from galaxea_a1_runtime.apps.teleop.web_auth import require_origin
+from galaxea_a1_runtime.collection import validate_experiment_name
 from galaxea_a1_runtime.runtime.operator_session import (
     OperatorSessionClient,
     OperatorSessionUnavailable,
 )
 
 _WORKFLOW_TIMEOUT_S = 10
+_DRIVER_STOP_TIMEOUT_S = 15
+_COLLECTION_FIELDS = {"config", "experiment", "task"}
 
 
 def add_workflow_routes(app, system) -> None:
     client = OperatorSessionClient(timeout_s=_WORKFLOW_TIMEOUT_S)
+    driver_client = OperatorSessionClient(timeout_s=_DRIVER_STOP_TIMEOUT_S)
+    collection_lock = Lock()
+
+    def collect(values: dict[str, Any]) -> None:
+        if not collection_lock.acquire(blocking=False):
+            raise RuntimeError("A collection start is already in progress.")
+        try:
+            _start_collection(client, driver_client, values)
+        finally:
+            collection_lock.release()
 
     async def read(request):
         callback = client.catalog if request.path == "/api/catalog" else client.status
@@ -43,9 +61,7 @@ def add_workflow_routes(app, system) -> None:
                 raise ValueError("Expected a workflow object.")
             match request.path:
                 case "/api/collect":
-                    if set(values) != {"config", "experiment", "task"}:
-                        raise ValueError("Select a config, experiment and task prompt.")
-                    await asyncio.to_thread(client.start, "collect", values)
+                    await asyncio.to_thread(collect, values)
                 case "/api/start":
                     if set(values) != {"workflow", "values"}:
                         raise ValueError("Select a workflow and its values.")
@@ -70,3 +86,44 @@ def add_workflow_routes(app, system) -> None:
         app.router.add_get(path, read)
     for path in ("/api/collect", "/api/start", "/api/input", "/api/stop"):
         app.router.add_post(path, write)
+
+
+def _start_collection(
+    client: OperatorSessionClient,
+    driver_client: OperatorSessionClient,
+    payload: dict[str, Any],
+) -> None:
+    fields = set(payload)
+    if fields not in (_COLLECTION_FIELDS, _COLLECTION_FIELDS | {"driver_run_id"}):
+        raise ValueError("Select a config, experiment and task prompt.")
+    values = {key: payload[key] for key in _COLLECTION_FIELDS}
+    if "driver_run_id" in payload:
+        run_id = payload["driver_run_id"]
+        if not isinstance(run_id, str) or not run_id:
+            raise ValueError("Select the standalone driver run shown in the workspace.")
+        current = client.status()
+        if (
+            not current["active"]
+            or current["state"] == "stopping"
+            or current["workflow"] != "driver"
+            or current["run_id"] != run_id
+        ):
+            raise RuntimeError(
+                "Driver state changed. Reopen New collection and try again."
+            )
+
+        # The standalone driver keeps running until the new form passes validation.
+        values = validate_workflow_submission(client.catalog(), "collect", values)
+        validate_experiment_name(values["experiment"])
+        normalize_collection_task(values["task"])
+        stopped = driver_client.stop(run_id=run_id)
+        if (
+            stopped["run_id"] != run_id
+            or stopped["state"] != "stopped"
+            or stopped["exit_code"] != 128 + signal.SIGINT
+        ):
+            raise RuntimeError(
+                "The standalone driver did not stop cleanly. See the operation log."
+            )
+
+    client.start("collect", values)

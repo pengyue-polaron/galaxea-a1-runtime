@@ -481,7 +481,8 @@ Enter the exact experiment name to resume it. Existing experiment suggestions
 are available in the dataset tools.
 
 To inspect A1 feedback before collecting, use **Collection → Start driver**. It owns the
-driver until **Stop driver**. Stop that workflow before starting collection. Use
+driver until **Stop driver** or **Start and reset** in the collection dialog.
+The latter stops the standalone driver before starting collection. Use
 **Operations → Hardware check** for the device probe and **Operation log** for startup failures.
 
 Buttons that start Collect, Evaluation, Batch, or Reset **MOVE HARDWARE**. They
