@@ -182,16 +182,10 @@ def _workflow_forms(
         hardware_fields=[collection_config],
         collect_fields=[
             collection_config,
-            combobox_field(
+            text_field(
                 "experiment",
                 "Experiment",
-                experiment_options,
-                placeholder="fruit_placement_v1",
-                help_text=(
-                    "Select an existing experiment to append episodes, or type "
-                    "a new name to create one."
-                ),
-                depends_on="config",
+                placeholder="experiment_01",
             ),
             combobox_field(
                 "task",

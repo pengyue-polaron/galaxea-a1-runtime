@@ -9,7 +9,7 @@ import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
 import { FormMessage, Status, type Confirm, type Tone } from "@/components/feedback"
 import { json, useCommand } from "@/lib/api"
-import { fieldOptions, type useCatalog } from "@/lib/catalog"
+import type { useCatalog } from "@/lib/catalog"
 import { inputGate, type CollectionStatus, type WorkflowField } from "@/lib/contracts"
 
 const phases: Record<string, { label: string; tone?: Tone }> = {
@@ -219,11 +219,8 @@ function CollectionForm({ fields, disabled, message, onCancel, onSubmit }: {
 
   return (
     <form className="field-form" onSubmit={submit}>
-      <label className="field">实验名<Input name="experiment" list="collection-experiments" autoComplete="off"
+      <label className="field">实验名<Input name="experiment" autoComplete="off"
         placeholder={experiment?.placeholder} required /></label>
-      <datalist id="collection-experiments">
-        {experiment && fieldOptions(experiment, { config: configuration }).map(({ value, label }) => <option key={value} value={value} label={label} />)}
-      </datalist>
       <label className="field">操作指令
         <Textarea name="task" rows={3} required value={task} onChange={(event) => setTask(event.currentTarget.value)}
           placeholder="例：把红色积木放进托盘" />

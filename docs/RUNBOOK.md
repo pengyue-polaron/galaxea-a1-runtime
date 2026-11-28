@@ -475,6 +475,8 @@ For normal collection, open **采集 → 开始新采集**, enter the experiment
 exact task prompt, then choose **启动并复位**. The workflow starts the cameras and
 the A1 driver. When the status is **已就绪**, choose **开始录制**. Use **保存本条**
 to finish recording, then record the next episode or choose **结束采集**.
+Enter the exact experiment name to resume it. Existing experiment suggestions
+are available in the dataset tools.
 
 To inspect A1 feedback before collecting, use **采集 → 启动驱动**. It owns the
 driver until **停止驱动**. Stop that workflow before starting collection. Use
