@@ -26,7 +26,7 @@ export default function Workspace() {
     <Tabs className="workspace" value={tab} onValueChange={navigate}>
       <header className="topbar">
         <div className="topbar-inner">
-          <h1 className="brand">A1 Teleop</h1>
+          <span className="brand">A1 Teleop</span>
           <TabsList className="primary-tabs" variant="line" aria-label="Workspace">
             <TabsTrigger value="overview">Collection</TabsTrigger>
             <TabsTrigger value="operations">Operations</TabsTrigger>
@@ -45,8 +45,14 @@ export default function Workspace() {
         <TabsContent value="overview" forceMount><Overview telemetry={telemetry} active={tab === "overview"} registry={registry}
           confirm={confirm} openOperations={() => navigate("operations")} /></TabsContent>
         <Suspense fallback={<p className="inline-empty" role="status">Loading…</p>}>
-          {visited.has("signals") && <TabsContent value="signals" forceMount><Signals telemetry={telemetry} active={tab === "signals"} /></TabsContent>}
-          {visited.has("operations") && <TabsContent value="operations" forceMount><Operations active={tab === "operations"} confirm={confirm} registry={registry} /></TabsContent>}
+          {visited.has("signals") && <TabsContent value="signals" forceMount>
+            <header className="page-heading"><h1>Signals &amp; logs</h1></header>
+            <Signals telemetry={telemetry} active={tab === "signals"} />
+          </TabsContent>}
+          {visited.has("operations") && <TabsContent value="operations" forceMount>
+            <header className="page-heading"><h1>Operations</h1></header>
+            <Operations active={tab === "operations"} confirm={confirm} registry={registry} />
+          </TabsContent>}
         </Suspense>
       </main>
       {dialog}

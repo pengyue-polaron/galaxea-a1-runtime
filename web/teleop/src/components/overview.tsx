@@ -15,7 +15,7 @@ export function subscribeTheme(update: () => void) {
 }
 export const isDark = () => systemTheme.matches
 
-const cameraLabels: Record<CameraName, string> = { front: "Front camera", wrist: "Wrist camera" }
+const cameraLabels: Record<CameraName, string> = { front: "Agent View", wrist: "Wrist View" }
 
 export function Overview({ telemetry, active, registry, confirm, openOperations }: {
   telemetry: Telemetry | null
@@ -24,65 +24,83 @@ export function Overview({ telemetry, active, registry, confirm, openOperations 
   confirm: Confirm
   openOperations: () => void
 }) {
+  const [showDiagnostics, setShowDiagnostics] = useState(false)
+
   return (
     <div className="collection-page">
-      <DeviceControls telemetry={telemetry} active={active} registry={registry} openOperations={openOperations} />
+      <header className="page-heading">
+        <h1>Collection</h1>
+        <ArmStatus telemetry={telemetry} active={active} />
+      </header>
       <div className="overview-grid">
-        <div className="camera-previews">
-          {(["front", "wrist"] as const).map((camera) => (
-            <Camera key={camera} name={camera} live={telemetry?.cameras[camera] === true}
-              online={telemetry?.devices[camera]} active={active} />
-          ))}
-        </div>
         <Collection status={telemetry?.workflow} enabled={telemetry?.control_enabled === true}
           registry={registry} confirm={confirm} openOperations={openOperations} />
-        <Inspector telemetry={telemetry} active={active} />
+        <div className="capture-preview">
+          <section aria-label="Camera views">
+            <CameraControls telemetry={telemetry} registry={registry} openOperations={openOperations} />
+            <div className="camera-previews">
+              {(["front", "wrist"] as const).map((camera) => (
+                <Camera key={camera} name={camera} live={telemetry?.cameras[camera] === true}
+                  online={telemetry?.devices[camera]} active={active} />
+              ))}
+            </div>
+          </section>
+          <details className="preview-diagnostics" onToggle={(event) => setShowDiagnostics(event.currentTarget.open)}>
+            <summary>Diagnostics &amp; 3D view</summary>
+            {showDiagnostics && <Inspector telemetry={telemetry} active={active} />}
+          </details>
+        </div>
       </div>
     </div>
   )
 }
 
-function DeviceControls({ telemetry, active, registry, openOperations }: {
+function ArmStatus({ telemetry, active }: { telemetry: Telemetry | null; active: boolean }) {
+  const { value: presence } = usePoll<ArmPresence>("/api/devices", 1500, active)
+
+  return (
+    <dl className="device-bar" aria-label="Arm status">
+      {(["leader", "follower"] as const).map((arm) => (
+        <div key={arm}>
+          <dt>{arm === "leader" ? "SO Leader" : "A1 Follower"}</dt>
+          <dd><Status tone={presence?.[arm] ? "ok" : "neutral"}>
+            {presence?.[arm] === true ? "USB detected" : presence?.[arm] === false ? "USB missing" : "USB unknown"}
+          </Status></dd>
+          <dd><Status tone={telemetry?.devices[arm] ? "ok" : "neutral"}>
+            {telemetry?.devices[arm] === true ? "Live feedback" : telemetry?.devices[arm] === false ? "No feedback" : "Feedback unknown"}
+          </Status></dd>
+        </div>
+      ))}
+    </dl>
+  )
+}
+
+function CameraControls({ telemetry, registry, openOperations }: {
   telemetry: Telemetry | null
-  active: boolean
   registry: ReturnType<typeof useCatalog>
   openOperations: () => void
 }) {
   const command = useCommand()
   const [submitted, setSubmitted] = useState("")
   const workflow = telemetry?.workflow.available ? telemetry.workflow : null
-  const { value: presence } = usePoll<ArmPresence>("/api/devices", 1500, active)
   const run = workflow ? `${workflow.run_id}:${workflow.revision}` : ""
   const busy = !telemetry?.control_enabled || !workflow || command.pending || run === submitted
   const startCamera = registry.catalog?.camera_controls.find(({ values }) => values.action === "start")
   const showStartCamera = startCamera && !workflow?.active && !(telemetry?.cameras.front && telemetry.cameras.wrist)
   const deviceFailure = workflow?.state === "failed" && ["driver", "camera"].includes(workflow.workflow)
+  const updating = workflow?.active && workflow.workflow === "camera"
 
+  if (!showStartCamera && !deviceFailure && !updating && !command.message) return null
   return (
-    <section className="device-controls" aria-label="Devices">
-      <dl className="device-bar" aria-label="Device status">
-        {(["leader", "follower"] as const).map((arm) => (
-          <div key={arm}>
-            <dt>{arm === "leader" ? "SO Leader" : "A1 Follower"}</dt>
-            <dd><Status tone={presence?.[arm] ? "ok" : "neutral"}>
-              {presence?.[arm] === true ? "USB detected" : presence?.[arm] === false ? "USB missing" : "USB unknown"}
-            </Status></dd>
-            <dd><Status tone={telemetry?.devices[arm] ? "ok" : "neutral"}>
-              {telemetry?.devices[arm] === true ? "Live feedback" : telemetry?.devices[arm] === false ? "No feedback" : "Feedback unknown"}
-            </Status></dd>
-          </div>
-        ))}
-      </dl>
-      <div className="device-actions">
-        {showStartCamera && <Button variant="ghost" size="sm" disabled={busy} onClick={() => void command.run(async () => {
-          await json("/api/start", { values: { workflow: startCamera.workflow, values: startCamera.values } })
-          setSubmitted(run)
-        })}><Video />Start cameras</Button>}
-        {workflow?.active && workflow.workflow === "camera" && <Status role="status">Updating cameras</Status>}
-        {deviceFailure && <Button variant="ghost" className="danger" size="sm" onClick={openOperations}>View device error</Button>}
-      </div>
+    <div className="device-actions">
+      {showStartCamera && <Button variant="secondary" size="sm" disabled={busy} onClick={() => void command.run(async () => {
+        await json("/api/start", { values: { workflow: startCamera.workflow, values: startCamera.values } })
+        setSubmitted(run)
+      })}><Video />Start cameras</Button>}
+      {updating && <Status role="status">Updating cameras</Status>}
+      {deviceFailure && <Button variant="ghost" className="danger" size="sm" onClick={openOperations}>View device error</Button>}
       <FormMessage message={command.message} />
-    </section>
+    </div>
   )
 }
 

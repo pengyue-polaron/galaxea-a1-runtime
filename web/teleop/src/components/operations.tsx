@@ -59,18 +59,6 @@ export function Operations({ active, confirm, registry }: {
   return (
     <div className="operations-grid">
       <div className="workspace-column">
-        <section className="workspace-section" aria-label="Cameras">
-          <header className="section-heading"><h2>Cameras</h2></header>
-          <div className="section-body workflow-actions">
-            {catalog?.camera_controls.map(({ workflow, values }) => {
-              const stopping = values.action === "stop"
-              const title = stopping ? "Stop cameras" : "Start cameras"
-              return <Button key={title} variant="secondary" size="sm" disabled={unavailable} onClick={() => run({
-                path: "/api/start", title, values: { workflow, values }, description: stopping ? "Stop the front and wrist camera feeds." : undefined,
-              }, startKey)}>{stopping ? <VideoOff /> : <Camera />}{title}</Button>
-            })}
-          </div>
-        </section>
         <section className="workspace-section" aria-label="Tools">
           <header className="section-heading"><h2>Tools</h2></header>
           <div className="section-body field-form">
@@ -92,6 +80,18 @@ export function Operations({ active, confirm, registry }: {
                 description: moves ? "The arm will move. Clear the work area before continuing." : form.confirm,
               }, startKey)
             }} />}
+          </div>
+        </section>
+        <section className="workspace-section" aria-label="Cameras">
+          <header className="section-heading"><h2>Cameras</h2></header>
+          <div className="section-body workflow-actions">
+            {catalog?.camera_controls.map(({ workflow, values }) => {
+              const stopping = values.action === "stop"
+              const title = stopping ? "Stop cameras" : "Start cameras"
+              return <Button key={title} variant="secondary" size="sm" disabled={unavailable} onClick={() => run({
+                path: "/api/start", title, values: { workflow, values }, description: stopping ? "Stop the front and wrist camera feeds." : undefined,
+              }, startKey)}>{stopping ? <VideoOff /> : <Camera />}{title}</Button>
+            })}
           </div>
         </section>
       </div>

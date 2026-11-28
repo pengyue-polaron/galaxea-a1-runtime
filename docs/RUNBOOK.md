@@ -476,12 +476,14 @@ The workspace uses HTTP on the trusted LAN, so network traffic remains unencrypt
 On **Collection**, each arm shows **USB detected** when the host sees its
 configured serial device and **Live feedback** when it receives fresh readings.
 Before a collection starts, either arm can be detected without live feedback.
-**Signals & logs** shows the SO Leader positions after its bridge starts.
+**Agent View** and **Wrist View** fill the main preview area. Open
+**Diagnostics & 3D view** below the cameras for device details. **Signals & logs**
+shows the SO Leader positions after its bridge starts.
 
-Select a **Task Name** or use **New task** to register one on the same page.
-The page shows its **Collection** and exact **Prompt**. A new task uses the
-entered name as its prompt and gets a stable collection ID. Select the same
-registered task in a later session to continue recording into that collection.
+Use **Task Name** to find an existing task or enter a name and choose
+**Create task**. The page shows its **Collection** and exact **Prompt**. A new
+task uses the entered name as its prompt and gets a stable collection ID. Select
+the same registered task in a later session to record into that collection.
 
 Choose **Start collection**, then confirm **Reset and record**. The runtime
 starts the cameras and A1 driver, resets both arms, and starts the first
