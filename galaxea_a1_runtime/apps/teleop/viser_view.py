@@ -8,7 +8,7 @@ from functools import partial
 from math import isfinite
 from pathlib import Path
 from threading import Lock, Thread
-from time import monotonic
+from time import monotonic, time_ns
 
 from embodied_ops.foxglove import (
     foxglove_workflow_status,
@@ -17,6 +17,7 @@ from embodied_ops.foxglove import (
 )
 
 from galaxea_a1_runtime.apps.teleop.interaction import A1_COLLECTION_INTERACTION
+from galaxea_a1_runtime.apps.teleop.leader_feedback import LeaderFeedback
 from galaxea_a1_runtime.configuration.system import SystemConfig, load_system_config
 from galaxea_a1_runtime.observability import observation_asset_uris
 from galaxea_a1_runtime.runtime.operator_session import (
@@ -24,6 +25,7 @@ from galaxea_a1_runtime.runtime.operator_session import (
     OperatorSessionUnavailable,
 )
 from galaxea_a1_runtime.runtime.ros_feedback import ordered_joint_positions
+from galaxea_a1_runtime.runtime.ros2 import camera_info_topic
 
 _PLOT_SAMPLES = 300
 _GRIPPER_NAME = ("gripper_stroke_mm",)
@@ -81,8 +83,8 @@ class TeleopTelemetry:
     ) -> None:
         from diagnostic_msgs.msg import DiagnosticArray
         from rcl_interfaces.msg import Log
-        from rclpy.qos import DurabilityPolicy, QoSProfile
-        from sensor_msgs.msg import CompressedImage, JointState
+        from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
+        from sensor_msgs.msg import CameraInfo, CompressedImage, JointState
         from tf2_msgs.msg import TFMessage
 
         self.system = system
@@ -90,6 +92,8 @@ class TeleopTelemetry:
         self.clock_start = monotonic()
         self.lock = Lock()
         self.frames = {}
+        self.camera_stamps = {}
+        self.leader_feedback = LeaderFeedback()
         self.signals = {}
         self.events = deque(maxlen=80)
         self.transforms = {}
@@ -125,6 +129,12 @@ class TeleopTelemetry:
             node.create_subscription(
                 CompressedImage, topic, partial(self._image, camera), 1
             )
+            node.create_subscription(
+                CameraInfo,
+                camera_info_topic(camera),
+                partial(self._camera_info, camera),
+                qos_profile_sensor_data,
+            )
         for topic in (*self.arm_topics, *self.gripper_topics):
             names = self.joint_names if topic in self.arm_topics else _GRIPPER_NAME
             node.create_subscription(
@@ -158,6 +168,10 @@ class TeleopTelemetry:
 
     def status(self) -> dict:
         now = monotonic()
+        wall_ns = time_ns()
+        leader_online = self.leader_feedback.online(
+            max_age_s=self.system.joint_safety.max_feedback_age_s
+        )
         observation = self.system.observability
         lifetime = 2 / observation.diagnostics_rate_hz
         with self.lock:
@@ -173,6 +187,12 @@ class TeleopTelemetry:
                 "cameras": {
                     name: self._fresh_frame(name, now) is not None
                     for name in ("front", "wrist")
+                },
+                "devices": {
+                    "front": self._camera_online("front", wall_ns),
+                    "wrist": self._camera_online("wrist", wall_ns),
+                    "leader": leader_online,
+                    "follower": measured is not None,
                 },
                 "robot_live": measured is not None,
                 "diagnostics": self.diagnostics
@@ -211,6 +231,24 @@ class TeleopTelemetry:
                     if after < sample[0] or after > self.sequence
                 ],
             }
+
+    def _camera_info(self, camera, message) -> None:
+        stamp = message.header.stamp
+        source_ns = stamp.sec * 1_000_000_000 + stamp.nanosec
+        if (
+            message.width > 0
+            and message.height > 0
+            and 0 <= time_ns() - source_ns <= self.system.cameras.max_age_s * 1e9
+        ):
+            with self.lock:
+                if source_ns > self.camera_stamps.get(camera, 0):
+                    self.camera_stamps[camera] = source_ns
+
+    def _camera_online(self, camera: str, now_ns: int) -> bool:
+        source_ns = self.camera_stamps.get(camera)
+        return source_ns is not None and (
+            0 <= now_ns - source_ns <= self.system.cameras.max_age_s * 1e9
+        )
 
     def _image(self, camera, message) -> None:
         data = bytes(message.data)

@@ -72,16 +72,30 @@ function setupTabs(tablist, onSelect) {
   });
 }
 
-function showCameras(cameras) {
+function showCameras(cameras, devices) {
+  const visible = !$("overview").hidden;
   for (const name of ["front", "wrist"]) {
-    const visible = !$("overview").hidden;
-    const fresh = visible && cameras?.[name] === true;
+    const streaming = cameras?.[name] === true;
+    const fresh = visible && streaming;
+    const online = devices?.[name];
     const image = $(name + "-image");
     image.hidden = !fresh;
     $(name + "-empty").hidden = fresh;
-    state(name + "-status", fresh ? "Streaming" : "Waiting", fresh ? "ok" : "neutral");
+    const label = streaming ? "Live" : online === true ? "Online"
+      : online === false ? "No signal" : "Unknown";
+    state(name + "-status", label, streaming || online === true ? "ok" : "neutral");
+    $(name + "-status").title = online === true && !streaming
+      ? "Camera driver online; waiting for the paired preview" : "";
     if (fresh && !image.hasAttribute("src")) image.src = "/camera/" + name;
     if (!visible && image.hasAttribute("src")) image.removeAttribute("src");
+  }
+}
+
+function showArms(devices) {
+  for (const id of ["leader", "follower"]) {
+    const online = devices?.[id];
+    const label = online === true ? "Online" : online === false ? "No feedback" : "Unknown";
+    state(id + "-device", label, online === true ? "ok" : "neutral");
   }
 }
 
@@ -222,7 +236,8 @@ async function readState() {
     if (!response.ok) throw new Error("Telemetry unavailable");
     latest = await response.json();
     state("connection", "Connected", "ok");
-    showCameras(latest.cameras);
+    showCameras(latest.cameras, latest.devices);
+    showArms(latest.devices);
     showCollection(latest.workflow, latest.control_enabled);
     state("robot-status", latest.robot_live ? "Joint feedback live" : "No joint feedback",
       latest.robot_live ? "ok" : "neutral");
@@ -235,6 +250,7 @@ async function readState() {
     samples = [];
     state("connection", "Disconnected", "error");
     showCameras(null);
+    showArms(null);
     showCollection(null, false);
     state("robot-status", "No joint feedback", "neutral");
     showDiagnostics([]);
@@ -415,12 +431,15 @@ function loadModel() {
 }
 
 setupTabs(document.querySelector(".primary-tabs"), () => {
-  showCameras(latest?.cameras);
+  showCameras(latest?.cameras, latest?.devices);
   loadModel();
   showLogs();
   drawCharts();
 });
-setupTabs(document.querySelector(".inspector-tabs"), loadModel);
+setupTabs(document.querySelector(".inspector-tabs"), (id) => {
+  $("robot-status").hidden = id !== "model-tab";
+  loadModel();
+});
 darkScheme.addEventListener("change", () => {
   loadModel();
   drawCharts();

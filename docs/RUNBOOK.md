@@ -308,8 +308,10 @@ it.
 Teleop and collection start the Viser browser view on `0.0.0.0:8767`. Open
 `http://<runtime-host>:8767` from a device on the trusted LAN.
 **Overview** keeps the front and wrist streams beside the collection controls.
-Open **Diagnostics** to inspect health checks or **3D & TF** to inspect the A1
-model and transforms. **Signals & logs** shows joint and gripper plots, raw
+Camera status appears beside each preview and uses fresh driver timestamps.
+The short SO-Leader and A1 follower row uses successful Teleop reads and
+measured A1 joint feedback. **Diagnostics** shows paired-preview and relay
+health. **3D & TF** shows the A1 model and transforms. **Signals & logs** shows joint and gripper plots, raw
 diagnostics and workflow status, and ROS 2 logs. GraspGenX Viser viewers have
 their own launchers and ports.
 

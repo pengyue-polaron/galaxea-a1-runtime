@@ -22,7 +22,7 @@
       <div class="cameras-column">
         <article class="panel camera" id="front-camera">
           <header class="panel-heading"><h2>Front camera</h2><div class="heading-actions">
-            <span id="front-status" class="state" data-tone="neutral">Waiting</span>
+            <span id="front-status" class="state" data-tone="neutral">Unknown</span>
             <button class="text-button expand" data-camera="front-camera" type="button">Expand</button>
           </div></header>
           <div class="camera-frame">
@@ -32,7 +32,7 @@
         </article>
         <article class="panel camera" id="wrist-camera">
           <header class="panel-heading"><h2>Wrist camera</h2><div class="heading-actions">
-            <span id="wrist-status" class="state" data-tone="neutral">Waiting</span>
+            <span id="wrist-status" class="state" data-tone="neutral">Unknown</span>
             <button class="text-button expand" data-camera="wrist-camera" type="button">Expand</button>
           </div></header>
           <div class="camera-frame">
@@ -42,6 +42,10 @@
         </article>
       </div>
       <div class="operations-column">
+        <dl class="arm-status" aria-label="Robot feedback">
+          <div><dt>SO-Leader</dt><dd id="leader-device" class="state" title="Recent valid reads from the Teleop process">Unknown</dd></div>
+          <div><dt>A1 follower</dt><dd id="follower-device" class="state" title="Recent valid A1 joint feedback">Unknown</dd></div>
+        </dl>
         <article class="panel collection">
           <header class="panel-heading"><h2>Collection</h2><span id="collection-phase" class="state" data-tone="neutral">Standby</span></header>
           <div class="session-body">
@@ -67,7 +71,7 @@
           <header class="panel-heading"><nav class="tabs inspector-tabs" aria-label="Robot inspection" role="tablist">
             <button id="diagnostics-tab" role="tab" aria-controls="diagnostics" aria-selected="true" type="button">Diagnostics</button>
             <button id="model-tab" role="tab" aria-controls="model" aria-selected="false" tabindex="-1" type="button">3D &amp; TF</button>
-          </nav><span id="robot-status" class="state" data-tone="neutral">No joint feedback</span></header>
+          </nav><span id="robot-status" class="state" data-tone="neutral" hidden>No joint feedback</span></header>
           <section id="diagnostics" class="diagnostics" role="tabpanel" aria-labelledby="diagnostics-tab">
             <div id="diagnostic-list" class="diagnostic-list"></div>
             <div id="diagnostic-detail" class="diagnostic-detail"><p class="empty">Waiting for diagnostics</p></div>

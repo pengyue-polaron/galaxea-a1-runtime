@@ -14,6 +14,7 @@ from lerobot.teleoperators.utils import make_teleoperator_from_config
 from lerobot_robot_galaxea_a1 import GalaxeaA1Config
 from lerobot_teleoperator_galaxea_a1_so_leader import GalaxeaA1SOLeaderConfig
 
+from galaxea_a1_runtime.apps.teleop.leader_feedback import report_leader_feedback
 from galaxea_a1_runtime.console import info
 from galaxea_a1_runtime.apps.teleop.processors import make_a1_teleop_processors
 from galaxea_a1_runtime.teleop.config_schema import TeleopConfig
@@ -76,14 +77,23 @@ def run(config: TeleopConfig) -> int:
     for signum in previous_handlers:
         signal.signal(signum, request_stop)
     try:
-        run_teleop_session(
-            teleop=teleop,
-            robot=robot,
-            processors=processors,
-            hz=config.bridge.hz,
-            stop_requested=stop_requested,
-            on_live=lambda: info("relay ACTIVE; teleop is live"),
+        observation = config.system.observability
+        interval = min(
+            1 / observation.diagnostics_rate_hz,
+            config.system.joint_safety.max_feedback_age_s / 2,
         )
+        with report_leader_feedback(
+            enabled=observation.enabled, interval_s=interval
+        ) as mark_read:
+            run_teleop_session(
+                teleop=teleop,
+                robot=robot,
+                processors=processors,
+                hz=config.bridge.hz,
+                stop_requested=stop_requested,
+                on_leader_read=mark_read,
+                on_live=lambda: info("relay ACTIVE; teleop is live"),
+            )
     finally:
         for signum, handler in previous_handlers.items():
             signal.signal(signum, handler)
@@ -98,6 +108,7 @@ def run_teleop_session(
     hz: float,
     stop_requested: threading.Event,
     on_live: Callable[[], None] = lambda: None,
+    on_leader_read: Callable[[], None] = lambda: None,
     monotonic: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
 ) -> int:
@@ -115,6 +126,7 @@ def run_teleop_session(
             hz=hz,
             stop_requested=stop_requested,
             on_live=on_live,
+            on_leader_read=on_leader_read,
             monotonic=monotonic,
             sleep=sleep,
         )
@@ -130,6 +142,7 @@ def _control_loop(
     hz: float,
     stop_requested: threading.Event,
     on_live: Callable[[], None],
+    on_leader_read: Callable[[], None],
     monotonic: Callable[[], float],
     sleep: Callable[[float], None],
 ) -> int:
@@ -145,6 +158,7 @@ def _control_loop(
         started = monotonic()
         observation = dict(robot.get_observation())
         raw_action = dict(teleop.get_action())
+        on_leader_read()
         teleop_action = dict(teleop_action_processor((raw_action, observation)))
         robot_action = dict(robot_action_processor((teleop_action, observation)))
         robot.send_action(robot_action)

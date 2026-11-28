@@ -20,6 +20,7 @@ from galaxea_a1_runtime.apps.cameras.ros2_pipeline import (
 )
 from galaxea_a1_runtime.configuration.system import SYSTEM_CONFIG, load_system_config
 from galaxea_a1_runtime.hardware.camera_bridge import CameraBridgeReaders
+from galaxea_a1_runtime.runtime.ros2 import camera_info_topic
 
 
 def recording_topics(system) -> list[str]:
@@ -28,7 +29,7 @@ def recording_topics(system) -> list[str]:
         topics.extend(
             [
                 image_topic(name),
-                f"{CAMERA_NAMESPACE}/{name}/color/camera_info",
+                camera_info_topic(name),
                 f"{CAMERA_NAMESPACE}/{name}/color/metadata",
             ]
         )
