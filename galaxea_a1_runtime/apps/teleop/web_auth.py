@@ -141,7 +141,6 @@ class WorkspaceAuth:
         response.set_cookie(
             _COOKIE,
             token,
-            max_age=_SESSION_DURATION_S,
             path="/",
             httponly=True,
             samesite="Strict",

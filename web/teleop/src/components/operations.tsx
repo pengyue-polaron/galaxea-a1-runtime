@@ -41,7 +41,7 @@ export function Operations({ active, confirm }: { active: boolean; confirm: Conf
           <header className="section-heading"><h2>Cameras</h2></header>
           <div className="section-body workflow-actions">
             {catalog?.camera_controls.map(({ label, workflow, values, confirm }) => (
-              <Button key={label} variant="outline" size="sm" disabled={unavailable} onClick={() => run({
+              <Button key={label} variant="secondary" size="sm" disabled={unavailable} onClick={() => run({
                 path: "/api/start", title: label, values: { workflow, values }, description: confirm,
               }, startKey)}>{label}</Button>
             ))}
@@ -57,7 +57,7 @@ export function Operations({ active, confirm }: { active: boolean; confirm: Conf
                 <NativeSelectOption key={id} value={id}>{label}</NativeSelectOption>
               ))}
             </NativeSelect>
-            {catalogError && <Button variant="outline" size="sm" onClick={retry}>Retry loading workflows</Button>}
+            {catalogError && <Button variant="secondary" size="sm" onClick={retry}>Retry loading workflows</Button>}
             {form && <WorkflowFields key={form.id} form={form} disabled={unavailable} onSubmit={(values) => run({
               path: "/api/start", title: form.submit_label, values: { workflow: form.id, values },
               description: form.confirm || (["evaluate", "batch"].includes(form.id) ? "A1 may move during this workflow. Start it now?" : undefined),
@@ -77,13 +77,13 @@ export function Operations({ active, confirm }: { active: boolean; confirm: Conf
           {running && (
             <div className="workflow-actions">
               {running.workflow !== "collect" && running.input_actions.map(({ id, label, tone }) => (
-                <Button variant={tone === "primary" ? "default" : "outline"} className={tone === "danger" ? "danger" : ""}
+                <Button variant={tone === "primary" ? "default" : "secondary"} className={tone === "danger" ? "danger" : ""}
                   key={id} size="sm" disabled={!enabled || accepted === inputGate(running)} onClick={() => run({
                     path: "/api/input", title: label, description: tone === "danger" ? `Run ${label}?` : undefined,
                     values: { action: id, run_id: running.run_id, input_revision: running.input_revision },
                   }, inputGate(running))}>{label}</Button>
               ))}
-              <Button variant="outline" className="danger" size="sm" disabled={!enabled || accepted === `stop:${running.run_id}`}
+              <Button variant="secondary" className="danger" size="sm" disabled={!enabled || accepted === `stop:${running.run_id}`}
                 onClick={() => run({
                   path: "/api/stop", title: "Stop workflow", description: "Stop the active workflow?", values: { run_id: running.run_id },
                 }, `stop:${running.run_id}`)}>Stop workflow</Button>

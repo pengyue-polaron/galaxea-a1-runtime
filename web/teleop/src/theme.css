@@ -16,7 +16,6 @@
   --color-destructive: var(--destructive);
   --color-border: var(--border);
   --color-input: var(--input);
-  --color-ring: var(--ring);
   --radius-md: 5px;
   --radius-lg: 7px;
 }
@@ -34,7 +33,7 @@
   --destructive: #a5363b;
   --border: #e7e7e7;
   --input: #d3d3d3;
-  --ring: #4b7bb2;
+  --focus: #346394;
   --surface: #fafafa;
   --selected: #eaf0f7;
   --online: #375f89;
@@ -59,7 +58,7 @@
     --destructive: #f2a0a0;
     --border: #353535;
     --input: #525252;
-    --ring: #90b8e9;
+    --focus: #a4c5ec;
     --surface: #212121;
     --selected: #243243;
     --online: #a4c5ec;
@@ -79,8 +78,27 @@
   * { border-color: var(--border); }
   body { background: var(--background); color: var(--foreground); font-size: 14px; line-height: 1.5; }
   button:not(:disabled), select:not(:disabled), summary { cursor: pointer; }
-  summary:focus-visible { outline: 2px solid var(--ring); outline-offset: 3px; }
   [data-slot="tabs-content"][data-state="inactive"] { display: none; }
+}
+
+:where([data-slot="button"], [data-slot="dialog-close"], [data-slot="native-select"]):focus-visible {
+  box-shadow: inset 0 -2px currentColor;
+}
+[data-slot="tabs-trigger"]:focus-visible { background: var(--selected); }
+[data-slot="tabs-content"]:focus-visible { box-shadow: inset 2px 0 var(--focus); }
+:where([data-slot="input"], [data-slot="textarea"]):focus { border-bottom-color: var(--focus); }
+:where([data-slot="input"], [data-slot="textarea"]):focus-visible { box-shadow: inset 0 -1px var(--focus); }
+.check-field:has(:focus-visible), summary:focus-visible {
+  outline: none;
+  text-decoration: underline 2px var(--focus);
+  text-underline-offset: 4px;
+}
+
+@media (forced-colors: active) {
+  :is(button, input, textarea, select, summary, [data-slot="tabs-content"]):focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
 }
 
 .workspace { gap: 0; }
@@ -123,20 +141,20 @@
 .signals-grid { grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); }
 .operations-grid { grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr); }
 .workspace-column { display: grid; align-content: start; gap: 14px; min-width: 0; }
-.workspace-section { min-width: 0; border: 1px solid var(--border); border-radius: 7px; overflow: clip; }
+.workspace-section { min-width: 0; }
 .section-heading {
   display: flex;
   align-items: center;
   justify-content: space-between;
   min-height: 44px;
-  padding: 5px 12px;
+  padding: 5px 0;
   gap: 8px;
   border-bottom: 1px solid var(--border);
 }
 .section-heading h2 { font-size: 14px; font-weight: 650; }
-.section-body, .collection-body { padding: 12px; min-width: 0; }
+.section-body, .collection-body { padding: 12px 0 0; min-width: 0; }
 .muted, .inline-empty, .unit { color: var(--muted-foreground); }
-.inline-empty { padding: 13px; font-size: 13px; }
+.inline-empty { padding-block: 13px; font-size: 13px; }
 .unit { margin-left: 3px; font-size: 11px; font-weight: 500; }
 
 .status {
@@ -187,7 +205,7 @@
 .inspector .section-heading { padding-block: 0; }
 .inspector [data-slot="tabs-list"] { height: 43px; padding: 0; }
 .diagnostics { display: grid; grid-template-columns: minmax(118px, 0.62fr) minmax(0, 1fr); }
-.diagnostic-list { display: grid; align-content: start; gap: 2px; padding: 8px; }
+.diagnostic-list { display: grid; align-content: start; gap: 2px; padding: 8px 8px 8px 0; }
 .diagnostic-list button { justify-content: flex-start; min-width: 0; }
 .diagnostic-list .status { overflow: hidden; text-overflow: ellipsis; }
 .diagnostic-list button[aria-pressed="true"] { background: var(--selected); }
@@ -221,7 +239,7 @@
 .joint-legend span::before { background: var(--trace); }
 .log-view, .log-list { overflow: auto; max-height: 276px; min-height: 90px; font-size: 12px; background: var(--surface); }
 .log-view { padding: 10px 12px; font-family: ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
-.activity .log-view { max-height: 58vh; border: 1px solid var(--border); border-radius: 4px; }
+.activity .log-view { max-height: 58vh; }
 .log-line { padding: 6px 12px; overflow-wrap: anywhere; }
 .log-line + .log-line { border-top: 1px solid var(--border); }
 .log-line strong { color: var(--muted-foreground); font-weight: 550; }
@@ -246,7 +264,6 @@
   .account button { padding-inline: 5px; font-size: 12px; }
   .brand { font-size: 14px; }
   .workspace-main { padding-top: 12px; }
-  .section-heading { padding-inline: 9px; }
   .camera .status { font-size: 11px; }
 }
 

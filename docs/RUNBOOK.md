@@ -467,8 +467,9 @@ and dataset tools.
 First setup stores the initial password in
 `~/.config/galaxea-a1-runtime/web/initial-password` outside the repository.
 The **Password** menu changes it and signs out other sessions. Re-running setup
-preserves the current password. The workspace uses HTTP on the trusted LAN,
-so a password protects access while network traffic remains unencrypted.
+preserves the current password. The login cookie lasts for the browser session,
+with an eight-hour limit enforced by the server. The workspace uses HTTP on the
+trusted LAN, so a password protects access while network traffic remains unencrypted.
 
 Use **Start collection** in the Viser workspace, select a tracked collection
 configuration, and enter the experiment and exact prompt. Submit the form to

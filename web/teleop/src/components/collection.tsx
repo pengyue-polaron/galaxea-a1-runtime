@@ -91,9 +91,9 @@ export function Collection({ status, enabled, confirm }: {
           <Button size="sm" disabled={!allowed || !actions.has(record)} onClick={() => send(record)}>
             {phase === "recording" ? "Stop & save" : "Start recording"}
           </Button>
-          <Button size="sm" variant="outline" disabled={!allowed || !actions.has("save_without_reset")} onClick={() => send("save_without_reset")}>Save &amp; keep pose</Button>
-          <Button size="sm" variant="outline" disabled={!allowed || !actions.has("reset")} onClick={() => send("reset")}>Reset position</Button>
-          <Button size="sm" variant="outline" className="danger" disabled={!allowed || !actions.has("discard")} onClick={() => send("discard")}>Discard episode</Button>
+          <Button size="sm" variant="secondary" disabled={!allowed || !actions.has("save_without_reset")} onClick={() => send("save_without_reset")}>Save &amp; keep pose</Button>
+          <Button size="sm" variant="secondary" disabled={!allowed || !actions.has("reset")} onClick={() => send("reset")}>Reset position</Button>
+          <Button size="sm" variant="secondary" className="danger" disabled={!allowed || !actions.has("discard")} onClick={() => send("discard")}>Discard episode</Button>
         </div>
         <div className="collection-footer">
           <Label className="check-field">
@@ -141,8 +141,8 @@ function CollectionSetup({ disabled, onStarted }: { disabled: boolean; onStarted
               <FormMessage message={{ text: error || "No validated collection config is available.", error: true }} />
             ) : <p className="muted" role="status">Loading collection options…</p>}
             <DialogFooter>
-              {error && <Button variant="outline" onClick={retry}>Retry</Button>}
-              <Button variant="outline" onClick={() => changeOpen(false)}>Cancel</Button>
+              {error && <Button variant="secondary" onClick={retry}>Retry</Button>}
+              <Button variant="ghost" onClick={() => changeOpen(false)}>Cancel</Button>
             </DialogFooter>
           </>
         )}
@@ -196,7 +196,7 @@ function CollectionForm({ fields, disabled, message, onCancel, onSubmit }: {
       )}
       <FormMessage message={message} />
       <DialogFooter>
-        <Button type="button" variant="outline" onClick={onCancel}>Cancel</Button>
+        <Button type="button" variant="ghost" onClick={onCancel}>Cancel</Button>
         <Button type="submit" disabled={disabled}>Start collection</Button>
       </DialogFooter>
     </form>

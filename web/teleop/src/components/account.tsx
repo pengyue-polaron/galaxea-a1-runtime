@@ -11,8 +11,8 @@ export function Login() {
     <main className="login-page">
       <section className="login-form">
         <h1>A1 Teleop</h1>
-        <form action="/login" method="post" className="field-form">
-          <label className="field">Password<Input name="password" type="password" autoComplete="current-password" required autoFocus /></label>
+        <form action="/login" method="post" className="field-form" autoComplete="off">
+          <label className="field">Password<Input name="password" type="password" autoComplete="off" required /></label>
           {incorrect && <p className="form-message" data-error="true" role="alert">Incorrect password.</p>}
           <Button type="submit">Sign in</Button>
         </form>
@@ -47,12 +47,12 @@ export function PasswordSettings() {
           <DialogTitle>Change password</DialogTitle>
           <DialogDescription>Changing the password signs out other sessions.</DialogDescription>
         </DialogHeader>
-        <form className="field-form" onSubmit={submit}>
-          <label className="field">Current password<Input name="current" type="password" autoComplete="current-password" required /></label>
-          <label className="field">New password<Input name="new" type="password" autoComplete="new-password" required /></label>
+        <form className="field-form" autoComplete="off" onSubmit={submit}>
+          <label className="field">Current password<Input name="current" type="password" autoComplete="off" required /></label>
+          <label className="field">New password<Input name="new" type="password" autoComplete="off" required /></label>
           <FormMessage message={command.message} />
           <DialogFooter>
-            <Button type="button" variant="outline" disabled={command.pending} onClick={() => changeOpen(false)}>Close</Button>
+            <Button type="button" variant="ghost" disabled={command.pending} onClick={() => changeOpen(false)}>Close</Button>
             <Button type="submit" disabled={command.pending}>Save password</Button>
           </DialogFooter>
         </form>
