@@ -32,7 +32,7 @@ id = "diffusion2one/a1_kitchen_no_memory_nochunk_eef"
 directory = "galaxea-a1-kitchen-no-memory-nochunk"
 checkpoint_step = 76
 kind = "student"
-catalog = "configs/tasks/kitchen_no_memory/catalog.json"
+catalog = "configs/tasks/model_contracts/kitchen_no_memory/catalog.json"
 
 [[model]]
 key = "kitchen_no_memory_flashwam_nochunk_step114"
@@ -40,4 +40,4 @@ id = "diffusion2one/a1_kitchen_no_memory_flashwam_nochunk_step114_eef"
 directory = "galaxea-a1-kitchen-no-memory-flashwam-nochunk-step114"
 checkpoint_step = 114
 kind = "student"
-catalog = "configs/tasks/kitchen_no_memory/catalog.json"
+catalog = "configs/tasks/model_contracts/kitchen_no_memory/catalog.json"

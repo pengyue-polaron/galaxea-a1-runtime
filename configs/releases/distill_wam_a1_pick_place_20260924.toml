@@ -36,4 +36,4 @@ id = "diffusion2one/a1_kitchen_pick_place_teacher_eef"
 directory = "galaxea-a1-kitchen-pick-place-teacher"
 checkpoint_step = 456
 kind = "teacher"
-catalog = "configs/tasks/kitchen_pick_place/catalog.json"
+catalog = "configs/tasks/model_contracts/kitchen_pick_place/catalog.json"

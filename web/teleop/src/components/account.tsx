@@ -10,11 +10,11 @@ export function Login() {
   return (
     <main className="login-page">
       <section className="login-form">
-        <h1>A1 Teleop</h1>
+        <h1>A1 遥操</h1>
         <form action="/login" method="post" className="field-form" autoComplete="off">
-          <label className="field">Password<Input name="password" type="password" autoComplete="off" required /></label>
-          {incorrect && <p className="form-message" data-error="true" role="alert">Incorrect password.</p>}
-          <Button type="submit">Sign in</Button>
+          <label className="field">密码<Input name="password" type="password" autoComplete="off" required /></label>
+          {incorrect && <p className="form-message" data-error="true" role="alert">密码不正确。</p>}
+          <Button type="submit">登录</Button>
         </form>
       </section>
     </main>
@@ -36,24 +36,24 @@ export function PasswordSettings() {
     void command.run(async () => {
       await json("/api/password", { values })
       form.reset()
-      command.setMessage({ text: "Password changed." })
+      command.setMessage({ text: "密码已修改。" })
     })
   }
   return (
     <Dialog open={open} onOpenChange={changeOpen}>
-      <DialogTrigger asChild><Button variant="ghost" size="sm">Password</Button></DialogTrigger>
+      <DialogTrigger asChild><Button variant="ghost" size="sm">密码</Button></DialogTrigger>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Change password</DialogTitle>
-          <DialogDescription>Changing the password signs out other sessions.</DialogDescription>
+          <DialogTitle>修改密码</DialogTitle>
+          <DialogDescription>修改密码后，其他会话会退出。</DialogDescription>
         </DialogHeader>
         <form className="field-form" autoComplete="off" onSubmit={submit}>
-          <label className="field">Current password<Input name="current" type="password" autoComplete="off" required /></label>
-          <label className="field">New password<Input name="new" type="password" autoComplete="off" required /></label>
+          <label className="field">当前密码<Input name="current" type="password" autoComplete="off" required /></label>
+          <label className="field">新密码<Input name="new" type="password" autoComplete="off" required /></label>
           <FormMessage message={command.message} />
           <DialogFooter>
-            <Button type="button" variant="ghost" disabled={command.pending} onClick={() => changeOpen(false)}>Close</Button>
-            <Button type="submit" disabled={command.pending}>Save password</Button>
+            <Button type="button" variant="ghost" disabled={command.pending} onClick={() => changeOpen(false)}>关闭</Button>
+            <Button type="submit" disabled={command.pending}>保存密码</Button>
           </DialogFooter>
         </form>
       </DialogContent>

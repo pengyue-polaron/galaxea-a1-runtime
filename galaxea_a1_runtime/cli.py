@@ -341,6 +341,8 @@ def _print_config_catalog(catalog: dict[str, object]) -> None:
 
 
 def _run_prompt_command(args) -> int:
+    from galaxea_a1_runtime.apps.teleop.collection_task import collection_catalog_paths
+
     root = args.repo_root.resolve()
     try:
         if args.prompt_command == "create-catalog":
@@ -368,10 +370,8 @@ def _run_prompt_command(args) -> int:
         paths = (
             [args.catalog]
             if args.catalog is not None
-            else sorted((root / "configs/tasks").glob("**/catalog.json"))
+            else collection_catalog_paths(root)
         )
-        if not paths:
-            raise FileNotFoundError("no task catalogs found under configs/tasks")
         catalogs = [load_task_catalog(path, repo_root=root) for path in paths]
     except (OSError, ValueError) as exc:
         failure(str(exc))
@@ -397,6 +397,8 @@ def _run_prompt_command(args) -> int:
     if args.json:
         print(json.dumps(payload, indent=2, ensure_ascii=False))
         return 0
+    if not catalogs:
+        print("No registered collection prompts.")
     for catalog in payload["catalogs"]:
         print(f"{catalog['id']}: {catalog['path']}")
         for task in catalog["prompts"]:

@@ -153,10 +153,12 @@ A task registry has one `catalog.json` identity and one create-only
 stable id, train/OOD provenance, and deterministic display order. Registration
 creates a new record atomically; it never rewrites the catalog or an existing
 record. Top-level task catalogs are collection-facing and provide the panel's
-training-prompt suggestions. A nested model-bound catalog may expose the strict
+training-prompt suggestions and the default `just prompts` listing. A nested model-bound catalog may expose the strict
 prompt subset and provenance of one checkpoint without reclassifying the
 collection experiment's catalog; nested catalogs are not offered as collection
-prompt suggestions.
+prompt suggestions. Shared model task definitions are under
+`configs/tasks/model_contracts/`. Model-specific catalogs can live under their
+backend's directory in `configs/tasks/`.
 
 ## Runtime composition
 
@@ -285,7 +287,11 @@ runtime supplies it. The GraspGenX application owns its existing Viser viewers.
 
 The managed host service owns a single Operator Session over a Unix socket.
 The password-protected workspace renders its controls on the same browser
-surface and passes validated workflow requests to that session. The
+surface and passes validated workflow requests to that session. Its standalone
+A1 feedback workflow starts and owns a managed driver until stopped. It
+subscribes to the same display feedback as collection. Managed driver startup
+holds a host lock while checking for another running driver and creating its
+container. The
 repository-independent `embodied_ops.operator_panel` package in the pinned
 `external/embodied-ops` repository owns the versioned catalog schema,
 subprocess supervision, and a small child presentation protocol for input

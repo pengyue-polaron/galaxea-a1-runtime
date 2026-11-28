@@ -261,8 +261,12 @@ additional gripper bit latches `FAULT`.
 - The workspace gates browser access before forwarding tracked workflow requests
   to the private Operator Session. The supervisor permits one owned workflow
   subprocess at a time and may invoke only validated tracked
-  Collect, LingBot, Batch, Camera, Reset, and hardware-free Dataset entrypoints.
+  Collect, LingBot, Batch, Camera, Driver feedback, Reset, and hardware-free
+  Dataset entrypoints.
   It never imports ROS or publishes commands itself.
+- The standalone driver workflow opens the A1 driver to report joint feedback.
+  It starts no tracker, command relay, or motion workflow. Stop it before
+  starting collection. Driver startup rejects a second managed driver.
 - Interactive Web input is fail-closed. A child must announce the exact accepted
   input actions at each prompt; one accepted action clears that permission until
   the child announces another prompt. Repeated clicks cannot queue decisions for

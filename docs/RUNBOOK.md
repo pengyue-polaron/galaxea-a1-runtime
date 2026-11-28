@@ -306,11 +306,11 @@ it.
 
 The Viser workspace listens on `0.0.0.0:8767`. Open
 `http://<runtime-host>:8767` from the trusted LAN and sign in.
-**Overview** keeps the front and wrist streams beside the collection controls.
+**采集** keeps the front and wrist streams beside the collection controls.
 Camera status appears beside each preview and uses fresh driver timestamps.
 The short SO-Leader and A1 follower row uses successful Teleop reads and
-measured A1 joint feedback. **Diagnostics** shows paired-preview and relay
-health. **3D & TF** shows the A1 model and transforms. **Signals & logs** shows joint and gripper plots, raw
+measured A1 joint feedback. **诊断** shows paired-preview and relay health.
+**3D 与坐标系** shows the A1 model and transforms. **信号与日志** shows joint and gripper plots, raw
 diagnostics and workflow status, and ROS 2 logs. GraspGenX Viser viewers have
 their own launchers and ports.
 
@@ -372,7 +372,7 @@ just collect <experiment> "<exact prompt>"
 
 The command only starts the backend: tracked services, cameras, and the single
 Operator Session, then follows the child log. Operate the episode gates in the Viser
-**Collection** folder. Keep the command running; `Ctrl+C` stops the
+**采集** tab. Keep the command running; `Ctrl+C` stops the
 session through the same supervised boundary. To accept the episode keys in the
 terminal instead, use CLI mode:
 
@@ -400,14 +400,14 @@ active workflow is rejected. Both terminal and Viser use the same
 run/revision-guarded input gate; typed or pasted input is not queued across
 phases. In Viser:
 
-- `Ready` offers **Start recording**, **Reset position**, **End session**,
-  and the current **Reset after save** toggle.
+- **已就绪** offers **开始录制** and **结束采集**. **更多操作** contains
+  the available **回到起始位置** action and **保存后自动复位** switch.
 - `Preparing`: the dataset transaction is open and both cameras must produce a
   new frame; episode controls remain disabled. Keep the A1 still: this window
   is not part of the episode, and motion during it aborts the start as a
   discard.
-- `Recording` offers **Stop & save**, **Stop & save, keep position**,
-  **Discard episode**, and **End session**. The status shows sampled/stored frame
+- **正在录制** offers **保存本条** and **结束采集**. **更多操作** contains
+  **保存并保持姿势** and **丢弃本条**. The progress details show sampled/stored frame
   counts and effective FPS. Keeping position skips Reset for that Save. Discard
   still runs its configured Reset.
 - `Saving`, `Discarding`, `Resetting`, and other busy phases disable episode
@@ -454,27 +454,31 @@ just web-setup
 
 Run `just web-build` after frontend changes. It installs locked dependencies,
 checks TypeScript, and builds the React and shadcn/ui assets. The Viser workspace
-serves the build from the checkout over the existing HTTP endpoint. Use
-`just viser restart` when the workspace's Python server has changed.
+serves the build from the checkout over the existing HTTP endpoint. Restart
+`a1-workspace.service` when the host Operator Session or workflow code changes.
 
 The user service starts at host boot and owns the private Operator Session.
 It starts observation processes without launching an arm, leader, or collection
 workflow. Check it with `systemctl --user status a1-workspace.service` and
-`journalctl --user -u a1-workspace.service`. The workspace's **Operations**
+`journalctl --user -u a1-workspace.service`. The workspace's **操作**
 tab provides camera start and stop, hardware checks, reset, evaluation, batch,
 and dataset tools.
 
 First setup stores the initial password in
 `~/.config/galaxea-a1-runtime/web/initial-password` outside the repository.
-The **Password** menu changes it and signs out other sessions. Re-running setup
+The **密码** menu changes it and signs out other sessions. Re-running setup
 preserves the current password. The login cookie lasts for the browser session,
 with an eight-hour limit enforced by the server. The workspace uses HTTP on the
 trusted LAN, so a password protects access while network traffic remains unencrypted.
 
-Use **Start collection** in the Viser workspace, select a tracked collection
-configuration, and enter the experiment and exact prompt. Submit the form to
-start the supervised collection and its startup reset. When the status is
-**Ready**, use **Start recording** and the episode controls in the same page.
+For normal collection, open **采集 → 开始新采集**, enter the experiment name and
+exact task prompt, then choose **启动并复位**. The workflow starts the cameras and
+the A1 driver. When the status is **已就绪**, choose **开始录制**. Use **保存本条**
+to finish recording, then record the next episode or choose **结束采集**.
+
+To inspect A1 feedback before collecting, use **采集 → 启动驱动**. It owns the
+driver until **停止驱动**. Stop that workflow before starting collection. Use
+**操作 → 检查硬件** for the device probe and **运行日志** for startup failures.
 
 Buttons that start Collect, Evaluation, Batch, or Reset **MOVE HARDWARE**. They
 launch the existing repository entrypoints and never publish ROS messages from
@@ -498,11 +502,11 @@ Repository configuration and Prompt maintenance use the unified CLI:
 just configs
 just prompts
 just prompt-catalog-create \
-  configs/tasks/button_press/catalog.json button-press-v1 press_button_5s \
-  "press and hold the button for 5 seconds, then release it" train
+  configs/tasks/my_collection/catalog.json my-collection arrange_blocks \
+  "arrange the blocks in the tray" train
 just prompt-register \
-  configs/tasks/fruit_placement/catalog.json green_apple_bowl \
-  "put the green apple into the bowl" ood
+  configs/tasks/my_collection/catalog.json stack_blocks \
+  "stack the blocks from largest to smallest" ood
 .venv/bin/galaxea-a1-runtime config template batch \
   configs/runs/lingbot/fruit_placement.toml > /tmp/new_batch.toml
 # Edit /tmp/new_batch.toml, including a unique batch.id, then:
@@ -1188,7 +1192,7 @@ gzip-compressed.
 Run one live app at a time and use `just stop` when switching.
 
 Both commands first display the approved prompts from
-`configs/tasks/fruit_placement/prompts/`: five training prompts and the explicitly
+`configs/tasks/model_contracts/fruit_placement/prompts/`: five training prompts and the explicitly
 marked OOD `lemon_bowl` evaluation prompt. Select by number, tracked task id, or
 the exact prompt; `q` cancels before the model server, ROS, cameras, or hardware
 are opened. The selected task id, train/OOD provenance, and exact prompt are

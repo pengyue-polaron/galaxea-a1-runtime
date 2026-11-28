@@ -23,4 +23,4 @@ id = "diffusion2one/a1_nyush_relation_approach_hamburger_eef"
 directory = "galaxea-a1-nyush-relation-approach-hamburger"
 checkpoint_step = 119
 kind = "student"
-catalog = "configs/tasks/relation/catalog.json"
+catalog = "configs/tasks/model_contracts/relation/catalog.json"

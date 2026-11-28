@@ -5,6 +5,7 @@ import { PasswordSettings } from "@/components/account"
 import { Button } from "@/components/ui/button"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { usePoll } from "@/lib/api"
+import { useCatalog } from "@/lib/catalog"
 import type { Telemetry } from "@/lib/contracts"
 
 const Signals = lazy(() => import("@/components/signals"))
@@ -12,6 +13,7 @@ const Operations = lazy(() => import("@/components/operations").then(({ Operatio
 
 export default function Workspace() {
   const { value: telemetry, error } = usePoll<Telemetry>("/api/state", 500)
+  const registry = useCatalog(true)
   const { confirm, dialog } = useConfirm()
   const [tab, setTab] = useState("overview")
   const [visited, setVisited] = useState(new Set(["overview"]))
@@ -24,26 +26,27 @@ export default function Workspace() {
     <Tabs className="workspace" value={tab} onValueChange={navigate}>
       <header className="topbar">
         <div className="topbar-inner">
-          <h1 className="brand">A1 Teleop</h1>
-          <TabsList className="primary-tabs" variant="line" aria-label="Workspace">
-            <TabsTrigger value="overview">Overview</TabsTrigger>
-            <TabsTrigger value="signals">Signals &amp; logs</TabsTrigger>
-            <TabsTrigger value="operations">Operations</TabsTrigger>
+          <h1 className="brand">A1 遥操</h1>
+          <TabsList className="primary-tabs" variant="line" aria-label="工作台">
+            <TabsTrigger value="overview">采集</TabsTrigger>
+            <TabsTrigger value="operations">操作</TabsTrigger>
+            <TabsTrigger value="signals">信号与日志</TabsTrigger>
           </TabsList>
           <div className="account">
             <Status tone={telemetry ? "ok" : error ? "error" : "neutral"} role="status">
-              {telemetry ? "Connected" : error ? "Disconnected" : "Connecting"}
+              {telemetry ? "已连接" : error ? "已断开" : "连接中"}
             </Status>
             <PasswordSettings />
-            <form action="/logout" method="post"><Button variant="ghost" size="sm" type="submit">Sign out</Button></form>
+            <form action="/logout" method="post"><Button variant="ghost" size="sm" type="submit">退出</Button></form>
           </div>
         </div>
       </header>
       <main className="workspace-main">
-        <TabsContent value="overview" forceMount><Overview telemetry={telemetry} active={tab === "overview"} confirm={confirm} /></TabsContent>
-        <Suspense fallback={<p className="inline-empty" role="status">Loading…</p>}>
+        <TabsContent value="overview" forceMount><Overview telemetry={telemetry} active={tab === "overview"} registry={registry}
+          confirm={confirm} openOperations={() => navigate("operations")} /></TabsContent>
+        <Suspense fallback={<p className="inline-empty" role="status">加载中…</p>}>
           {visited.has("signals") && <TabsContent value="signals" forceMount><Signals telemetry={telemetry} active={tab === "signals"} /></TabsContent>}
-          {visited.has("operations") && <TabsContent value="operations" forceMount><Operations active={tab === "operations"} confirm={confirm} /></TabsContent>}
+          {visited.has("operations") && <TabsContent value="operations" forceMount><Operations active={tab === "operations"} confirm={confirm} registry={registry} /></TabsContent>}
         </Suspense>
       </main>
       {dialog}

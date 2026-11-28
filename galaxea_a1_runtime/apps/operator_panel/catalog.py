@@ -22,6 +22,7 @@ from embodied_ops.operator_panel import (
 from galaxea_a1_runtime.apps.lingbot.batch_config import load_lingbot_batch_config
 from galaxea_a1_runtime.apps.lingbot.config import load_lingbot_config
 from galaxea_a1_runtime.apps.reset.config import load_a1_home_pose
+from galaxea_a1_runtime.apps.teleop.collection_task import collection_catalog_paths
 from galaxea_a1_runtime.collection import validate_experiment_name
 from galaxea_a1_runtime.configuration.paths import (
     A1_RESET_POSE,
@@ -105,7 +106,7 @@ def build_a1_catalog(repo_root: Path) -> dict[str, Any]:
         for model in registered_models(root, backend="lingbot_va")
     )
     collection_task_options = []
-    for path in sorted((root / "configs/tasks").glob("*/catalog.json")):
+    for path in collection_catalog_paths(root):
         task_catalog = load_task_catalog(path, repo_root=root)
         collection_task_options.extend(
             {
@@ -219,6 +220,21 @@ def _workflow_forms(
     )
     extensions = [
         {
+            "id": "driver",
+            "label": "A1 driver",
+            "eyebrow": "DEVICES",
+            "title": "Read A1 joint feedback",
+            "submit_label": "Start driver",
+            "fields": [
+                select_field(
+                    "config",
+                    "System config",
+                    [{"value": SYSTEM_CONFIG.as_posix(), "label": "A1"}],
+                    default=SYSTEM_CONFIG.as_posix(),
+                )
+            ],
+        },
+        {
             "id": "evaluate",
             "label": "Evaluation",
             "eyebrow": "LIVE EVALUATION",
@@ -270,7 +286,8 @@ def _workflow_forms(
     available_extensions = [
         form
         for form in extensions
-        if (deployment_options if form["id"] == "evaluate" else batch_options)
+        if form["id"] == "driver"
+        or (deployment_options if form["id"] == "evaluate" else batch_options)
     ]
     return order_workflow_forms([*core, *available_extensions])
 

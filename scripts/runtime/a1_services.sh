@@ -273,12 +273,22 @@ a1_ensure_roscore() {
   done
 }
 
-a1_start_driver() {
+a1_start_driver() (
   local container="$1"
-  a1_require_runtime_value SERIAL
+  a1_require_runtime_value SERIAL || return
+  local state_root="${A1_PROCESS_STATE_ROOT:-${XDG_RUNTIME_DIR:-/tmp}/galaxea-a1-runtime-${UID}}"
+  mkdir -p "${state_root}" || return
+  exec 9>"${state_root}/driver.lock" || return
+  flock -x 9 || return
+  local owners
+  owners="$(docker ps --filter "label=${A1_MANAGED_CONTAINER_LABEL}" --filter 'name=-driver$' --format '{{.Names}}')" || return
+  if [[ -n "${owners}" ]]; then
+    a1_fail "An A1 driver already owns the robot: ${owners}"
+    return 2
+  fi
   a1_container_run driver "${container}" \
     "${A1_ROS_PREFIX} && exec roslaunch signal_arm single_arm_node.launch single_arm_serial_port_path:=${SERIAL}"
-}
+)
 
 a1_require_running_container() {
   if (( $# != 2 )); then

@@ -33,7 +33,7 @@ id = "diffusion2one/a1_nyush_relation_approach_cup_eef"
 directory = "galaxea-a1-nyush-relation-approach-cup"
 checkpoint_step = 119
 kind = "student"
-catalog = "configs/tasks/relation/catalog.json"
+catalog = "configs/tasks/model_contracts/relation/catalog.json"
 
 [[model]]
 key = "nyush_relation_approach_cup_flashwam_step40"
@@ -41,7 +41,7 @@ id = "diffusion2one/a1_nyush_relation_approach_cup_flashwam_step40_eef"
 directory = "galaxea-a1-nyush-relation-approach-cup-flashwam-step40"
 checkpoint_step = 40
 kind = "student"
-catalog = "configs/tasks/relation/catalog.json"
+catalog = "configs/tasks/model_contracts/relation/catalog.json"
 
 [[model]]
 key = "nyush_relation_approach_cup_teacher"
@@ -49,7 +49,7 @@ id = "diffusion2one/a1_nyush_relation_approach_cup_teacher_eef"
 directory = "galaxea-a1-nyush-relation-approach-cup-teacher"
 checkpoint_step = 238
 kind = "teacher"
-catalog = "configs/tasks/relation/catalog.json"
+catalog = "configs/tasks/model_contracts/relation/catalog.json"
 
 [[model]]
 key = "nyush_relation_approach_hamburger_flashwam_step40"
@@ -57,7 +57,7 @@ id = "diffusion2one/a1_nyush_relation_approach_hamburger_flashwam_step40_eef"
 directory = "galaxea-a1-nyush-relation-approach-hamburger-flashwam-step40"
 checkpoint_step = 40
 kind = "student"
-catalog = "configs/tasks/relation/catalog.json"
+catalog = "configs/tasks/model_contracts/relation/catalog.json"
 
 [[model]]
 key = "nyush_relation_approach_hamburger_teacher"
@@ -65,7 +65,7 @@ id = "diffusion2one/a1_nyush_relation_approach_hamburger_teacher_eef"
 directory = "galaxea-a1-nyush-relation-approach-hamburger-teacher"
 checkpoint_step = 238
 kind = "teacher"
-catalog = "configs/tasks/relation/catalog.json"
+catalog = "configs/tasks/model_contracts/relation/catalog.json"
 
 [[model]]
 key = "nyush_relation_approach_teapot"
@@ -73,7 +73,7 @@ id = "diffusion2one/a1_nyush_relation_approach_teapot_eef"
 directory = "galaxea-a1-nyush-relation-approach-teapot"
 checkpoint_step = 119
 kind = "student"
-catalog = "configs/tasks/relation/catalog.json"
+catalog = "configs/tasks/model_contracts/relation/catalog.json"
 
 [[model]]
 key = "nyush_relation_approach_teapot_teacher"
@@ -81,4 +81,4 @@ id = "diffusion2one/a1_nyush_relation_approach_teapot_teacher_eef"
 directory = "galaxea-a1-nyush-relation-approach-teapot-teacher"
 checkpoint_step = 238
 kind = "teacher"
-catalog = "configs/tasks/relation/catalog.json"
+catalog = "configs/tasks/model_contracts/relation/catalog.json"

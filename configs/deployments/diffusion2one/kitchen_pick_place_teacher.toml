@@ -8,7 +8,7 @@ config = "configs/inference/backends/diffusion2one_teacher.toml"
 config = "configs/models/diffusion2one/kitchen_pick_place_teacher.toml"
 
 [tasks]
-config = "configs/tasks/kitchen_pick_place/catalog.json"
+config = "configs/tasks/model_contracts/kitchen_pick_place/catalog.json"
 
 [deployment]
 id = "diffusion2one-kitchen-pick-place-teacher"

@@ -5,7 +5,7 @@ config = "configs/system/a1.toml"
 config = "configs/inference/backends/tfp_ultra.toml"
 
 [tasks]
-config = "configs/tasks/button_press/catalog.json"
+config = "configs/tasks/model_contracts/button_press/catalog.json"
 
 [model]
 config = "configs/models/tfp/press_button_joint.checkpoint.toml"

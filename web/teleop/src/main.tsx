@@ -5,8 +5,8 @@ import "./theme.css"
 
 const Workspace = lazy(() => import("./app"))
 const login = window.location.pathname === "/login"
-if (login) document.title = "Sign in · Galaxea A1"
+if (login) document.title = "登录 · Galaxea A1"
 
 createRoot(document.getElementById("root")!).render(
-  login ? <Login /> : <Suspense fallback={<p className="inline-empty" role="status">Loading workspace…</p>}><Workspace /></Suspense>,
+  login ? <Login /> : <Suspense fallback={<p className="inline-empty" role="status">工作台加载中…</p>}><Workspace /></Suspense>,
 )

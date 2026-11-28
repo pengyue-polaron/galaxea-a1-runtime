@@ -31,7 +31,7 @@ id = "diffusion2one/a1_nyush_relation_eef"
 directory = "galaxea-a1-nyush-relation"
 checkpoint_step = 500
 kind = "student"
-catalog = "configs/tasks/relation/catalog.json"
+catalog = "configs/tasks/model_contracts/relation/catalog.json"
 
 [[model]]
 key = "nyush_relation_teacher"
@@ -39,7 +39,7 @@ id = "diffusion2one/a1_nyush_relation_teacher_eef"
 directory = "galaxea-a1-nyush-relation-teacher"
 checkpoint_step = 1000
 kind = "teacher"
-catalog = "configs/tasks/relation/catalog.json"
+catalog = "configs/tasks/model_contracts/relation/catalog.json"
 
 [[model]]
 key = "nyush_relation_flashwam_step750"
@@ -47,7 +47,7 @@ id = "diffusion2one/a1_nyush_relation_flashwam_step750_eef"
 directory = "galaxea-a1-nyush-relation-flashwam"
 checkpoint_step = 750
 kind = "student"
-catalog = "configs/tasks/relation/catalog.json"
+catalog = "configs/tasks/model_contracts/relation/catalog.json"
 
 [[model]]
 key = "nyush_relation_flashwam_step250"
@@ -55,7 +55,7 @@ id = "diffusion2one/a1_nyush_relation_flashwam_step250_eef"
 directory = "galaxea-a1-nyush-relation-flashwam-step250"
 checkpoint_step = 250
 kind = "student"
-catalog = "configs/tasks/relation/catalog.json"
+catalog = "configs/tasks/model_contracts/relation/catalog.json"
 
 [[model]]
 key = "kitchen_no_memory_teacher_nochunk"
@@ -63,4 +63,4 @@ id = "diffusion2one/a1_kitchen_no_memory_teacher_nochunk_eef"
 directory = "galaxea-a1-kitchen-no-memory-teacher-nochunk"
 checkpoint_step = 456
 kind = "teacher"
-catalog = "configs/tasks/kitchen_no_memory/catalog.json"
+catalog = "configs/tasks/model_contracts/kitchen_no_memory/catalog.json"

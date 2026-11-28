@@ -93,7 +93,7 @@ id = "diffusion2one/a1_kitchen_pour_water_eef"
 directory = "galaxea-a1-kitchen-pour-water"
 checkpoint_step = 1000
 kind = "student"
-catalog = "configs/tasks/kitchen_pour_water/catalog.json"
+catalog = "configs/tasks/model_contracts/kitchen_pour_water/catalog.json"
 ```
 
 `kind` selects the reviewed runtime class (`student` → `diffusion2one` backend,

@@ -8,7 +8,7 @@ config = "configs/inference/backends/diffusion2one.toml"
 config = "configs/models/diffusion2one/kitchen_no_memory_flashwam_nochunk_step114.toml"
 
 [tasks]
-config = "configs/tasks/kitchen_no_memory/catalog.json"
+config = "configs/tasks/model_contracts/kitchen_no_memory/catalog.json"
 
 [deployment]
 id = "diffusion2one-kitchen-no-memory-flashwam-nochunk-step114"

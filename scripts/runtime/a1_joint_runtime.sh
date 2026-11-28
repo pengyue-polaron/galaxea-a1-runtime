@@ -74,6 +74,37 @@ start_services() {
   trap - ERR
 }
 
+observe_driver() {
+  a1_preflight_container_runtime
+  local container="a1-feedback-${BASHPID}-driver"
+  cleanup_driver() {
+    local status=$?
+    trap - EXIT HUP INT TERM
+    if ! docker rm -f "${container}" >/dev/null 2>&1; then
+      local remaining
+      if ! remaining="$(docker ps -aq --filter "name=^/${container}$")" || [[ -n "${remaining}" ]]; then
+        a1_fail "Could not remove the A1 feedback driver."
+        status=1
+      fi
+    fi
+    exit "${status}"
+  }
+  trap cleanup_driver EXIT
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+
+  a1_ensure_roscore "${ROSCORE_CONTAINER}"
+  a1_step "Starting A1 driver for feedback."
+  a1_start_driver "${container}"
+  a1_wait_valid_joint_feedback "${container}" "${JOINT_STATES_TOPIC}"
+  a1_success "A1 joint feedback is available."
+  docker wait "${container}" >/dev/null &
+  wait "$!"
+  a1_fail "The A1 feedback driver exited."
+  exit 1
+}
+
 doctor() {
   local args=("$@")
   PYTHONPATH="${ROOT}/third_party/A1_SDK/install/lib/python3/dist-packages:${ROOT}/.cache/ros1_python_overlay:${PYTHONPATH:-}" \
@@ -110,6 +141,9 @@ case "${1:-help}" in
   start|services)
     start_services
     ;;
+  observe-driver)
+    observe_driver
+    ;;
   stop)
     stop_runtime
     ;;
@@ -128,10 +162,11 @@ case "${1:-help}" in
     eef_nudge "$@"
     ;;
   *)
-    a1_usage "$0 <start|services|stop|doctor|status|logs|eef-nudge>"
+    a1_usage "$0 <start|services|observe-driver|stop|doctor|status|logs|eef-nudge>"
     cat <<EOF
   start     Start ROS master, A1 driver, isolated joint tracker, and locked relay
   services  Alias for start
+  observe-driver  Show joint feedback until interrupted
   stop      Stop A1 joint execution runtime containers
   doctor    Layered health check; add --require-execution after a target is staged
   status    Containers and doctor summary

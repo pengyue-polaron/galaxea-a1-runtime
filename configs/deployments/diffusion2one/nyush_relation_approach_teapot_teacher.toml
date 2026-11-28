@@ -8,7 +8,7 @@ config = "configs/inference/backends/diffusion2one_teacher.toml"
 config = "configs/models/diffusion2one/nyush_relation_approach_teapot_teacher.toml"
 
 [tasks]
-config = "configs/tasks/relation/catalog.json"
+config = "configs/tasks/model_contracts/relation/catalog.json"
 
 [deployment]
 id = "diffusion2one-nyush-relation-approach-teapot-teacher"

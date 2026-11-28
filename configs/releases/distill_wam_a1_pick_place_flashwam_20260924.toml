@@ -8,7 +8,7 @@
 #
 # Baseline for comparison, not our method. Same truncated pick-and-place dataset
 # and same `put the pot on the stove` catalog as the teacher, so it shares
-# configs/tasks/kitchen_pick_place/catalog.json.
+# configs/tasks/model_contracts/kitchen_pick_place/catalog.json.
 #
 #   just model-register-release configs/releases/distill_wam_a1_pick_place_flashwam_20260924.toml \
 #       --from-local models/Distill-WAM
@@ -36,4 +36,4 @@ id = "diffusion2one/a1_kitchen_pick_place_flashwam_step76_eef"
 directory = "galaxea-a1-kitchen-pick-place-flashwam-step76"
 checkpoint_step = 76
 kind = "student"
-catalog = "configs/tasks/kitchen_pick_place/catalog.json"
+catalog = "configs/tasks/model_contracts/kitchen_pick_place/catalog.json"
