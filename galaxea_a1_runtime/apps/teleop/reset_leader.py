@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from math import ceil, isfinite
 import time
 
 from galaxea_a1_runtime.apps.teleop.reset_config import HomePose, LeaderMotion
@@ -36,6 +37,22 @@ def reset_leader_home(home: HomePose, progress: ResetProgress) -> None:
             raise RuntimeError(f"leader action missing keys: {missing}")
         start = {key: current[key] for key in target}
         progress.update("Leader", 0)
+        # Replace any previous goal while torque is still disabled.
+        leader.send_feedback(start)
+        held_goal = {
+            f"{name}.pos": float(value)
+            for name, value in leader.bus.sync_read("Goal_Position").items()
+        }
+        if set(held_goal) != set(start) or not all(
+            isfinite(value) for value in held_goal.values()
+        ):
+            raise RuntimeError("Leader hold goal readback is incomplete or invalid")
+        failures = goal_failures(mapping_errors(held_goal, start), motion)
+        if failures:
+            raise RuntimeError(
+                f"Leader hold goal readback differs from its current pose "
+                f"({format_goal_failures(failures)})"
+            )
         leader.enable_torque()
         move_leader_to_goal(leader, start, target, motion, progress)
         progress.update("Leader", 100)
@@ -109,8 +126,11 @@ def move_leader_smooth(
     progress: ResetProgress,
 ) -> None:
     max_delta = max(abs(target[key] - start[key]) for key in target)
-    duration_s = max(motion.min_duration_s, max_delta / motion.max_velocity_units_s)
-    steps = max(1, int(duration_s * motion.hz))
+    # The derivative of smoothstep peaks at 1.5 times the average speed.
+    duration_s = max(
+        motion.min_duration_s, 1.5 * max_delta / motion.max_velocity_units_s
+    )
+    steps = max(1, ceil(duration_s * motion.hz))
     for step in range(steps + 1):
         alpha = step / steps
         smooth = alpha * alpha * (3.0 - 2.0 * alpha)
