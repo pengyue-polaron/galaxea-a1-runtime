@@ -5,6 +5,7 @@ import { json, useCommand, usePoll } from "@/lib/api"
 import type { Telemetry, WorkflowStatus } from "@/lib/contracts"
 
 const workflowId = "leader-inspect"
+const resetWorkflowId = "leader-reset"
 const motors = ["joint0", "joint1", "joint2", "joint3", "joint4", "joint5", "gripper"]
 const minimumHighlight = 1
 type Baseline = { runId: string; positions: Record<string, number> }
@@ -16,10 +17,13 @@ function angularDelta(value: number, baseline: number) {
 export default function LeaderJoints({ telemetry }: { telemetry: Telemetry | null }) {
   const { value: status } = usePoll<WorkflowStatus>("/api/status", 750)
   const command = useCommand()
+  const interrupt = useCommand()
   const [baseline, setBaseline] = useState<Baseline | null>(null)
   const [resetPositions, setResetPositions] = useState<Record<string, number> | null>(null)
   const [resetMessage, setResetMessage] = useState("")
   const inspecting = status?.active && status.workflow === workflowId
+  const resetting = !!status?.active && status.workflow === resetWorkflowId
+  const armed = resetting && status.input_actions.some(({ id }) => id === "move")
   const runId = inspecting ? status.run_id : ""
   const positions = inspecting && telemetry?.workflow.available && telemetry.workflow.run_id === runId
     ? telemetry.leader_positions : null
@@ -60,21 +64,48 @@ export default function LeaderJoints({ telemetry }: { telemetry: Telemetry | nul
   const mostMoved = rows.slice(0, -1).reduce((largest, row) =>
     Math.abs(row.delta ?? 0) > Math.abs(largest.delta ?? 0) ? row : largest)
   const highlighted = Math.abs(mostMoved.delta ?? 0) >= minimumHighlight ? mostMoved.id : -1
-  const failed = status?.state === "failed" && status.workflow === workflowId
+  const resetRun = status?.workflow === resetWorkflowId
+  const failed = status?.state === "failed" && (status.workflow === workflowId || resetRun)
+    || resetRun && status.state === "stopped" && status.exit_code !== 130 && status.exit_code !== 0
   const issue = failed ? status.logs.filter((line) => line.startsWith("[FAIL]")).at(-1)?.replace(/^\[FAIL\]\s*/, "")
-    ?? "Could not read the SO Leader. See Operations for the log." : undefined
+    ?? "The SO Leader operation failed. See Operations for the log." : undefined
+
+  function prepareReset() {
+    if (!status?.control_enabled || !resetPositions || command.pending || status.active && !inspecting) return
+    void command.run(async () => {
+      if (inspecting) await json("/api/stop", { values: { run_id: status.run_id } })
+      await json("/api/start", { values: { workflow: resetWorkflowId, values: {} } })
+    })
+  }
+
+  const resetState = status?.state === "stopping" ? "Stopping reset"
+    : armed ? "Ready to reset"
+    : resetting ? "Resetting leader"
+    : failed ? "Reset failed"
+    : status?.state === "stopped" ? "Reset stopped"
+    : status?.state === "succeeded" ? "Reset complete" : "Idle"
 
   return (
     <section className="leader-joints">
       <header className="page-heading">
         <h1>Leader joints</h1>
         <Status role="status" tone={ready ? "ok" : failed ? "error" : "neutral"}>
-          {ready ? "Reading · torque off" : inspecting ? "Waiting for readings" : failed ? "Read failed" : "Idle"}
+          {resetRun ? resetState : ready ? "Reading · torque off" : inspecting ? "Waiting for readings" : failed ? "Read failed" : "Idle"}
         </Status>
       </header>
       <p>Support the arm and move one physical joint at a time. Set a fresh baseline before each check.</p>
       <div className="workflow-actions">
-        {inspecting ? (
+        {resetting ? (
+          <>
+            {armed && <Button disabled={!status.control_enabled || command.pending || interrupt.pending} onClick={() => void command.run(async () => {
+              await json("/api/input", { values: { action: "move", run_id: status.run_id, input_revision: status.input_revision } })
+            })}>Start reset</Button>}
+            <Button variant="destructive" disabled={!status.control_enabled || interrupt.pending || status.state === "stopping"}
+              onClick={() => void interrupt.run(async () => {
+                await json("/api/stop", { values: { run_id: status.run_id } })
+              })}>Stop reset</Button>
+          </>
+        ) : inspecting ? (
           <Button variant="secondary" disabled={blocked || status.state === "stopping"}
             onClick={() => void command.run(async () => {
               await json("/api/stop", { values: { run_id: runId } })
@@ -84,11 +115,16 @@ export default function LeaderJoints({ telemetry }: { telemetry: Telemetry | nul
             await json("/api/start", { values: { workflow: workflowId, values: {} } })
           })}>Start readings</Button>
         )}
-        <Button variant="ghost" disabled={!ready || !positions}
-          onClick={() => { if (positions) setBaseline({ runId, positions }) }}>Set baseline</Button>
-        {status?.active && !inspecting && <span className="muted">Another operation is running.</span>}
+        {!resetting && <>
+          <Button variant="ghost" disabled={!ready || !positions}
+            onClick={() => { if (positions) setBaseline({ runId, positions }) }}>Set baseline</Button>
+          <Button variant="secondary" disabled={blocked || !resetPositions || status?.state === "stopping"}
+            onClick={prepareReset}>Prepare reset</Button>
+        </>}
+        {status?.active && !inspecting && !resetting && <span className="muted">Another operation is running.</span>}
       </div>
-      <FormMessage message={command.message ?? (issue ? { text: issue, error: true } : undefined)} />
+      {resetting && <p className="muted">Clear the work area before starting. If motion is unsafe, use the physical power cutoff.</p>}
+      <FormMessage message={interrupt.message ?? command.message ?? (issue ? { text: issue, error: true } : undefined)} />
       {resetMessage && <p className="muted" role="status">{resetMessage}</p>}
       <table className="leader-table">
         <caption className="sr-only">Live encoder positions, configured reset targets and change since the baseline</caption>

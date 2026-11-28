@@ -31,6 +31,18 @@ def build_a1_workflow_launch(
     repo_root: Path, workflow: str, values: dict[str, Any]
 ) -> WorkflowLaunch:
     root = repo_root.resolve()
+    if workflow == "leader-reset":
+        return WorkflowLaunch(
+            workflow="leader-reset",
+            name="SO Leader reset",
+            command=(
+                sys.executable,
+                "-m",
+                "galaxea_a1_runtime.apps.teleop.leader_reset_workflow",
+            ),
+            input_actions=(InputAction("move", "Start reset", "start\n", "danger"),),
+        )
+
     if workflow == "leader-inspect":
         return WorkflowLaunch(
             workflow="leader-inspect",

@@ -215,6 +215,21 @@ def _workflow_forms(
     )
     extensions = [
         {
+            "id": "leader-reset",
+            "label": "Leader reset",
+            "eyebrow": "DEVICES",
+            "title": "Reset the SO Leader only",
+            "submit_label": "Prepare reset",
+            "fields": [
+                select_field(
+                    "config",
+                    "Teleop config",
+                    [{"value": TELEOP_CONFIG.as_posix(), "label": "SO Leader"}],
+                    default=TELEOP_CONFIG.as_posix(),
+                )
+            ],
+        },
+        {
             "id": "leader-inspect",
             "label": "Leader joints",
             "eyebrow": "DEVICES",
@@ -296,7 +311,7 @@ def _workflow_forms(
     available_extensions = [
         form
         for form in extensions
-        if form["id"] in {"driver", "leader-inspect"}
+        if form["id"] in {"driver", "leader-inspect", "leader-reset"}
         or (deployment_options if form["id"] == "evaluate" else batch_options)
     ]
     return order_workflow_forms([*core, *available_extensions])

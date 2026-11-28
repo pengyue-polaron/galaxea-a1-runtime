@@ -22,7 +22,7 @@ export type Workflow = {
   input_actions: InputAction[]
   progress: Progress[]
 }
-export type WorkflowStatus = Workflow & { logs: string[]; control_enabled: boolean }
+export type WorkflowStatus = Workflow & { logs: string[]; control_enabled: boolean; exit_code: number | null }
 export type CollectionStatus = (Workflow & { available: true }) | { available: false; error: string }
 
 export type CameraName = "front" | "wrist"

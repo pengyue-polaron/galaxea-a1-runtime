@@ -484,6 +484,9 @@ Use **Leader joints** to identify a physical joint from its encoder ID.
 **Start readings** opens only the leader serial bus and requires all torque
 flags to be off. Support the arm, choose **Set baseline**, then move one joint
 at a time. **Stop readings** releases the bus before collection or reset.
+**Prepare reset** releases the inspection session and opens a leader-only reset
+with **Start reset** and **Stop reset**. Stop requests cancel the motion and
+attempt to verify torque-off. Keep the physical power cutoff accessible.
 
 Use **Task Name** to find an existing task or enter a name and choose
 **Create task**. The page shows its **Collection** and exact **Prompt**. A new

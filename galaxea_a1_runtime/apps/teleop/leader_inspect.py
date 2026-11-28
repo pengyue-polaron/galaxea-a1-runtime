@@ -13,6 +13,18 @@ from galaxea_a1_runtime.console import failure, success
 from galaxea_a1_runtime.teleop.config import load_teleop_config
 
 
+def require_free_leader_port(port_name: str) -> Path:
+    port = Path(port_name).resolve(strict=True)
+    if not port.is_char_device():
+        raise RuntimeError("The configured SO Leader port is unavailable.")
+    in_use = subprocess.run(
+        ["fuser", str(port)], capture_output=True, text=True, timeout=2
+    )
+    if in_use.returncode != 1 or in_use.stderr:
+        raise RuntimeError("Could not confirm that the SO Leader port is free.")
+    return port
+
+
 def main() -> int:
     from lerobot_teleoperator_galaxea_a1_so_leader import (
         GalaxeaA1SOLeader,
@@ -22,14 +34,7 @@ def main() -> int:
     root = Path(__file__).resolve().parents[3]
     config = load_teleop_config(root / TELEOP_CONFIG, repo_root=root)
     try:
-        port = Path(config.leader.port).resolve(strict=True)
-        if not port.is_char_device():
-            raise RuntimeError("The configured SO Leader port is unavailable.")
-        in_use = subprocess.run(
-            ["fuser", str(port)], capture_output=True, text=True, timeout=2
-        )
-        if in_use.returncode != 1 or in_use.stderr:
-            raise RuntimeError("Could not confirm that the SO Leader port is free.")
+        port = require_free_leader_port(config.leader.port)
         leader = GalaxeaA1SOLeader(
             GalaxeaA1SOLeaderConfig(
                 id=config.leader.id,

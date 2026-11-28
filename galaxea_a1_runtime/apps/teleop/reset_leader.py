@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from math import ceil, isfinite
 import time
 
@@ -18,7 +19,12 @@ from lerobot_teleoperator_galaxea_a1_so_leader import (
 )
 
 
-def reset_leader_home(home: HomePose, progress: ResetProgress) -> None:
+def reset_leader_home(
+    home: HomePose,
+    progress: ResetProgress,
+    *,
+    check_stop: Callable[[], None] = lambda: None,
+) -> None:
     if not home.leader.enabled:
         progress.update("Leader", 100)
         return
@@ -34,6 +40,7 @@ def reset_leader_home(home: HomePose, progress: ResetProgress) -> None:
     )
     reset_error: BaseException | None = None
     try:
+        check_stop()
         leader.connect(calibrate=False)
         current = {key: float(value) for key, value in leader.get_action().items()}
         target = leader_home.action
@@ -59,8 +66,14 @@ def reset_leader_home(home: HomePose, progress: ResetProgress) -> None:
                 f"Leader hold goal readback differs from its current pose "
                 f"({format_goal_failures(failures)})"
             )
-        leader.enable_torque()
-        move_leader_to_goal(leader, start, target, motion, progress)
+        for motor in leader.bus.motors:
+            check_stop()
+            leader.bus.enable_torque(
+                motors=motor, num_retry=leader_config.motor_write_retries
+            )
+        move_leader_to_goal(
+            leader, start, target, motion, progress, check_stop=check_stop
+        )
     except BaseException as exc:
         reset_error = exc
         raise
@@ -113,11 +126,15 @@ def move_leader_to_goal(
     target: dict[str, float],
     motion: LeaderMotion,
     progress: ResetProgress,
+    *,
+    check_stop: Callable[[], None],
 ) -> None:
     current = start
     failures: dict[str, tuple[float, float]] = {}
     for attempt in range(1, motion.max_goal_attempts + 1):
-        move_leader_smooth(leader, current, target, motion, progress)
+        move_leader_smooth(
+            leader, current, target, motion, progress, check_stop=check_stop
+        )
         final = {
             key: float(value)
             for key, value in leader.get_action().items()
@@ -168,6 +185,8 @@ def move_leader_smooth(
     target: dict[str, float],
     motion: LeaderMotion,
     progress: ResetProgress,
+    *,
+    check_stop: Callable[[], None],
 ) -> None:
     require_unambiguous_reset_path(start, target)
     max_delta = max(abs(target[key] - start[key]) for key in target)
@@ -180,9 +199,11 @@ def move_leader_smooth(
 
     def send_checked(command: dict[str, float]) -> None:
         nonlocal previous
+        check_stop()
         feedback = leader.get_action()
         require_unambiguous_reset_path(previous, feedback)
         previous = feedback
+        check_stop()
         leader.send_feedback(command)
 
     for step in range(steps + 1):
