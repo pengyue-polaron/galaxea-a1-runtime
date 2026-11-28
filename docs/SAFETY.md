@@ -248,8 +248,9 @@ additional gripper bit latches `FAULT`.
 - Foxglove is a read-only trusted-LAN view. Exact topic and asset allowlists
   constrain its access. ROS services, client publication, client-advertised
   topics, and parameter access are denied.
-- The Teleop Viser viewer binds to loopback. It subscribes to ROS 2 display
-  topics and communicates with the current-user Operator Session. Its buttons
+- The Teleop Viser viewer listens on the trusted LAN without authentication or
+  TLS. Keep its port on that LAN. It subscribes to ROS 2 display topics and
+  communicates with the current-user Operator Session. Its buttons
   use the exact active collection run, semantic phase, declared action,
   and input revision shown in the browser. Reset, discard, and session stop
   request confirmation. Reset takes the existing tracked staged-reset path.

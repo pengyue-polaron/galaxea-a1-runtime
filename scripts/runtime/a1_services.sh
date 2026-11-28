@@ -183,6 +183,14 @@ a1_container_is_running() {
   [[ "$(docker inspect --format '{{.State.Running}}' "$1" 2>/dev/null || true)" == "true" ]]
 }
 
+a1_observation_probe_host() {
+  if [[ "$1" == "0.0.0.0" ]]; then
+    printf '%s\n' "127.0.0.1"
+  else
+    printf '%s\n' "$1"
+  fi
+}
+
 a1_observation_endpoint_is_listening() {
   timeout 1 bash -c '</dev/tcp/"$1"/"$2"' _ "$1" "$2" 2>/dev/null
 }
@@ -198,12 +206,14 @@ a1_observation_viewer_is_ready() {
   local container="$2"
   local bind="$3"
   local port="$4"
+  local probe_host
+  probe_host="$(a1_observation_probe_host "${bind}")"
   a1_container_is_running "${container}" || return
   if [[ "${viewer}" == viser ]]; then
-    docker logs "${container}" 2>&1 | grep -F "A1 Teleop Viser ready at http://${bind}:${port}" >/dev/null &&
-      curl --fail --silent --noproxy '*' --max-time 1 "http://${bind}:${port}/" >/dev/null
+    docker logs "${container}" 2>&1 | grep -Fx "A1 Teleop Viser ready at http://${bind}:${port}" >/dev/null &&
+      curl --fail --silent --noproxy '*' --max-time 1 "http://${probe_host}:${port}/" >/dev/null
   else
-    a1_observation_endpoint_is_listening "${bind}" "${port}"
+    a1_observation_endpoint_is_listening "${probe_host}" "${port}"
   fi
 }
 
@@ -389,22 +399,20 @@ a1_start_observation_viewer() {
   if [[ "${OBSERVABILITY_ENABLED}" != "true" ]]; then
     return 0
   fi
-  local check_bind="${bind}"
-  if [[ "${check_bind}" == "0.0.0.0" ]]; then
-    check_bind="127.0.0.1"
-  fi
+  local probe_host
+  probe_host="$(a1_observation_probe_host "${bind}")"
   a1_start_observability_core || return
-  if a1_observation_viewer_is_ready "${viewer}" "${container}" "${check_bind}" "${port}"; then
+  if a1_observation_viewer_is_ready "${viewer}" "${container}" "${bind}" "${port}"; then
     return 0
   fi
-  if a1_observation_endpoint_is_listening "${check_bind}" "${port}"; then
+  if a1_observation_endpoint_is_listening "${probe_host}" "${port}"; then
     a1_fail "Observation port ${port} is owned by an unexpected or unhealthy service."
     return 2
   fi
   a1_remove_runtime_containers "${container}"
   a1_run_ros2_observability "${viewer}" "${container}" || return
   local deadline=$((SECONDS + ${FOXGLOVE_STARTUP_TIMEOUT_S%.*}))
-  while ! a1_observation_viewer_is_ready "${viewer}" "${container}" "${check_bind}" "${port}"; do
+  while ! a1_observation_viewer_is_ready "${viewer}" "${container}" "${bind}" "${port}"; do
     if ! a1_require_running_container "${container}" "${viewer}" || (( SECONDS >= deadline )); then
       docker logs --tail 30 "${container}" >&2 || true
       a1_remove_runtime_containers "${container}"

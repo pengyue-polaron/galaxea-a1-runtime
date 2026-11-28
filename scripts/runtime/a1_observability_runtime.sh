@@ -24,14 +24,9 @@ load_observability_config() {
   if [[ "${viewer}" == viser ]]; then
     bind="${VISER_BIND}"
     port="${VISER_PORT}"
-    scheme=http
   else
     bind="${FOXGLOVE_BIND}"
     port="${FOXGLOVE_PORT}"
-    scheme=ws
-  fi
-  if [[ "${bind}" == "0.0.0.0" ]]; then
-    bind="127.0.0.1"
   fi
 }
 
@@ -44,7 +39,7 @@ start_observability() {
   fi
   a1_ensure_roscore "${A1_OBSERVABILITY_ROSCORE_CONTAINER}"
   a1_start_observation_viewer "${viewer}" "${container}" "${bind}" "${port}"
-  a1_success "${viewer} is ready at ${scheme}://${bind}:${port}"
+  a1_success "${viewer} is listening on ${bind}:${port}"
 }
 
 stop_all_observability() {
@@ -64,10 +59,10 @@ status_observability() {
     a1_info "No ${A1_OBSERVABILITY_PREFIX}-* containers."
   if a1_observability_core_is_ready &&
     a1_observation_viewer_is_ready "${viewer}" "${container}" "${bind}" "${port}"; then
-    a1_success "${viewer} is ready at ${scheme}://${bind}:${port}"
+    a1_success "${viewer} is listening on ${bind}:${port}"
     return 0
   fi
-  a1_info "${viewer} is unavailable at ${scheme}://${bind}:${port}"
+  a1_info "${viewer} is unavailable on ${bind}:${port}"
   return 1
 }
 

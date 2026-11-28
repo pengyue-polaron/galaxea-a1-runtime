@@ -68,8 +68,9 @@ follow the acceptance and workspace checks in the
 
 Build the Jazzy observation image and bridge with `just ros2-setup` on a new
 checkout. `just teleop-test` and `just collect` open the Teleop view at
-`http://127.0.0.1:8767`. It shows both camera streams, the A1 model driven by
-measured joint feedback, joint and gripper plots, diagnostics, and ROS 2 logs.
+`http://<runtime-host>:8767` on the trusted LAN. It shows both camera streams,
+the A1 model driven by measured joint feedback, joint and gripper plots,
+diagnostics, and ROS 2 logs.
 
 ```bash
 just collect <experiment> "<exact prompt>"

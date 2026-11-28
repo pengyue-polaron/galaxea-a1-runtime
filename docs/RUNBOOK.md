@@ -305,7 +305,8 @@ it.
 
 ### Persistent observation and Teleop Viser
 
-Teleop and collection start the Viser browser view at `http://127.0.0.1:8767`.
+Teleop and collection start the Viser browser view on `0.0.0.0:8767`. Open
+`http://<runtime-host>:8767` from a device on the trusted LAN.
 It shows both camera streams, the A1 URDF driven by fresh measured joints,
 measured/staged/forwarded joint and gripper plots, ROS 2 logs, diagnostics,
 and guarded collection controls. This view belongs to Teleop. The separate
@@ -354,12 +355,7 @@ See [ROS 2 migration](ROS2.md) for the data path.
 Use `just viser start` to start the viewing and telemetry processes without
 starting the driver, tracker, relay, or camera owner. `just viser status`,
 `just viser logs`, `just viser restart`, and `just viser stop` manage the
-viewer. To open it from a laptop, forward the loopback port over SSH and
-open the same address in the laptop browser.
-
-```bash
-ssh -N -L 8767:127.0.0.1:8767 <runtime-host>
-```
+viewer. Use the runtime host's LAN address from another device.
 
 For other workflows, Foxglove remains available for read-only monitoring.
 Connect to `ws://<runtime-host>:8766` and select **Galaxea A1 Operations** or

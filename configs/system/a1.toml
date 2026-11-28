@@ -136,7 +136,8 @@ shutdown_timeout_s = 5.0
 enabled = true
 bind = "0.0.0.0"
 port = 8766
-viser_bind = "127.0.0.1"
+# Teleop Viser is accessible on the trusted LAN.
+viser_bind = "0.0.0.0"
 viser_port = 8767
 image_rate_hz = 8.0
 jpeg_quality = 75

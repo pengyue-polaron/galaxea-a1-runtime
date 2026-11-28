@@ -54,13 +54,11 @@ class ObservabilityConfig:
         except AddressValueError as exc:
             raise ValueError("observability.bind must be an IPv4 address") from exc
         try:
-            address = IPv4Address(self.viser_bind)
+            IPv4Address(self.viser_bind)
         except AddressValueError as exc:
             raise ValueError(
                 "observability.viser_bind must be an IPv4 address"
             ) from exc
-        if not address.is_loopback:
-            raise ValueError("observability.viser_bind must be on loopback")
         if not 1 <= self.viser_port <= 65535:
             raise ValueError("observability.viser_port must be in [1, 65535]")
         if not 1 <= self.port <= 65535:

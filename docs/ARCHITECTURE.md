@@ -256,9 +256,10 @@ Teleop Viser collection button
 The Viser node subscribes to display data and resolves the System URDF and its
 meshes from the mounted repository. It reorders joint feedback by configured
 names and hides stale images and robot state. It uses the same Camera Bridge
-owner as collection. The control view is loopback-only. Its buttons carry the
-run id and input revision of the gate shown in the browser. The Operator Session
-checks both before forwarding the declared action. Stop is scoped to that run.
+owner as collection. The control view listens on the configured IPv4 address
+for trusted-LAN access. Its buttons carry the run id and input revision of the
+gate shown in the browser. The Operator Session checks both before forwarding
+the declared action. Stop is scoped to that run.
 Reset enters the collector's tracked staged-reset path.
 
 The ROS 2 adapter publishes previews, diagnostics, and a sanitized workflow

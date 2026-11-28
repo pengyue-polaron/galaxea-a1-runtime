@@ -183,7 +183,7 @@ start_services() {
   a1_step "2/6 Teleop Viser observability"
   a1_start_viser
   if [[ "${OBSERVABILITY_ENABLED}" == "true" ]]; then
-    a1_info "Teleop Viser: http://${VISER_BIND}:${VISER_PORT}"
+    a1_info "Teleop Viser is listening on ${VISER_BIND}:${VISER_PORT}"
   fi
 
   a1_step "3/6 A1 driver"
