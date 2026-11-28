@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import signal
 import subprocess
+import json
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from threading import Event
+from time import time_ns
 
 from embodied_ops.operator_panel import announce_input
 
@@ -13,7 +16,7 @@ from galaxea_a1_runtime.apps.reset.progress import ResetProgress
 from galaxea_a1_runtime.apps.teleop.leader_inspect import require_free_leader_port
 from galaxea_a1_runtime.apps.teleop.reset_config import load_home_pose
 from galaxea_a1_runtime.configuration.paths import TELEOP_CONFIG
-from galaxea_a1_runtime.console import failure, success
+from galaxea_a1_runtime.console import failure, info, success
 from galaxea_a1_runtime.teleop.config import load_teleop_config
 
 
@@ -46,7 +49,33 @@ def main() -> int:
         from galaxea_a1_runtime.apps.teleop.reset_leader import reset_leader_home
 
         require_free_leader_port(config.leader.port)
-        reset_leader_home(pose, ResetProgress(("Leader",)), check_stop=check_stop)
+        traces = root / "outputs" / "leader-reset"
+        traces.mkdir(parents=True, exist_ok=True)
+        with NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            buffering=1,
+            dir=traces,
+            prefix="reset-",
+            suffix=".jsonl",
+            delete=False,
+        ) as trace_file:
+            info(f"Leader reset trace: {trace_file.name}")
+
+            def trace(event: str, data: dict[str, object]) -> None:
+                print(
+                    json.dumps({"time_ns": time_ns(), "event": event, **data}),
+                    file=trace_file,
+                )
+
+            try:
+                reset_leader_home(
+                    pose, ResetProgress(("Leader",)), check_stop=check_stop, trace=trace
+                )
+            except BaseException as exc:
+                trace("reset_ended", {"error": str(exc)})
+                raise
+            trace("reset_ended", {"torque_off_verified": True})
         if stop.is_set():
             success("Stopped. Leader torque is off.")
             return 130

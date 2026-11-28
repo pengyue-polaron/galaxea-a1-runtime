@@ -308,9 +308,13 @@ additional gripper bit latches `FAULT`.
   already-validated frames enter the dataset; it never changes or publishes an
   action.
 - SO Leader reset checks encoder feedback before sending each position goal.
+  It checks the hold position after enabling each motor and aborts if feedback
+  leaves the planned position range beyond the configured goal tolerance.
   On a fault it attempts to disable torque on every motor, then checks each
   torque flag and releases the serial port. A failed readback reports the
   affected motor and blocks successful reset completion.
+  Leader-only web resets save an encoder and goal trace under
+  `outputs/leader-reset/`, independent of later workflow logs.
 
 ## Direct debug
 

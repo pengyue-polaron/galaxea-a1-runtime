@@ -19,11 +19,15 @@ from lerobot_teleoperator_galaxea_a1_so_leader import (
 )
 
 
+ResetTrace = Callable[[str, dict[str, object]], None]
+
+
 def reset_leader_home(
     home: HomePose,
     progress: ResetProgress,
     *,
     check_stop: Callable[[], None] = lambda: None,
+    trace: ResetTrace = lambda _event, _data: None,
 ) -> None:
     if not home.leader.enabled:
         progress.update("Leader", 100)
@@ -48,6 +52,7 @@ def reset_leader_home(
         if missing:
             raise RuntimeError(f"leader action missing keys: {missing}")
         start = {key: current[key] for key in target}
+        trace("reset_plan", {"positions": start, "targets": target})
         require_unambiguous_reset_path(start, target)
         progress.update("Leader", 0)
         # Replace any previous goal while torque is still disabled.
@@ -66,13 +71,26 @@ def reset_leader_home(
                 f"Leader hold goal readback differs from its current pose "
                 f"({format_goal_failures(failures)})"
             )
-        for motor in leader.bus.motors:
+        torque_feedback = start
+        trace("hold_verified", {"goals": held_goal})
+        for motor, device in leader.bus.motors.items():
             check_stop()
+            trace(
+                "enable_torque",
+                {"motor": motor, "id": device.id, "positions": torque_feedback},
+            )
             leader.bus.enable_torque(
                 motors=motor, num_retry=leader_config.motor_write_retries
             )
+            check_stop()
+            torque_feedback = leader.get_action()
+            trace(
+                "torque_enabled",
+                {"motor": motor, "id": device.id, "positions": torque_feedback},
+            )
+            require_reset_envelope(torque_feedback, start, start, motion)
         move_leader_to_goal(
-            leader, start, target, motion, progress, check_stop=check_stop
+            leader, start, target, motion, progress, check_stop=check_stop, trace=trace
         )
     except BaseException as exc:
         reset_error = exc
@@ -128,18 +146,27 @@ def move_leader_to_goal(
     progress: ResetProgress,
     *,
     check_stop: Callable[[], None],
+    trace: ResetTrace,
 ) -> None:
     current = start
     failures: dict[str, tuple[float, float]] = {}
     for attempt in range(1, motion.max_goal_attempts + 1):
         move_leader_smooth(
-            leader, current, target, motion, progress, check_stop=check_stop
+            leader,
+            current,
+            target,
+            motion,
+            progress,
+            check_stop=check_stop,
+            trace=trace,
         )
         final = {
             key: float(value)
             for key, value in leader.get_action().items()
             if key in target
         }
+        trace("final_positions", {"attempt": attempt, "positions": final})
+        require_reset_envelope(final, current, target, motion)
         errors = mapping_errors(final, target)
         failures = goal_failures(errors, motion)
         if not failures:
@@ -187,6 +214,7 @@ def move_leader_smooth(
     progress: ResetProgress,
     *,
     check_stop: Callable[[], None],
+    trace: ResetTrace,
 ) -> None:
     require_unambiguous_reset_path(start, target)
     max_delta = max(abs(target[key] - start[key]) for key in target)
@@ -201,6 +229,8 @@ def move_leader_smooth(
         nonlocal previous
         check_stop()
         feedback = leader.get_action()
+        trace("position_step", {"positions": feedback, "next_goals": command})
+        require_reset_envelope(feedback, start, target, motion)
         require_unambiguous_reset_path(previous, feedback)
         previous = feedback
         check_stop()
@@ -232,6 +262,26 @@ def require_unambiguous_reset_path(
                 f"{start[joint]:.2f}° to {target[joint]:.2f}° "
                 f"would command {delta:.2f}°"
             )
+
+
+def require_reset_envelope(
+    positions: dict[str, float],
+    start: dict[str, float],
+    target: dict[str, float],
+    motion: LeaderMotion,
+) -> None:
+    deviations = {}
+    for key, goal in target.items():
+        position = positions.get(key)
+        if position is None or not isfinite(position):
+            raise RuntimeError(f"Leader feedback unavailable for {key}")
+        low, high = sorted((start[key], goal))
+        deviations[key] = max(low - position, position - high, 0.0)
+    failures = goal_failures(deviations, motion)
+    if failures:
+        raise RuntimeError(
+            f"Leader moved outside the reset path ({format_goal_failures(failures)})"
+        )
 
 
 def mapping_errors(left: dict[str, float], right: dict[str, float]) -> dict[str, float]:
