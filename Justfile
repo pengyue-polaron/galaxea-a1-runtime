@@ -56,10 +56,6 @@ prompt-catalog-create catalog catalog_id task_id prompt distribution:
 web-setup:
     scripts/runtime/install_a1_web_service.sh
 
-# Open the local workflow backend when no workspace service owns it.
-panel:
-    {{vpy}} -m galaxea_a1_runtime.cli panel --repo-root "{{repo}}"
-
 # Render the tracked A1 Foxglove layout from System config.
 foxglove-layout:
     {{vpy}} {{repo}}/scripts/runtime/render_foxglove_layout.py

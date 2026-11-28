@@ -17,7 +17,7 @@ from galaxea_a1_runtime.runtime.web_access import (
     verify_password,
 )
 
-_COOKIE = "__Host-a1-workspace"
+_COOKIE = "a1-workspace"
 _SESSION_DURATION_S = 8 * 60 * 60
 _MAX_SESSIONS = 32
 _AUTH_ROUTES = frozenset({"/login", "/health", "/favicon.ico", "/workspace/panel.css"})
@@ -48,7 +48,7 @@ class WorkspaceAuth:
     @web.middleware
     async def protect(self, request, handler):
         if request.path not in _AUTH_ROUTES and not self.authenticated(request):
-            if request.method == "GET" and request.path in {"/", "/operations"}:
+            if request.method == "GET" and request.path == "/":
                 raise web.HTTPSeeOther("/login")
             raise web.HTTPUnauthorized(text="Sign in to the A1 workspace")
         return await handler(request)
@@ -113,7 +113,6 @@ class WorkspaceAuth:
             max_age=0,
             path="/",
             httponly=True,
-            secure=True,
             samesite="Strict",
         )
         raise response
@@ -145,7 +144,6 @@ class WorkspaceAuth:
             max_age=_SESSION_DURATION_S,
             path="/",
             httponly=True,
-            secure=True,
             samesite="Strict",
         )
         return response

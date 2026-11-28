@@ -248,8 +248,8 @@ additional gripper bit latches `FAULT`.
 - Foxglove is a read-only trusted-LAN view. Exact topic and asset allowlists
   constrain its access. ROS services, client publication, client-advertised
   topics, and parameter access are denied.
-- The Teleop Viser workspace uses password-authenticated HTTPS on the trusted
-  LAN. It subscribes to ROS 2 display topics and communicates with the
+- The Teleop Viser workspace uses password-authenticated HTTP on the trusted
+  LAN. HTTP traffic is unencrypted. It subscribes to ROS 2 display topics and communicates with the
   current-user Operator Session. Its episode buttons
   use the exact active collection run, semantic phase, declared action,
   and input revision shown in the browser. Reset, discard, and session stop
@@ -258,9 +258,9 @@ additional gripper bit latches `FAULT`.
   publisher, and take no ownership of camera USB devices. Missing or stale
   telemetry is shown as unavailable. The viewers may stop independently of
   the collection child and relay.
-- The Operator Panel HTTP backend binds to loopback. The HTTPS workspace gates
-  browser access before forwarding tracked workflow requests. The backend
-  permits one owned workflow subprocess at a time and may invoke only validated tracked
+- The workspace gates browser access before forwarding tracked workflow requests
+  to the private Operator Session. The supervisor permits one owned workflow
+  subprocess at a time and may invoke only validated tracked
   Collect, LingBot, Batch, Camera, Reset, and hardware-free Dataset entrypoints.
   It never imports ROS or publishes commands itself.
 - Interactive Web input is fail-closed. A child must announce the exact accepted

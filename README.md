@@ -68,7 +68,7 @@ follow the acceptance and workspace checks in the
 
 Build the Jazzy observation image and bridge with `just ros2-setup` on a new
 checkout, then run `just web-setup` to enable the workspace service. Sign in at
-`https://<runtime-host>:8767` on the trusted LAN. The workspace shows both camera streams,
+`http://<runtime-host>:8767` on the trusted LAN. The workspace shows both camera streams,
 the A1 model driven by measured joint feedback, joint and gripper plots,
 diagnostics, and ROS 2 logs.
 

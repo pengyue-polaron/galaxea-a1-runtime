@@ -25,7 +25,7 @@ Type=simple
 WorkingDirectory=${ROOT//%/%%}
 Environment="PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin"
 ExecStartPre="${escaped_root}/scripts/runtime/a1_observability_runtime.sh" viser restart
-ExecStart="${escaped_root}/.venv/bin/python" -m galaxea_a1_runtime.cli panel --repo-root "${escaped_root}"
+ExecStart="${escaped_root}/.venv/bin/python" -m galaxea_a1_runtime.cli operator-session --repo-root "${escaped_root}"
 ExecStopPost="${escaped_root}/scripts/runtime/a1_observability_runtime.sh" viser stop
 Restart=on-failure
 RestartSec=5

@@ -437,12 +437,6 @@ def validate_system_config(config: SystemConfig) -> None:
         raise ValueError(
             f"observability topics must differ from primary topics: {overlap}"
         )
-    try:
-        operator_address = IPv4Address(config.operator_panel.bind)
-    except AddressValueError as exc:
-        raise ValueError("operator_panel.bind must be a loopback IPv4 address") from exc
-    if not operator_address.is_loopback:
-        raise ValueError("operator_panel.bind must be a loopback IPv4 address")
     ports = {
         "observability.port": config.observability.port,
         "observability.viser_port": config.observability.viser_port,

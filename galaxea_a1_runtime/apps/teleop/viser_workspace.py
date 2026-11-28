@@ -5,16 +5,11 @@ from __future__ import annotations
 import asyncio
 from importlib.metadata import version
 from pathlib import Path
-import ssl
 from time import monotonic
 
 from aiohttp import ClientError, ClientSession, ClientTimeout, WSMsgType, web
 
-from galaxea_a1_runtime.runtime.web_access import (
-    CERTIFICATE_FILE,
-    KEY_FILE,
-    WEB_MOUNT,
-)
+from galaxea_a1_runtime.runtime.web_access import WEB_MOUNT
 from galaxea_a1_runtime.apps.teleop.web_auth import WorkspaceAuth, require_origin
 from galaxea_a1_runtime.apps.teleop.workflow_portal import add_workflow_routes
 from galaxea_a1_runtime.runtime.operator_session import OperatorSessionUnavailable
@@ -27,14 +22,12 @@ def serve_workspace(system, telemetry, collection, model_port: int) -> None:
     cfg = system.observability
     model = f"http://127.0.0.1:{model_port}"
     model_protocol = f"viser-v{version('viser')}"
-    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    tls.load_cert_chain(WEB_MOUNT / CERTIFICATE_FILE, WEB_MOUNT / KEY_FILE)
     auth = WorkspaceAuth(WEB_MOUNT, _ASSETS)
     app = web.Application(client_max_size=16 * 1024, middlewares=[auth.protect])
 
     async def announce(_app):
         print(
-            f"A1 Teleop Viser ready at https://{cfg.viser_bind}:{cfg.viser_port}",
+            f"A1 Teleop Viser ready at http://{cfg.viser_bind}:{cfg.viser_port}",
             flush=True,
         )
 
@@ -175,7 +168,6 @@ def serve_workspace(system, telemetry, collection, model_port: int) -> None:
         app,
         host=cfg.viser_bind,
         port=cfg.viser_port,
-        ssl_context=tls,
         print=None,
         access_log=None,
         shutdown_timeout=2,

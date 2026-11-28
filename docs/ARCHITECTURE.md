@@ -277,16 +277,14 @@ bridge and one native observation node with independently managed viewer
 containers. Teleop starts Viser automatically. The general camera workflow
 continues to start Foxglove. Ordinary execution shutdown preserves cameras and
 observability across runtime transitions. The camera stop workflow stops cameras
-and Foxglove. The HTTPS workspace stays available. Joint feedback appears when the owning
+and Foxglove. The workspace stays available. Joint feedback appears when the owning
 runtime supplies it. The GraspGenX application owns its existing Viser viewers.
 
-The managed host service owns a single Operator Session and the loopback
-Operator Panel HTTP backend. The HTTPS workspace authenticates browser users,
-proxies the allowed workflows, and forwards collection input through the same
-private Operator Session. The
+The managed host service owns a single Operator Session over a Unix socket.
+The password-protected workspace renders its controls on the same browser
+surface and passes validated workflow requests to that session. The
 repository-independent `embodied_ops.operator_panel` package in the pinned
-`external/embodied-ops` repository owns the versioned catalog schema and form
-builders, HTTP, packaged static rendering, create-only document staging,
+`external/embodied-ops` repository owns the versioned catalog schema,
 subprocess supervision, and a small child presentation protocol for input
 readiness and typed progress. Child events and workflow-status snapshots have
 independent versioned envelopes; each workflow run has a stable UUID, monotonic

@@ -105,8 +105,10 @@ def main(argv: list[str] | None = None) -> int:
     )
     prompt_register.add_argument("--repo-root", type=Path, default=Path.cwd())
 
-    panel = subparsers.add_parser("panel", help="serve the tracked Web operator panel")
-    panel.add_argument("--repo-root", type=Path, default=Path.cwd())
+    operator_session = subparsers.add_parser(
+        "operator-session", help="supervise tracked workflows over local IPC"
+    )
+    operator_session.add_argument("--repo-root", type=Path, default=Path.cwd())
 
     inference = subparsers.add_parser(
         "inference",
@@ -206,10 +208,10 @@ def main(argv: list[str] | None = None) -> int:
             print(format_safety_report())
         return 0
 
-    if args.command == "panel":
-        from galaxea_a1_runtime.apps.operator_panel import serve_a1_operator_panel
+    if args.command == "operator-session":
+        from galaxea_a1_runtime.apps.operator_panel import serve_operator_session
 
-        return serve_a1_operator_panel(args.repo_root)
+        return serve_operator_session(args.repo_root)
 
     if args.command == "hardware":
         from galaxea_a1_runtime.apps.teleop.hardware_check import (

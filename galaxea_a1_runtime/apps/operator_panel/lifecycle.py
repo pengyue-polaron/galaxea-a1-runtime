@@ -7,10 +7,7 @@ import time
 from pathlib import Path
 from typing import Callable
 
-from embodied_ops.operator_panel import (
-    OperatorPanelApplication,
-    serve_operator_panel_application,
-)
+from embodied_ops.operator_panel import OperatorPanelApplication
 
 from embodied_ops.operator_panel.terminal import WorkflowTerminal
 
@@ -25,21 +22,28 @@ from galaxea_a1_runtime.runtime.operator_session import (
 )
 
 
-def serve_a1_operator_panel(repo_root: Path) -> int:
-    """Serve the Web panel and the private native-control session together."""
+def serve_operator_session(repo_root: Path) -> int:
+    """Supervise tracked workflows on the current-user Unix socket."""
 
-    adapter = A1OperatorPanelAdapter(repo_root)
-    application = OperatorPanelApplication(adapter)
+    application = OperatorPanelApplication(A1OperatorPanelAdapter(repo_root))
     session = OperatorSessionServer(application)
     session.start()
+    success("Local Operator Session is ready.")
     try:
-        return serve_operator_panel_application(
-            application,
-            bind=adapter.panel_bind,
-            port=adapter.panel_port,
-        )
+        while session.exception() is None:
+            time.sleep(0.2)
+        raise RuntimeError(
+            "Operator Session stopped unexpectedly"
+        ) from session.exception()
+    except KeyboardInterrupt:
+        return 0
     finally:
-        session.close()
+        try:
+            session.close()
+        finally:
+            snapshot = application.workflow.snapshot()
+            if snapshot["active"]:
+                application.workflow.stop(run_id=snapshot["run_id"])
 
 
 def run_collection_session(

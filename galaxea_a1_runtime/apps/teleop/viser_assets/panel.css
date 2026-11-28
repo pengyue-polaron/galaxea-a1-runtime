@@ -312,9 +312,6 @@ dialog p { color: var(--muted); margin-block: 8px 14px; line-height: 1.5; }
 .account { display: flex; align-items: center; gap: 4px; margin-left: auto; white-space: nowrap; }
 .account .state { margin-right: 7px; }
 .account .text-button { min-height: 30px; font-size: 12px; }
-.account a { display: inline-flex; align-items: center; color: inherit; text-decoration: none; border-radius: 4px; font-weight: 550; }
-.account a:hover { background: var(--hover); }
-.account a:focus-visible { outline: 2px solid var(--accent); }
 .account form { margin: 0; }
 #launch-collection { min-height: 29px; margin: 3px 0; font-size: 12px; }
 
@@ -345,4 +342,19 @@ dialog p { color: var(--muted); margin-block: 8px 14px; line-height: 1.5; }
 @media (max-width: 520px) {
   .account { grid-column: 2; grid-row: 1; gap: 0; }
   .account .text-button { padding-inline: 5px; }
+}
+
+.workflow-tools { display: grid; grid-template-columns: minmax(0, 340px) minmax(0, 1fr); gap: clamp(18px, 3vw, 38px); }
+.workflow-tools section { min-width: 0; }
+.workflow-forms { display: grid; align-content: start; gap: 14px; }
+.workflow-form, .workflow-buttons { padding-top: 9px; }
+.workflow-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
+.workflow-form > button { justify-self: start; }
+.workflow-form .workflow-check { display: flex; align-items: center; }
+.workflow-form .workflow-check input { width: auto; margin: 0; }
+.workflow-label { margin-top: 8px; font-size: 13px; font-weight: 550; }
+#workflow-state { text-transform: capitalize; }
+#workflow-log { margin-top: 8px; padding: 9px; background: var(--soft); }
+@media (max-width: 720px) {
+  .workflow-tools { grid-template-columns: minmax(0, 1fr); }
 }

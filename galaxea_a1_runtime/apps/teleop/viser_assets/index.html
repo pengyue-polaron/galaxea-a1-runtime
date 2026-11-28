@@ -16,10 +16,10 @@
     <nav class="tabs primary-tabs" aria-label="Workspace" role="tablist">
       <button id="overview-tab" role="tab" aria-controls="overview" aria-selected="true" type="button">Overview</button>
       <button id="signals-tab" role="tab" aria-controls="signals" aria-selected="false" tabindex="-1" type="button">Signals &amp; logs</button>
+      <button id="operations-tab" role="tab" aria-controls="workspace-operations" aria-selected="false" tabindex="-1" type="button">Operations</button>
     </nav>
     <div class="account">
       <span id="connection" class="state" data-tone="neutral" role="status">Connecting</span>
-      <a class="text-button" href="/operations">Operations</a>
       <button id="password-action" type="button" class="text-button">Password</button>
       <form action="/logout" method="post"><button type="submit" class="text-button">Sign out</button></form>
     </div>
@@ -129,6 +129,29 @@
           <div id="log-list" class="log-list"></div>
         </article>
       </div>
+    </section>
+    <section id="workspace-operations" class="workflow-tools" aria-labelledby="operations-tab" role="tabpanel" hidden>
+      <div class="workflow-forms">
+        <section aria-labelledby="camera-controls-title">
+          <header class="panel-heading"><h2 id="camera-controls-title">Cameras</h2></header>
+          <div id="camera-controls" class="workflow-buttons"></div>
+        </section>
+        <section aria-labelledby="workflow-controls-title">
+          <header class="panel-heading"><h2 id="workflow-controls-title">Workflow</h2></header>
+          <form id="workflow-form" class="field-form workflow-form">
+            <label>Task<select id="workflow-select" required><option value="">Choose a workflow</option></select></label>
+            <div id="workflow-fields" class="field-form"></div>
+            <button id="workflow-start" type="submit" class="primary-action" disabled>Start</button>
+          </form>
+        </section>
+      </div>
+      <section aria-labelledby="workflow-status-title">
+        <header class="panel-heading"><h2 id="workflow-status-title">Activity</h2><span id="workflow-state" class="state">Connecting</span></header>
+        <p id="workflow-label" class="workflow-label"></p>
+        <div id="workflow-inputs" class="workflow-buttons"></div>
+        <p id="workflow-message" class="form-message" role="status" hidden></p>
+        <pre id="workflow-log" aria-label="Workflow log"></pre>
+      </section>
     </section>
   </main>
   <dialog id="collection-setup" aria-labelledby="setup-title">

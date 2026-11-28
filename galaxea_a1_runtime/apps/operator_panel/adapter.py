@@ -26,8 +26,6 @@ class A1OperatorPanelAdapter:
         system = load_system_config(
             self.repo_root / SYSTEM_CONFIG, repo_root=self.repo_root
         )
-        self.panel_bind = system.operator_panel.bind
-        self.panel_port = system.operator_panel.port
         self._camera_web_port = system.web_preview.port
         self.capabilities = PanelCapabilities(camera=self)
 

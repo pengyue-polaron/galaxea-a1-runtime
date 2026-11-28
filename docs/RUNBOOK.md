@@ -305,7 +305,7 @@ it.
 ### Persistent observation and Teleop Viser
 
 The Viser workspace listens on `0.0.0.0:8767`. Open
-`https://<runtime-host>:8767` from the trusted LAN and sign in.
+`http://<runtime-host>:8767` from the trusted LAN and sign in.
 **Overview** keeps the front and wrist streams beside the collection controls.
 Camera status appears beside each preview and uses fresh driver timestamps.
 The short SO-Leader and A1 follower row uses successful Teleop reads and
@@ -416,7 +416,7 @@ phases. In Viser:
   is shown explicitly. Reset, discard, and end-session actions ask for
   confirmation.
 
-If `just panel` is already running, `just collect` submits the collection to its
+If the workspace service is already running, `just collect` submits the collection to its
 existing workflow owner. Otherwise, the command starts only a private
 current-user Operator Session for that collection; it does not open another LAN
 HTTP server. `Ctrl+C` stops the exact active run through the same supervised
@@ -443,7 +443,7 @@ shared System configuration. Custom System files require the
 `observability.viser_bind` and `observability.viser_port` keys and should
 remove the former `operator_panel.services` table.
 
-### Persistent HTTPS workspace
+### Persistent web workspace
 
 After building the observation images, install and start the per-user web service:
 
@@ -451,20 +451,18 @@ After building the observation images, install and start the per-user web servic
 just web-setup
 ```
 
-The user service starts at host boot and owns the local Operator Session. It
-starts observation processes without launching an arm, leader, or collection
+The user service starts at host boot and owns the private Operator Session.
+It starts observation processes without launching an arm, leader, or collection
 workflow. Check it with `systemctl --user status a1-workspace.service` and
-`journalctl --user -u a1-workspace.service`. The existing backend listens on
-loopback at port 8765. Open **Operations** in the workspace for camera start/stop,
-hardware checks, dataset tools, reset, evaluation, and batch workflows.
+`journalctl --user -u a1-workspace.service`. The workspace's **Operations**
+tab provides camera start and stop, hardware checks, reset, evaluation, batch,
+and dataset tools.
 
-First setup stores the initial password and a self-signed server certificate in
-`~/.config/galaxea-a1-runtime/web/` outside the repository. Read the initial
-password from `initial-password` on the host and verify the server identity
-against `workspace.crt` before accepting it on a browser. The certificate covers
-the host address at installation. The **Password** menu changes the password and
-ends other authenticated sessions. The private key and password hash remain on
-the host. Re-running setup preserves the existing password and certificate.
+First setup stores the initial password in
+`~/.config/galaxea-a1-runtime/web/initial-password` outside the repository.
+The **Password** menu changes it and signs out other sessions. Re-running setup
+preserves the current password. The workspace uses HTTP on the trusted LAN,
+so a password protects access while network traffic remains unencrypted.
 
 Use **Start collection** in the Viser workspace, select a tracked collection
 configuration, and enter the experiment and exact prompt. Submit the form to

@@ -102,6 +102,9 @@ class OperatorSessionServer:
         if operation == "status":
             _require_exact_keys(request, {"schema_version", "operation"})
             return self.application.workflow.snapshot()
+        if operation == "catalog":
+            _require_exact_keys(request, {"schema_version", "operation"})
+            return self.application.catalog()
         if operation == "start":
             _require_exact_keys(
                 request,
@@ -159,6 +162,9 @@ class OperatorSessionClient:
 
     def status(self) -> dict[str, Any]:
         return self._request("status")
+
+    def catalog(self) -> dict[str, Any]:
+        return self._request("catalog")
 
     def start(self, workflow: str, values: dict[str, Any]) -> dict[str, Any]:
         return self._request("start", workflow=workflow, values=values)

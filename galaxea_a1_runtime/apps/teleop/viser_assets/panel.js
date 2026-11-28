@@ -443,6 +443,7 @@ setupTabs(document.querySelector(".primary-tabs"), () => {
   loadModel();
   showLogs();
   drawCharts();
+  document.dispatchEvent(new Event("workspace-tab-change"));
 });
 setupTabs(document.querySelector(".inspector-tabs"), (id) => {
   $("robot-status").hidden = id !== "model-tab";

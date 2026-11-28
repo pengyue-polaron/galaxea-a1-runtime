@@ -10,8 +10,6 @@ import subprocess
 
 from galaxea_a1_runtime.runtime.web_access import (
     AUTH_DIRECTORY,
-    CERTIFICATE_FILE,
-    KEY_FILE,
     WEB_MOUNT,
     local_web_directory,
 )
@@ -77,17 +75,18 @@ def main() -> int:
     ]
     if args.command == "viser":
         web_directory = local_web_directory()
-        for item in (AUTH_DIRECTORY, CERTIFICATE_FILE, KEY_FILE):
-            if not (web_directory / item).exists():
-                raise RuntimeError(
-                    "A1 Workspace credentials are missing. Run just web-setup."
-                )
-        web_access = [*with_session, "--restart", "unless-stopped"]
-        for item in (AUTH_DIRECTORY, CERTIFICATE_FILE, KEY_FILE):
-            mode = "rw" if item == AUTH_DIRECTORY else "ro"
-            web_access.extend(
-                ["-v", f"{web_directory / item}:{WEB_MOUNT / item}:{mode}"]
+        auth_directory = web_directory / AUTH_DIRECTORY
+        if not auth_directory.is_dir():
+            raise RuntimeError(
+                "A1 Workspace credentials are missing. Run just web-setup."
             )
+        web_access = [
+            *with_session,
+            "--restart",
+            "unless-stopped",
+            "-v",
+            f"{auth_directory}:{WEB_MOUNT / AUTH_DIRECTORY}:rw",
+        ]
         _run(
             args.container,
             web_access,
