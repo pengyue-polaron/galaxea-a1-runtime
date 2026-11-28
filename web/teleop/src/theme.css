@@ -384,6 +384,9 @@
 }
 
 @media (max-width: 440px) {
+  .leader-table { table-layout: fixed; }
+  .leader-table :is(th, td) { padding-inline: 5px; }
+  .leader-table th { overflow-wrap: anywhere; }
   .camera .section-heading { gap: 4px; }
   .camera .section-heading h2 { font-size: 12px; white-space: nowrap; }
   .camera .section-heading .row { gap: 2px; }

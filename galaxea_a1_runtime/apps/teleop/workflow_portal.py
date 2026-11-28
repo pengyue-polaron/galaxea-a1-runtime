@@ -18,9 +18,13 @@ from galaxea_a1_runtime.apps.teleop.collection_task import (
     register_collection_prompt,
     register_collection_task,
 )
-from galaxea_a1_runtime.apps.teleop.reset_config import require_guided_reset
+from galaxea_a1_runtime.apps.teleop.reset_config import (
+    load_home_pose,
+    require_guided_reset,
+)
 from galaxea_a1_runtime.apps.teleop.web_auth import require_origin
 from galaxea_a1_runtime.collection import validate_experiment_name
+from galaxea_a1_runtime.configuration.paths import TELEOP_CONFIG
 from galaxea_a1_runtime.runtime.operator_session import (
     OperatorSessionClient,
     OperatorSessionUnavailable,
@@ -153,6 +157,23 @@ def add_workflow_routes(app, system, *, repo_root: Path) -> None:
             )
         return web.json_response(result, headers={"Cache-Control": "no-store"})
 
+    def read_leader_reset() -> dict[str, float] | None:
+        config = load_teleop_config(repo_root / TELEOP_CONFIG, repo_root=repo_root)
+        pose = load_home_pose(config.reset.config, teleop=config)
+        return pose.leader.action if pose.leader.enabled else None
+
+    async def leader_reset(_request):
+        try:
+            positions = await asyncio.to_thread(read_leader_reset)
+        except (OSError, RuntimeError, ValueError):
+            return web.json_response(
+                {"error": "Leader reset positions are unavailable."}, status=503
+            )
+        return web.json_response(
+            {"positions": positions}, headers={"Cache-Control": "no-store"}
+        )
+
+    app.router.add_get("/api/leader/reset", leader_reset)
     for path in ("/api/catalog", "/api/devices", "/api/status"):
         app.router.add_get(path, read)
     for path in ("/api/collect", "/api/start", "/api/input", "/api/stop"):

@@ -17,12 +17,26 @@ export default function LeaderJoints({ telemetry }: { telemetry: Telemetry | nul
   const { value: status } = usePoll<WorkflowStatus>("/api/status", 750)
   const command = useCommand()
   const [baseline, setBaseline] = useState<Baseline | null>(null)
+  const [resetPositions, setResetPositions] = useState<Record<string, number> | null>(null)
+  const [resetMessage, setResetMessage] = useState("")
   const inspecting = status?.active && status.workflow === workflowId
   const runId = inspecting ? status.run_id : ""
   const positions = inspecting && telemetry?.workflow.available && telemetry.workflow.run_id === runId
     ? telemetry.leader_positions : null
   const ready = !!positions && motors.every((motor) => Number.isFinite(positions[`${motor}.pos`]))
   const blocked = !status?.control_enabled || command.pending || !!status.active && !inspecting
+
+  useEffect(() => {
+    const abort = new AbortController()
+    void json<{ positions: Record<string, number> | null }>("/api/leader/reset", { signal: abort.signal })
+      .then(({ positions }) => {
+        if (abort.signal.aborted) return
+        setResetPositions(positions)
+        if (!positions) setResetMessage("Leader reset is disabled.")
+      })
+      .catch(() => { if (!abort.signal.aborted) setResetMessage("Reset positions unavailable.") })
+    return () => abort.abort()
+  }, [])
 
   useEffect(() => {
     if (!ready || !positions || !runId) return
@@ -37,7 +51,7 @@ export default function LeaderJoints({ telemetry }: { telemetry: Telemetry | nul
     const delta = angle === undefined || origin === undefined
       ? undefined
       : id === 6 ? angle - origin : angularDelta(angle, origin)
-    return { id, motor, angle, delta, unit: id === 6 ? "%" : "°" }
+    return { id, motor, angle, reset: resetPositions?.[key], delta, unit: id === 6 ? "%" : "°" }
   })
   const mostMoved = rows.slice(0, -1).reduce((largest, row) =>
     Math.abs(row.delta ?? 0) > Math.abs(largest.delta ?? 0) ? row : largest)
@@ -71,13 +85,15 @@ export default function LeaderJoints({ telemetry }: { telemetry: Telemetry | nul
         {status?.active && !inspecting && <span className="muted">Another operation is running.</span>}
       </div>
       <FormMessage message={command.message ?? (issue ? { text: issue, error: true } : undefined)} />
+      {resetMessage && <p className="muted" role="status">{resetMessage}</p>}
       <table className="leader-table">
-        <caption className="sr-only">Leader encoder positions and change since the baseline</caption>
-        <thead><tr><th scope="col">Motor ID</th><th scope="col">Encoder</th><th scope="col">Position</th><th scope="col">Change</th></tr></thead>
-        <tbody>{rows.map(({ id, motor, angle, delta, unit }) => (
+        <caption className="sr-only">Live encoder positions, configured reset targets and change since the baseline</caption>
+        <thead><tr><th scope="col">Motor ID</th><th scope="col">Encoder</th><th scope="col">Live position</th><th scope="col">Reset position</th><th scope="col">Change</th></tr></thead>
+        <tbody>{rows.map(({ id, motor, angle, reset, delta, unit }) => (
           <tr key={id} data-moved={id === highlighted ? "" : undefined}>
             <th scope="row">{id}</th><td>{motor}</td>
             <td>{angle === undefined ? "—" : `${angle.toFixed(2)}${unit}`}</td>
+            <td>{reset === undefined ? "—" : `${reset.toFixed(2)}${unit}`}</td>
             <td>{delta === undefined ? "—" : `${delta > 0 ? "+" : ""}${delta.toFixed(2)}${unit}`}</td>
           </tr>
         ))}</tbody>
