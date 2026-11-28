@@ -26,11 +26,11 @@ except ModuleNotFoundError:  # LeRobot 0.6.1 wheel layout
 from galaxea_a1_runtime.teleop.config_schema import (
     DEFAULT_GRIPPER_INPUT_KEY,
     DEFAULT_LEADER_JOINT_KEYS,
+    LEADER_DEGREE_PERIOD,
 )
 
 DEFAULT_A1_JOINT_KEYS = tuple(f"joint_{index}_rad" for index in range(1, 7))
 DEFAULT_GRIPPER_OUTPUT_KEY = "gripper_normalized"
-LEADER_DEGREE_PERIOD = 360.0
 
 
 @dataclass(frozen=True)

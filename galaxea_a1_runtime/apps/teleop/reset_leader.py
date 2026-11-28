@@ -8,6 +8,10 @@ import time
 from galaxea_a1_runtime.apps.teleop.reset_config import HomePose, LeaderMotion
 from galaxea_a1_runtime.apps.reset.progress import ResetProgress
 from galaxea_a1_runtime.console import warning
+from galaxea_a1_runtime.teleop.config_schema import (
+    DEFAULT_LEADER_JOINT_KEYS,
+    LEADER_DEGREE_PERIOD,
+)
 from lerobot_teleoperator_galaxea_a1_so_leader import (
     GalaxeaA1SOLeader,
     GalaxeaA1SOLeaderConfig,
@@ -36,6 +40,7 @@ def reset_leader_home(home: HomePose, progress: ResetProgress) -> None:
         if missing:
             raise RuntimeError(f"leader action missing keys: {missing}")
         start = {key: current[key] for key in target}
+        require_unambiguous_reset_path(start, target)
         progress.update("Leader", 0)
         # Replace any previous goal while torque is still disabled.
         leader.send_feedback(start)
@@ -125,6 +130,7 @@ def move_leader_smooth(
     motion: LeaderMotion,
     progress: ResetProgress,
 ) -> None:
+    require_unambiguous_reset_path(start, target)
     max_delta = max(abs(target[key] - start[key]) for key in target)
     # The derivative of smoothstep peaks at 1.5 times the average speed.
     duration_s = max(
@@ -144,6 +150,19 @@ def move_leader_smooth(
     while time.monotonic() < deadline:
         leader.send_feedback(target)
         time.sleep(1.0 / motion.hz)
+
+
+def require_unambiguous_reset_path(
+    start: dict[str, float], target: dict[str, float]
+) -> None:
+    for joint in DEFAULT_LEADER_JOINT_KEYS:
+        delta = abs(target[joint] - start[joint])
+        if delta >= LEADER_DEGREE_PERIOD / 2:
+            raise RuntimeError(
+                f"Leader reset path is ambiguous for {joint}: "
+                f"{start[joint]:.2f}° to {target[joint]:.2f}° "
+                f"would command {delta:.2f}°"
+            )
 
 
 def mapping_errors(left: dict[str, float], right: dict[str, float]) -> dict[str, float]:

@@ -12,6 +12,7 @@ from galaxea_a1_runtime.configuration.system import SystemConfig
 
 DEFAULT_LEADER_JOINT_KEYS = tuple(f"joint{index}.pos" for index in range(6))
 DEFAULT_GRIPPER_INPUT_KEY = "gripper.pos"
+LEADER_DEGREE_PERIOD = 360.0
 
 
 @dataclass(frozen=True)
