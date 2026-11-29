@@ -6,10 +6,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from galaxea_a1_runtime.apps.reset.config import A1HomePose, load_a1_home_pose
-from galaxea_a1_runtime.apps.teleop.pairing import (
-    DEFAULT_GRIPPER_INPUT_KEY,
-    DEFAULT_LEADER_JOINT_KEYS,
-)
 from galaxea_a1_runtime.configuration.base import (
     boolean,
     float_tuple,
@@ -22,9 +18,14 @@ from galaxea_a1_runtime.configuration.base import (
     string,
     string_tuple,
 )
+from galaxea_a1_runtime.apps.teleop.pairing import (
+    DEFAULT_GRIPPER_INPUT_KEY,
+    DEFAULT_LEADER_JOINT_KEYS,
+)
 from galaxea_a1_runtime.teleop.config_schema import TeleopConfig, TeleopLeaderConfig
 
 ROOT_DIR = Path(__file__).resolve().parents[3]
+LEADER_MAX_TORQUE_LIMIT_RAW = 1000
 
 
 @dataclass(frozen=True)
@@ -32,6 +33,7 @@ class LeaderHome:
     enabled: bool
     config: TeleopLeaderConfig
     action: dict[str, float]
+    passive_joint_keys: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -41,7 +43,9 @@ class LeaderMotion:
     max_velocity_units_s: float
     hold_s: float
     max_goal_attempts: int
+    torque_limit_raw: int
     goal_tolerance_units: float
+    path_tolerance_units: float
     gripper_goal_tolerance_units: float
 
 
@@ -87,6 +91,10 @@ def validate_home_pose(home: HomePose) -> None:
     for field, value in home.leader_motion.__dict__.items():
         if value <= 0:
             raise ValueError(f"leader_motion.{field} must be positive")
+    if home.leader_motion.torque_limit_raw > LEADER_MAX_TORQUE_LIMIT_RAW:
+        raise ValueError(
+            f"leader_motion.torque_limit_raw must be at most {LEADER_MAX_TORQUE_LIMIT_RAW}"
+        )
 
 
 def _load_leader_home(
@@ -95,7 +103,7 @@ def _load_leader_home(
 ) -> LeaderHome:
     require_exact_keys(
         data,
-        required={"enabled", "action_keys", "action_values"},
+        required={"enabled", "action_keys", "action_values", "passive_joint_keys"},
         label="reset leader",
     )
     expected_keys = (*DEFAULT_LEADER_JOINT_KEYS, DEFAULT_GRIPPER_INPUT_KEY)
@@ -105,10 +113,18 @@ def _load_leader_home(
             f"reset leader action keys must be {list(expected_keys)}, got {list(keys)}"
         )
     values = float_tuple(data, "action_values", len(keys))
+    passive = data["passive_joint_keys"]
+    if not isinstance(passive, list) or any(
+        key not in DEFAULT_LEADER_JOINT_KEYS for key in passive
+    ):
+        raise ValueError("passive_joint_keys must list only SO Leader arm joint keys")
+    if len(set(passive)) != len(passive):
+        raise ValueError("passive_joint_keys must not contain duplicates")
     return LeaderHome(
         enabled=boolean(data, "enabled"),
         config=config,
         action=dict(zip(keys, values, strict=True)),
+        passive_joint_keys=tuple(passive),
     )
 
 
@@ -121,7 +137,9 @@ def _load_leader_motion(data: dict) -> LeaderMotion:
             "max_velocity_units_s",
             "hold_s",
             "max_goal_attempts",
+            "torque_limit_raw",
             "goal_tolerance_units",
+            "path_tolerance_units",
             "gripper_goal_tolerance_units",
         },
         label="reset leader_motion",
@@ -132,6 +150,8 @@ def _load_leader_motion(data: dict) -> LeaderMotion:
         max_velocity_units_s=floating(data, "max_velocity_units_s"),
         hold_s=floating(data, "hold_s"),
         max_goal_attempts=integer(data, "max_goal_attempts"),
+        torque_limit_raw=integer(data, "torque_limit_raw"),
         goal_tolerance_units=floating(data, "goal_tolerance_units"),
+        path_tolerance_units=floating(data, "path_tolerance_units"),
         gripper_goal_tolerance_units=floating(data, "gripper_goal_tolerance_units"),
     )

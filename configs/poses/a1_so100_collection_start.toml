@@ -3,6 +3,8 @@ config = "configs/poses/a1_collection_start.toml"
 
 [leader]
 enabled = true
+# The mechanical rest supports this axis during reset.
+passive_joint_keys = ["joint1.pos"]
 action_keys = [
   "joint0.pos",
   "joint1.pos",
@@ -28,5 +30,8 @@ min_duration_s = 2.0
 max_velocity_units_s = 60.0
 hold_s = 1.0
 max_goal_attempts = 3
-goal_tolerance_units = 2.5
+# Feetech volatile torque limit, 0.1% per count.
+torque_limit_raw = 600
+goal_tolerance_units = 3.0
+path_tolerance_units = 5.0
 gripper_goal_tolerance_units = 5.0
