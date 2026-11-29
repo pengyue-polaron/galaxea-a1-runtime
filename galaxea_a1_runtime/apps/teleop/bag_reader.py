@@ -13,6 +13,7 @@ import uuid
 
 import msgpack
 
+from galaxea_a1_runtime.apps.teleop.bag_contract import source_message_type
 from galaxea_a1_runtime.runtime.ros2 import ROS2_IMAGE
 
 
@@ -81,13 +82,7 @@ def main():
     )
     types = {t.name: t.type for t in reader.get_all_topics_and_types()}
     for topic, role in roles.items():
-        expected = (
-            "sensor_msgs/msg/Image"
-            if role in ("front", "wrist", "depth")
-            else "geometry_msgs/msg/PoseStamped"
-            if role == "eef"
-            else "sensor_msgs/msg/JointState"
-        )
+        expected = source_message_type(role, topic)
         if types.get(topic) != expected:
             raise ValueError(
                 f"missing/wrong bag topic type: {topic}: {types.get(topic)}, expected {expected}"
@@ -113,7 +108,16 @@ def main():
             "source_ns": stamp,
             "receive_ns": int(received),
         }
-        if is_image:
+        if types[topic] == "sensor_msgs/msg/CompressedImage":
+            if (
+                "jpeg" not in message.format.lower()
+                and "jpg" not in message.format.lower()
+            ):
+                raise ValueError(f"unsupported recording encoding: {message.format}")
+            item["encoding"] = "jpeg"
+            if args.images:
+                item["data"] = bytes(message.data)
+        elif is_image:
             item.update(
                 height=message.height,
                 width=message.width,

@@ -11,17 +11,23 @@ import time
 import uuid
 
 from embodied_ops.artifacts import atomic_write_text
+from galaxea_a1_runtime.apps.cameras.ros2_pipeline import image_topic
 from galaxea_a1_runtime.apps.cameras.ros2_tools import recording_topics
 from galaxea_a1_runtime.apps.teleop.bag_contract import (
     CAPTURE_CONTRACT,
+    COLOR_ROLES,
     MANIFEST_NAME,
     config_fingerprint,
+    completed_part,
     source_topics,
+    sync_path,
 )
 from galaxea_a1_runtime.observability import legacy_observation_topics
 from galaxea_a1_runtime.runtime.ros2 import ROS2_IMAGE
 
 FINALIZE_TIMEOUT_S = 30
+BAG_PART_DURATION_S = 30
+PART_SYNC_INTERVAL_S = 1.0
 STORAGE_CONFIG_NAME = "storage-config.yaml"
 # Lossless MCAP chunk compression; measured ~2x on recorded raw camera streams.
 STORAGE_CONFIG = "compression: Zstd\ncompressionLevel: Fastest\n"
@@ -99,6 +105,8 @@ class BagCapture:
         self.container = f"a1-collection-bag-{self.run_id}"
         self.process = None
         self.log = None
+        self._synced_parts: set[Path] = set()
+        self._next_sync = 0.0
         self.manifest = {
             "capture_contract": CAPTURE_CONTRACT,
             "bag_id": self.run_id,
@@ -116,10 +124,25 @@ class BagCapture:
         }
 
     def _write_manifest(self):
+        path = self.root / MANIFEST_NAME
         atomic_write_text(
-            self.root / MANIFEST_NAME,
+            path,
             json.dumps(self.manifest, indent=2, sort_keys=True) + "\n",
         )
+        sync_path(path)
+        sync_path(self.root)
+        sync_path(self.root.parent)
+        sync_path(self.root.parent.parent)
+
+    def _sync_completed_parts(self) -> None:
+        bag = self.root / "bag"
+        for part in bag.glob("*.mcap"):
+            if part in self._synced_parts or not completed_part(part):
+                continue
+            sync_path(part)
+            sync_path(bag)
+            sync_path(self.root)
+            self._synced_parts.add(part)
 
     def start(self):
         self.root.mkdir(parents=True, exist_ok=False)
@@ -128,9 +151,12 @@ class BagCapture:
         repo = Path(__file__).resolve().parents[3]
         required = source_topics(self.config.system)
         topics = sorted(
-            set(required.values())
-            | set(recording_topics(self.config.system))
-            | {t for _, t, _ in legacy_observation_topics(self.config.system)}
+            (
+                set(required.values())
+                | set(recording_topics(self.config.system))
+                | {t for _, t, _ in legacy_observation_topics(self.config.system)}
+            )
+            - {image_topic(role) for role in COLOR_ROLES}
         )
         self.log = (self.root / "recorder.log").open("w")
         self.process = subprocess.Popen(
@@ -169,6 +195,8 @@ class BagCapture:
                 f"/recordings/{STORAGE_CONFIG_NAME}",
                 "--output",
                 "/recordings/bag",
+                "--max-bag-duration",
+                str(BAG_PART_DURATION_S),
                 "--disable-keyboard-controls",
                 "--topics",
                 *topics,
@@ -230,6 +258,10 @@ class BagCapture:
             raise RuntimeError(
                 f"rosbag2 recorder is not running; raw data retained at {self.root}"
             )
+        now = time.monotonic()
+        if now >= self._next_sync:
+            self._sync_completed_parts()
+            self._next_sync = now + PART_SYNC_INTERVAL_S
 
     def stop(self, disposition="interrupted"):
         if "end_ns" in self.manifest:
@@ -258,10 +290,15 @@ class BagCapture:
                         capture_output=True,
                     )
                     self.process.wait(timeout=10)
-                finalized = (
+                closed = (
                     self.process.returncode == 0
                     and (self.root / "bag/metadata.yaml").is_file()
                 )
+                self._sync_completed_parts()
+                if closed:
+                    sync_path(self.root / "bag/metadata.yaml")
+                    sync_path(self.root / "bag")
+                finalized = closed
         finally:
             if self.log is not None:
                 self.log.close()

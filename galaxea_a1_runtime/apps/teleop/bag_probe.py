@@ -8,6 +8,9 @@ from pathlib import Path
 import time
 
 
+from galaxea_a1_runtime.apps.teleop.bag_contract import source_message_type
+
+
 def main():
     import rclpy
     from rclpy.node import Node
@@ -34,13 +37,7 @@ def main():
 
     try:
         for role, topic in topics.items():
-            typ = (
-                "sensor_msgs/msg/Image"
-                if role in ("front", "wrist", "depth")
-                else "geometry_msgs/msg/PoseStamped"
-                if role == "eef"
-                else "sensor_msgs/msg/JointState"
-            )
+            typ = source_message_type(role, topic)
             subscriptions.append(
                 node.create_subscription(
                     get_message(typ),

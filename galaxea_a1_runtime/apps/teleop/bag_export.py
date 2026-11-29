@@ -88,6 +88,15 @@ def export_provenance(config, experiment):
 
 def image_array(item):
     encoding = item["encoding"].lower()
+    if encoding == "jpeg":
+        import cv2
+
+        image = cv2.imdecode(
+            np.frombuffer(item["data"], dtype=np.uint8), cv2.IMREAD_COLOR
+        )
+        if image is None:
+            raise ValueError("invalid recorded JPEG")
+        return image
     if encoding in ("rgb8", "bgr8"):
         channels, dtype = 3, np.dtype("u1")
     elif encoding in ("16uc1", "mono16"):
@@ -143,9 +152,10 @@ def _export_bag(
         raise ValueError(
             "only finalized, operator-saved collection bags can be exported"
         )
-    if manifest.get("clock") != "ros_system_time" or manifest.get(
-        "topics"
-    ) != source_topics(config.system):
+    if manifest.get("clock") != "ros_system_time" or manifest.get("topics") not in (
+        source_topics(config.system),
+        source_topics(config.system, compressed_color=False),
+    ):
         raise ValueError("bag topics/clock differ from the collection contract")
     if manifest.get("config_sha256") != config_fingerprint(config):
         raise ValueError(

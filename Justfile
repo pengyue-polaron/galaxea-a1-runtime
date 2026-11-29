@@ -274,6 +274,10 @@ logs:
 bag-export episode *args:
     {{vpy}} -m galaxea_a1_runtime.apps.teleop.bag_export "{{episode}}" {{args}}
 
+# Rebuild a readable bag from closed parts after an interrupted recording.
+bag-recover episode *args:
+    {{vpy}} -m galaxea_a1_runtime.apps.teleop.bag_recover "{{episode}}" {{args}}
+
 # Validate a canonical dataset.
 dataset-doctor experiment *args:
     {{vpy}} -m galaxea_a1_runtime.cli dataset doctor \

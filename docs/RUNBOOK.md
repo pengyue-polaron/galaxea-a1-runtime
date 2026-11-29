@@ -654,8 +654,10 @@ Each invocation appends episodes to the same dataset while standard LeRobot
 task metadata keeps the prompts distinct. The web collection dialog offers
 collection task sets, registered prompts and a one-time prompt.
 
-Collection first records original ROS 2 streams using the official rosbag2 MCAP
-recorder. `observability.enabled` must be true; collection preflight rejects a
+Collection first records timestamped ROS 2 streams using the official rosbag2
+MCAP recorder. The two color streams are encoded as independent JPEG frames
+at quality 90. Depth and numeric telemetry remain lossless.
+`observability.enabled` must be true; collection preflight rejects a
 disabled observation bridge before opening hardware. Required subscriptions and actual message delivery must be ready before
 the recording gate opens; live camera/robot freshness remains monitored.
 Recording begins only when the child announces the recording gate; the
@@ -664,7 +666,9 @@ the console shows `Recording`: motion in that window aborts the start as a
 discard, so a partially recorded motion never enters the dataset. The
 raw episode is written at `data/recordings/EXPERIMENT/BAG_ID/`, including
 `episode.json`, exact task, configuration snapshots/hashes, operator boundaries,
-and `bag/`; MCAP chunks use lossless zstd compression.
+and `bag/`. MCAP chunks use lossless Zstd compression. The recorder rotates to a
+new MCAP file every 30 seconds and the collector syncs completed files to disk.
+A storage split leaves the collection as one take.
 
 One recording can span several repetitions. When `max_duration_s` is zero,
 the recording stays open until the operator stops it. Saving produces one
@@ -698,6 +702,19 @@ just bag-export data/recordings/EXPERIMENT/BAG_ID
 # Reproduce into a separate dataset instead of appending the same source twice:
 just bag-export data/recordings/EXPERIMENT/BAG_ID --experiment EXPERIMENT_REEXPORT
 ```
+
+After an interruption, recover closed MCAP parts before exporting:
+
+```bash
+just bag-recover data/recordings/EXPERIMENT/BAG_ID
+just bag-export data/recovered_recordings/EXPERIMENT/BAG_ID
+```
+
+Recovery keeps the original untouched and uses hard links on the data filesystem.
+It rebuilds ROS bag metadata, retains the recording start and clips the end to
+the available data with room for timestamp alignment. The last unclosed part
+may be lost. The exporter still checks timestamp coverage and data quality.
+Older recordings with raw RGB can still be exported.
 
 The exporter requires the recorded Teleop/System configuration hashes to match.
 Retain those configurations when collecting; restore the exact tracked versions

@@ -34,10 +34,15 @@ from galaxea_a1_runtime.runtime.ros2 import ROS2_IMAGE as ROS2_IMAGE
 
 ROS2_CAMERA_CONTAINER = "a1-ros2-cameras"
 SYNC_DIAGNOSTICS_TOPIC = f"{CAMERA_NAMESPACE}/sync_status"
+RECORDING_JPEG_QUALITY = 90
 
 
 def image_topic(name: str) -> str:
     return f"{CAMERA_NAMESPACE}/{name}/color/image_raw"
+
+
+def recording_color_topic(name: str) -> str:
+    return f"{CAMERA_NAMESPACE}/{name}/color/recording_jpeg"
 
 
 def driver_parameters(camera: Any, color_module: str) -> dict[str, Any]:
@@ -87,7 +92,7 @@ class SynchronizedCameras:
         from cv_bridge import CvBridge
         from message_filters import ApproximateTimeSynchronizer, SimpleFilter
         from rclpy.qos import qos_profile_sensor_data
-        from sensor_msgs.msg import Image
+        from sensor_msgs.msg import CompressedImage, Image
         from std_msgs.msg import String
 
         self.node = node
@@ -108,6 +113,13 @@ class SynchronizedCameras:
         self._subscriptions: list[Any] = []
         self._status_type = String
         self._status = node.create_publisher(String, SYNC_DIAGNOSTICS_TOPIC, 1)
+        self._jpeg_type = CompressedImage
+        self._jpeg_publishers = {
+            name: node.create_publisher(
+                CompressedImage, recording_color_topic(name), 10
+            )
+            for name in ("front", "wrist")
+        }
         streams = [("front", image_topic("front")), ("wrist", image_topic("wrist"))]
         if config.front.depth:
             streams.append(
@@ -162,7 +174,26 @@ class SynchronizedCameras:
         self._last_stamp[name] = stamp
         if self.received[name] <= self.config.warmup_frames:
             return
+        publisher = self._jpeg_publishers.get(name)
+        if publisher is not None and publisher.get_subscription_count():
+            self._publish_recording_jpeg(message, publisher)
         target.signalMessage(message)
+
+    def _publish_recording_jpeg(self, message: Any, publisher: Any) -> None:
+        import cv2
+
+        bgr = self._cv.imgmsg_to_cv2(message, desired_encoding="bgr8")
+        ok, encoded = cv2.imencode(
+            ".jpg", bgr, [cv2.IMWRITE_JPEG_QUALITY, RECORDING_JPEG_QUALITY]
+        )
+        if not ok:
+            self.node.get_logger().error("Could not encode a collection JPEG frame")
+            return
+        jpeg = self._jpeg_type()
+        jpeg.header = message.header
+        jpeg.format = "bgr8; jpeg compressed bgr8"
+        jpeg.data = encoded.tobytes()
+        publisher.publish(jpeg)
 
     def _synchronized(self, front: Any, wrist: Any, depth: Any = None) -> None:
         try:
