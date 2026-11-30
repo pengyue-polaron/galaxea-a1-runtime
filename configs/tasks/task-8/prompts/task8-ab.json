@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "order": 10,
+  "id": "task8-ab",
+  "prompt": "Task8 AB - Open the pot lid, then put the object in the pot.",
+  "distribution": "train"
+}
