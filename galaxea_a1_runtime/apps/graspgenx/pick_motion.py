@@ -117,14 +117,24 @@ class PickMotion:
     def execution_session(self):
         """One staged-control lease for motion; keep holds fresh during bounded IK."""
         import rospy
-        from std_msgs.msg import Bool
+        from std_msgs.msg import Bool, String
 
         if self._session:
             raise RuntimeError("Nested pick control session")
         original_publish = self.runner.publish_target
+        profile_pub = rospy.Publisher(
+            "/a1_smooth_profile", String, queue_size=1, latch=True
+        )
+        profile_pub.publish(String(data="normal"))
         stop = threading.Event()
         lock = threading.Lock()
-        state = [tuple(self.current()), time.monotonic()]
+        now0 = time.monotonic()
+        state = [
+            tuple(self.current()),
+            now0,
+            now0,
+        ]  # [q, updated_at, last_published_at]
+        period = 1.0 / self.pose.motion.hz
         thread = None
         self._session_error = None
 
@@ -133,8 +143,11 @@ class PickMotion:
                 raise RuntimeError("Pick session stopped") from self._session_error
             self.current()
             self.check_joints(q)
+            q_tuple = tuple(q)
             with lock:
-                state[:] = [tuple(q), time.monotonic()]
+                now = time.monotonic()
+                state[:] = [q_tuple, now, now]
+                original_publish(q_tuple)
 
         def publish_loop():
             try:
@@ -142,16 +155,16 @@ class PickMotion:
                     if rospy.is_shutdown():
                         raise RuntimeError("ROS shutdown during pick session")
                     with lock:
-                        q, updated = state
-                    if (
-                        time.monotonic() - updated
-                        > self.config["session_idle_timeout_s"]
-                    ):
-                        raise RuntimeError("Pick session command owner timed out")
-                    if not self.runner.relay.is_active():
-                        raise RuntimeError("Pick session relay is not fresh ACTIVE")
-                    original_publish(q)
-                    stop.wait(1 / self.pose.motion.hz)
+                        q, updated, last_pub = state
+                        now = time.monotonic()
+                        if now - updated > self.config["session_idle_timeout_s"]:
+                            raise RuntimeError("Pick session command owner timed out")
+                        if not self.runner.relay.is_active():
+                            raise RuntimeError("Pick session relay is not fresh ACTIVE")
+                        if now - last_pub >= period:
+                            original_publish(q)
+                            state[2] = now
+                    stop.wait(period * 0.5)
             except BaseException as exc:
                 self._session_error = exc
                 self.runner.enable_pub.publish(Bool(data=False))

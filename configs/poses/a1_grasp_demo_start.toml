@@ -15,9 +15,9 @@ publish_hz = 10.0
 publish_s = 0.5
 
 [motion]
-hz = 30.0
-min_duration_s = 2.0
-max_velocity_rad_s = 0.6
+hz = 50.0
+min_duration_s = 0.8
+max_velocity_rad_s = 1.4
 tracker_alignment_timeout_s = 30.0
-hold_s = 0.3
-goal_tolerance_rad = 0.08
+hold_s = 0.2
+goal_tolerance_rad = 0.03

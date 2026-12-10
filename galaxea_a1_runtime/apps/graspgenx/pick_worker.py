@@ -21,7 +21,7 @@ from .pick_planning import plan_pick
 from .pick_place import PlaceTarget
 from .pick_support import PlacementRegionRejected
 from galaxea_a1_runtime.configuration.system import load_system_config
-from galaxea_a1_runtime.hardware.eef_ik import build_eef_ik_solver
+from galaxea_a1_runtime.hardware.fast_ik import build_fast_ik_solver
 
 
 def invoke(config, module, *arguments):
@@ -71,7 +71,7 @@ def run(config, job, target, destination=None):
     with pick_runtime(config, system, job):
         try:
             status(job, "starting", target=target)
-            solver = build_eef_ik_solver(system)
+            solver = build_fast_ik_solver(system)
             motion = PickMotion(config, system, solver)
             status(job, "resetting", target=target)
             needs_reset = (

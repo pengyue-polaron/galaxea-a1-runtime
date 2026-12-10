@@ -13,7 +13,7 @@ import numpy as np
 from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
 
-from .model_registration import arm_surface
+from .model_registration import CachedArmSurface
 from .robot_plan import check_workspace
 from galaxea_a1_runtime.hardware.eef_ik import A1EefIkTargetRejected
 
@@ -104,7 +104,8 @@ class SceneGeometry:
         self.object_tree = cKDTree(self.points[self.target])
         q = self.report["joint_positions"]
         initial_tip = self.camera_from_base @ matrix(solver, q)
-        _, arm, _, _ = arm_surface(system, self.report, config["arm_samples"])
+        self._arm_surface = CachedArmSurface(system, self.report, config["arm_samples"])
+        arm = self._arm_surface.points_base(q)
         arm_camera = apply(arm, self.camera_from_base)
         body_distance = cKDTree(arm_camera).query(
             self.points, distance_upper_bound=config["self_mask_distance_m"]
@@ -159,10 +160,7 @@ class SceneGeometry:
     def arm(self, joints):
         key = tuple(joints)
         if key not in self._arm_cache:
-            report = {**self.report, "joint_positions": list(joints)}
-            _, points, _, _ = arm_surface(
-                self.system, report, self.config["arm_samples"]
-            )
+            points = self._arm_surface.points_base(joints)
             self._arm_cache[key] = apply(points, self.camera_from_base)
         return self._arm_cache[key]
 

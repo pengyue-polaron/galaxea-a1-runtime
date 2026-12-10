@@ -173,10 +173,8 @@ def waypoints(
 
 
 def plan(args, system, report, poses, scores, free) -> dict:
-    from galaxea_a1_runtime.hardware.eef_ik import (
-        A1EefIkTargetRejected,
-        build_eef_ik_solver,
-    )
+    from galaxea_a1_runtime.hardware.eef_ik import A1EefIkTargetRejected
+    from galaxea_a1_runtime.hardware.fast_ik import build_fast_ik_solver
 
     calibration = load_robot_calibration(args.calibration, system)
     tool, axis = load_tool(args.tool, report, calibration, system)
@@ -257,7 +255,7 @@ def plan(args, system, report, poses, scores, free) -> dict:
         "waypoints": [],
         "offline_ik_passed": False,
     }
-    solver = build_eef_ik_solver(system)
+    solver = build_fast_ik_solver(system)
     try:
         for label, _, action in sequence:
             row = {"phase": label, "action_xyz_xyzw_gripper": action.tolist()}

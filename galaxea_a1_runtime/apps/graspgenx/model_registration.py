@@ -92,6 +92,91 @@ def arm_surface(system, report, sample_count):
     return mesh, points, mesh.face_normals[faces], names
 
 
+class CachedArmSurface:
+    """Pre-sampled link-local A1 surface points for ~100x faster collision queries."""
+
+    def __init__(self, system, report, sample_count: int) -> None:
+        import trimesh
+        from trimesh.transformations import euler_matrix
+        from galaxea_a1_runtime.kinematics.dynamics import A1DynamicsModel
+
+        urdf = system.eef_ik.urdf
+        if sha256(urdf) != report["urdf_sha256"]:
+            raise ValueError("Capture URDF does not match System")
+        if report["joint_names"] != list(system.joint_safety.names):
+            raise ValueError("Joint ordering mismatch")
+
+        self._model = A1DynamicsModel.from_urdf(
+            urdf,
+            joint_names=system.joint_safety.names,
+            lower_limits=system.joint_safety.lower_limits,
+            upper_limits=system.joint_safety.upper_limits,
+        )
+        tree = ET.parse(urdf).getroot()
+        package = urdf.parents[3]
+        allowed = {"base_link", *(f"arm_seg{i}" for i in range(1, 7))}
+        link_meshes: list[tuple[str, object]] = []
+        areas: list[float] = []
+
+        def _origin(element):
+            if element is None:
+                return np.eye(4)
+            val = euler_matrix(*map(float, element.get("rpy", "0 0 0").split()))
+            val[:3, 3] = list(map(float, element.get("xyz", "0 0 0").split()))
+            return val
+
+        for link in tree.findall("link"):
+            name = link.get("name")
+            if name not in allowed:
+                continue
+            parts = []
+            for visual in link.findall("visual"):
+                geom = visual.find("geometry/mesh")
+                filename = geom.get("filename")
+                if not filename.startswith("package://mobiman/"):
+                    raise ValueError("Unexpected mesh package")
+                mesh_path = package / filename.removeprefix("package://mobiman/")
+                stat = mesh_path.stat()
+                m = _visual_mesh(mesh_path, stat.st_mtime_ns, stat.st_size).copy()
+                m.apply_scale(list(map(float, geom.get("scale", "1 1 1").split())))
+                m.apply_transform(_origin(visual.find("origin")))
+                parts.append(m)
+            if parts:
+                combined = (
+                    trimesh.util.concatenate(parts) if len(parts) > 1 else parts[0]
+                )
+                link_meshes.append((name, combined))
+                areas.append(float(combined.area))
+
+        total_area = max(sum(areas), 1e-9)
+        self._link_points: list[tuple[int, np.ndarray]] = []
+        link_index = {"base_link": -1, **{f"arm_seg{i}": i - 1 for i in range(1, 7)}}
+        remaining = int(sample_count)
+        for idx, ((name, mesh), area) in enumerate(
+            zip(link_meshes, areas, strict=True)
+        ):
+            if idx == len(link_meshes) - 1:
+                n_pts = max(1, remaining)
+            else:
+                n_pts = max(1, int(round(sample_count * (area / total_area))))
+                remaining = max(1, remaining - n_pts)
+            pts, _ = trimesh.sample.sample_surface(mesh, n_pts, seed=idx)
+            self._link_points.append(
+                (link_index[name], np.asarray(pts, dtype=np.float64))
+            )
+
+    def points_base(self, joint_positions) -> np.ndarray:
+        transforms = self._model.link_transforms(joint_positions)
+        out = []
+        for idx, local_pts in self._link_points:
+            if idx < 0:
+                out.append(local_pts)
+            else:
+                T = transforms[idx]
+                out.append(local_pts @ T[:3, :3].T + T[:3, 3])
+        return np.vstack(out)
+
+
 def rigid_fit(source, target):
     a, b = source.mean(0), target.mean(0)
     u, _, vt = np.linalg.svd((source - a).T @ (target - b))

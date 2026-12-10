@@ -22,6 +22,9 @@ DRIVER_CONTAINER="${PREFIX}-driver"
 TRACKER_CONTAINER="${PREFIX}-joint-tracker-staged"
 RELAY_CONTAINER="${PREFIX}-command-relay"
 TRACKER_NODE="${A1_TRACKER_NODE:-${JOINT_TRACKER_NODE:-}}"
+TRACKER_BACKEND="${A1_TRACKER_BACKEND:-smooth}"
+TRACKING_MODE="${A1_TRACKING_MODE:-standard}"
+SMOOTH_PROFILE="${A1_SMOOTH_PROFILE:-normal}"
 source "${ROOT}/scripts/runtime/a1_services.sh"
 ROSCORE_CONTAINER="${A1_OBSERVABILITY_ROSCORE_CONTAINER}"
 OBSERVABILITY_CONTAINER="${A1_OBSERVABILITY_TELEMETRY_CONTAINER}"
@@ -35,6 +38,35 @@ stop_runtime() {
   a1_stop_observability_roscore_if_unused
   a1_cleanup_shared_ros_nodes
   a1_success "A1 joint execution runtime stopped."
+}
+
+a1_smooth_controller_up_to_date() {
+  local bin="${ROOT}/.cache/smooth_controller/a1_smooth_controller"
+  local model="${ROOT}/.cache/smooth_controller/a1_model.txt"
+  local receipt="${ROOT}/.cache/smooth_controller/a1_smooth_controller.json"
+  [[ -x "${bin}" && -f "${model}" && -f "${receipt}" ]] || return 1
+  python3 - "${ROOT}" "${receipt}" <<'PYEOF'
+import hashlib, json, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+receipt = json.loads(Path(sys.argv[2]).read_text())
+native = root / "scripts/runtime/native"
+files = (
+    list(native.glob("*.hpp"))
+    + list(native.glob("*.cpp"))
+    + [
+        root / "galaxea_a1_runtime/kinematics/dynamics.py",
+        root / "galaxea_a1_runtime/kinematics/control_params.py",
+    ]
+)
+h = hashlib.sha256()
+for p in sorted(files):
+    h.update(str(p.relative_to(root)).encode())
+    h.update(b"\0")
+    h.update(p.read_bytes())
+    h.update(b"\0")
+sys.exit(0 if receipt.get("source_sha256") == h.hexdigest() else 1)
+PYEOF
 }
 
 start_services() {
@@ -57,9 +89,22 @@ start_services() {
   a1_start_driver "${DRIVER_CONTAINER}"
   a1_wait_valid_joint_feedback "${DRIVER_CONTAINER}" "${JOINT_STATES_TOPIC}"
 
-  a1_step "2/4 Starting isolated joint tracker"
-  a1_container_run tracker "${TRACKER_CONTAINER}" \
-    "${A1_ROS_PREFIX} && exec roslaunch /workspace/scripts/runtime/joint_tracker_staged.launch staged_command_topic:=${STAGED_TOPIC} joint_states_topic:=${JOINT_STATES_TOPIC} target_topic:=${JOINT_TARGET_TOPIC} ee_pose_topic:=${EEF_POSE_TOPIC} tracker_node:=${JOINT_TRACKER_NODE_NAME}"
+  a1_step "2/4 Starting isolated joint tracker (backend=${TRACKER_BACKEND}, profile=${SMOOTH_PROFILE})"
+  if [[ "${TRACKER_BACKEND}" == "smooth" ]]; then
+    if ! a1_smooth_controller_up_to_date; then
+      a1_info "Building 500Hz C++ smooth controller (missing or source changed)..."
+      "${ROOT}/scripts/runtime/build_smooth_controller.sh" "${SYSTEM_CONFIG_PATH}"
+    fi
+    local relative_config="${SYSTEM_CONFIG_PATH#${ROOT}/}"
+    a1_container_run tracker "${TRACKER_CONTAINER}" \
+      "${A1_ROS_PREFIX} && exec /workspace/scripts/runtime/run_smooth_tracker.sh ${STAGED_TOPIC} ${JOINT_STATES_TOPIC} ${JOINT_TARGET_TOPIC} ${EEF_TARGET_TOPIC} ${EEF_POSE_TOPIC} ${JOINT_TRACKER_NODE_NAME} ${TRACKING_MODE} /workspace/${relative_config} ${SMOOTH_PROFILE}"
+  elif [[ "${TRACKER_BACKEND}" == "vendor" ]]; then
+    a1_container_run tracker "${TRACKER_CONTAINER}" \
+      "${A1_ROS_PREFIX} && exec roslaunch /workspace/scripts/runtime/joint_tracker_staged.launch staged_command_topic:=${STAGED_TOPIC} joint_states_topic:=${JOINT_STATES_TOPIC} target_topic:=${JOINT_TARGET_TOPIC} ee_pose_topic:=${EEF_POSE_TOPIC} tracker_node:=${JOINT_TRACKER_NODE_NAME} tracking_mode:=${TRACKING_MODE}"
+  else
+    a1_fail "Unknown A1_TRACKER_BACKEND: ${TRACKER_BACKEND} (expected smooth or vendor)"
+    exit 2
+  fi
   a1_wait_topic "${TRACKER_CONTAINER}" "${EEF_POSE_TOPIC}"
 
   a1_step "3/4 Starting fail-closed relay (LOCKED)"
@@ -137,6 +182,20 @@ eef_nudge() {
       "$@"
 }
 
+smooth_bench() {
+  PYTHONPATH="${ROOT}/third_party/A1_SDK/install/lib/python3/dist-packages:${ROOT}/.cache/ros1_python_overlay:${PYTHONPATH:-}" \
+    uv run --frozen --project "${ROOT}" python "${ROOT}/scripts/runtime/smooth_bench.py" \
+      --config "${SYSTEM_CONFIG_PATH}" \
+      "$@"
+}
+
+smooth_goto() {
+  PYTHONPATH="${ROOT}/third_party/A1_SDK/install/lib/python3/dist-packages:${ROOT}/.cache/ros1_python_overlay:${PYTHONPATH:-}" \
+    uv run --frozen --project "${ROOT}" python "${ROOT}/scripts/runtime/smooth_goto.py" \
+      --config "${SYSTEM_CONFIG_PATH}" \
+      "$@"
+}
+
 case "${1:-help}" in
   start|services)
     start_services
@@ -161,22 +220,43 @@ case "${1:-help}" in
     shift
     eef_nudge "$@"
     ;;
+  goto)
+    shift
+    smooth_goto "$@"
+    ;;
+  pilot)
+    shift
+    smooth_goto --interactive --execute "$@"
+    ;;
+  build-smooth)
+    "${ROOT}/scripts/runtime/build_smooth_controller.sh" "${SYSTEM_CONFIG_PATH}"
+    ;;
+  bench)
+    shift
+    smooth_bench "$@"
+    ;;
   *)
-    a1_usage "$0 <start|services|observe-driver|stop|doctor|status|logs|eef-nudge>"
+    a1_usage "$0 <start|services|observe-driver|stop|doctor|status|logs|eef-nudge|goto|pilot|bench|build-smooth>"
     cat <<EOF
-  start     Start ROS master, A1 driver, isolated joint tracker, and locked relay
-  services  Alias for start
+  start         Start ROS master, A1 driver, isolated joint tracker, and locked relay
+  services      Alias for start
   observe-driver  Show joint feedback until interrupted
-  stop      Stop A1 joint execution runtime containers
-  doctor    Layered health check; add --require-execution after a target is staged
-  status    Containers and doctor summary
-  logs      Tail runtime logs
-  eef-nudge Interactive staged EEF-to-IK nudge tool; pass --execute to move hardware
+  stop          Stop A1 joint execution runtime containers
+  doctor        Layered health check; add --require-execution after a target is staged
+  status        Containers and doctor summary
+  logs          Tail runtime logs
+  eef-nudge     Interactive staged EEF-to-IK nudge tool; pass --execute to move hardware
+  goto          Smooth SE(3)/joint move preview (add --execute to move; supports --tcp, --waypoints)
+  pilot         Interactive live coordinate/waypoint/gripper pilot REPL
+  bench         Live mid-air smoothness benchmark across speed profiles (pass --execute)
+  build-smooth  Compile and self-test the native 500 Hz C++ smooth controller
 
 Environment:
   A1_SYSTEM_CONFIG_PATH=${SYSTEM_CONFIG_PATH}
   A1_RUNTIME_PREFIX=${PREFIX}
   A1_TRACKER_NODE=${TRACKER_NODE}
+  A1_TRACKER_BACKEND=${TRACKER_BACKEND}
+  A1_SMOOTH_PROFILE=${SMOOTH_PROFILE}
 EOF
     if [[ "${1:-help}" != "help" && "${1:-}" != "-h" && "${1:-}" != "--help" ]]; then
       a1_fail "Unknown joint-runtime command: ${1:-}"

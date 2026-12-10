@@ -1,56 +1,79 @@
 <h1 align="center">Galaxea A1 Runtime</h1>
 
 <p align="center">
-  Teleoperation, LeRobot data collection, and policy deployment for a Galaxea A1 arm.
+  500 Hz native C++17 control, teleoperation, LeRobot data collection, and policy deployment for the Galaxea A1 arm.
 </p>
 
 <p align="center">
-  <a href="https://huggingface.co/docs/lerobot/v0.6.0/en/integrate_hardware"><img alt="LeRobot 0.6" src="https://img.shields.io/badge/LeRobot-0.6-FFD21E"></a>
-  <img alt="ROS 2 Jazzy" src="https://img.shields.io/badge/ROS_2-Jazzy-22314E?logo=ros&amp;logoColor=white">
-  <img alt="ROS 1 Noetic" src="https://img.shields.io/badge/ROS_1-Noetic-22314E?logo=ros&amp;logoColor=white">
-  <img alt="LeRobotDataset v2.1 and v3.0" src="https://img.shields.io/badge/LeRobotDataset-v2.1_%7C_v3.0-0A7BBC">
+  <img alt="500 Hz Lockstep MIT" src="https://img.shields.io/badge/Control-500_Hz_C%2B%2B17_MIT-1F4E79">
+  <a href="https://huggingface.co/docs/lerobot/v0.6.0/en/integrate_hardware"><img alt="LeRobot 0.6" src="https://img.shields.io/badge/LeRobot-0.6-2C5E8A"></a>
+  <img alt="ROS 2 Jazzy" src="https://img.shields.io/badge/ROS_2-Jazzy-2E7D6B?logo=ros&amp;logoColor=white">
+  <img alt="ROS 1 Noetic" src="https://img.shields.io/badge/ROS_1-Noetic-4A5568?logo=ros&amp;logoColor=white">
   <a href="https://arxiv.org/abs/2607.08283"><img alt="arXiv 2607.08283" src="https://img.shields.io/badge/arXiv-2607.08283-B31B1B?logo=arxiv&amp;logoColor=white"></a>
 </p>
 
-![Galaxea A1 follower and modified SO-101 leader](assets/images/a1-teleoperation-setup.png)
+<p align="center">
+  <img src="assets/images/a1-teleoperation-setup.png" width="88%" alt="Galaxea A1 follower and modified SO-101 leader">
+</p>
 
-This repository is the composition root for the A1 system. It owns ROS,
-hardware access, safety, process lifecycle, and policy deployment. Reusable
-collection, evaluation, and artifact workflows and the LeRobot hardware adapters
-are kept in independent packages.
+This repository is the composition root for the Galaxea A1 platform. It owns the 500 Hz native controller, kinematics, fail-closed safety relay, ROS boundaries, data collection, GraspGenX picking, and VLA policy deployment.
 
-## Capabilities
+- **500 Hz native C++17 control**: Replaces the closed-source vendor tracker by default behind the same fail-closed command relay.
+- **Teleoperation and LeRobot recording**: Pair the A1 with a modified SO-101 leader and record synchronized cameras directly to LeRobotDataset v3.0.
+- **Policy and grasp deployment**: Run LingBot, OpenPI pi0.5, and fluid GraspGenX pick-and-place through unified streaming and timed-chunk interfaces.
+- **Live observability**: Monitor cameras, URDF joint feedback, diagnostics, and logs in Teleop Viser or Foxglove.
 
-- Teleoperate the A1 with a modified six-axis SO-101 leader and continuous
-  gripper control.
-- Record joint, EEF, action and gripper values alongside synchronized camera pairs
-  directly as an atomically committed LeRobotDataset v3.0 dataset.
-- Derive Joint or EEF LeRobotDataset v2.1 outputs, or an EEF v3.0 output,
-  directly from the canonical dataset.
-- Deploy LingBot EEF and OpenPI pi0.5 EEF policies through isolated trackers
-  and a fail-closed command relay.
-- Operate collection, dataset inspection/export, evaluation, resets, cameras,
-  and tracked batch plans from a compact shadcn/ui control panel.
-- Inspect cameras, named joint/gripper signals, diagnostics, ROS logs, TF, and
-  the configured URDF through Teleop Viser or the read-only Foxglove workspace.
+---
 
-## Supported baseline
+## 500 Hz Control vs. Official Vendor Controller
 
-| Component | Baseline |
-| --- | --- |
-| Host application | Python 3.12 |
-| OpenPI backend | Python 3.11, isolated from the main environment |
-| Robot framework | LeRobot 0.6 |
-| Vendor control boundary | ROS 1 Noetic in an Ubuntu 20.04 container |
-| Observation / operator services | ROS 2 Jazzy, with a one-way Jazzy/ROS 1 state bridge |
-| Camera runtime | ROS 2 Jazzy / official RealSense driver in an Ubuntu 24.04 container |
-| Canonical recording | LeRobotDataset v3.0 |
-| Training derivatives | Joint v2.1, EEF v2.1, or EEF v3.0 |
+The default runtime replaces `mobiman/jointTracker_demo_node` with a modular C++17 controller locked 1:1 to `/hdas/feedback_arm`. Set `A1_TRACKER_BACKEND=vendor` to fall back to the official tracker at any time.
 
-Hardware, safety, camera, collection, and deployment behavior comes from
-strict tracked configuration, not per-run flags.
+- **Faster, tighter tracking**: Lockstep 500 Hz MIT control and event-driven relay forwarding eliminate rate bottlenecks and corner lag.
+- **Online payload compensation**: Recursive Newton-Euler inverse dynamics, calibrated friction, and a bounded disturbance observer cancel gravity droop and unmodeled load sag during lifts.
+- **Continuous motion and far-reach IK**: G2 corner blending, TOPP path timing, and position-priority IK let multi-waypoint tasks run without stop-and-go pauses or workspace stalls.
+- **Quiet contact and stable VLA streaming**: High-damping contact gains eliminate wrist whine, a passive third-order stream tracker rejects noisy policy micro-deltas, and timed action chunks splice with C2 continuity.
+- **Sub-second GraspGenX planning**: In-process analytical IK and cached arm collision geometry replace slow Docker TRAC-IK round trips.
 
-## Quick start
+| Benchmark | Official Vendor | 500 Hz C++ Controller |
+| --- | --- | --- |
+| Fast 4-corner box | 0.18 m/s peak, 19.8 mm error | **0.41 m/s peak, 1.3 mm error** |
+| Far reach at 0.58 m | 11.5 mm error | **2.3 mm error** |
+| Fine micro-tracking RMS | 2.7 mm | **1.0 mm** |
+| 20-cycle large sweep | 81.9 s, 10.5 mm far error | **55.9 s, 1.8 mm far error** |
+| Heavy water bottle lift sag | -7.0 mm constant | **-5.5 mm adapting to -2.8 mm** |
+
+### Fast Motion, Far Reach, and Fine Tracking
+
+<p align="center">
+  <img src="docs/assets/a1_control/fig1_vendor_vs_smooth_ab.png" width="100%" alt="Official vendor controller vs 500 Hz C++ controller across fast box, far reach, and fine micro-tracking">
+</p>
+
+<p align="center">
+  <img src="docs/assets/a1_control/ab_side_by_side.gif" width="88%" alt="Side-by-side real-robot comparison of the official vendor controller and the 500 Hz C++ controller">
+</p>
+
+### Long-Horizon Repeatability and Payload Adaptation
+
+<p align="center">
+  <img src="docs/assets/a1_control/fig2_repeatability_and_payload.png" width="100%" alt="20-cycle repeatability and heavy water bottle payload sag comparison">
+</p>
+
+<p align="center">
+  <img src="docs/assets/a1_control/water_bottle_payload.gif" width="88%" alt="Side-by-side heavy water bottle lift test comparing vendor sag against online disturbance observer adaptation">
+</p>
+
+### Fluid GraspGenX Pick, Lift, and Place
+
+<p align="center">
+  <img src="docs/assets/a1_control/graspgenx_fluid_pick.gif" width="76%" alt="Continuous zero-stop GraspGenX multi-object pick, lift, and place on the Galaxea A1">
+</p>
+
+See [Control & Kinematics](docs/CONTROL_AND_KINEMATICS.md) for the controller architecture, single-source parameter export, and full benchmark breakdown.
+
+---
+
+## Quick Start
 
 ```bash
 git submodule update --init --recursive
@@ -60,60 +83,60 @@ docker compose -f docker-compose.a1-noetic.yml build a1-noetic
 just check
 ```
 
-`just check` is hardware-free. Before any command that can move the arm,
-follow the acceptance and workspace checks in the
-[Runbook](docs/RUNBOOK.md).
+Start the default 500 Hz runtime, command a move, or run the hardware benchmark:
 
-## Teleop Viser
+```bash
+scripts/runtime/a1_joint_runtime.sh services
+scripts/runtime/a1_joint_runtime.sh goto --home
+scripts/runtime/a1_joint_runtime.sh bench --profile fast
+```
 
-Build the Jazzy observation image and bridge with `just ros2-setup` on a new
-checkout, then run `just web-setup` to enable the workspace service. Sign in at
-`http://<runtime-host>:8767` on the trusted LAN. The workspace shows both camera streams,
-the A1 model driven by measured joint feedback, joint and gripper plots,
-diagnostics, and ROS 2 logs.
+Drive the arm directly from Python with safe context-managed arming:
+
+```python
+from galaxea_a1_runtime.kinematics import A1MotionClient
+
+with A1MotionClient() as arm:
+    arm.goto_xyz(0.45, 0.0, 0.32, profile="normal")
+    arm.execute_joint_chunk(timestamps_s, joint_positions)
+```
+
+`just check` runs without hardware. Before moving the arm, follow the workspace and acceptance checks in the [Runbook](docs/RUNBOOK.md).
+
+---
+
+## Teleop Viser & Collection
+
+Build the ROS 2 Jazzy observation bridge with `just ros2-setup`, enable the web workspace with `just web-setup`, and sign in at `http://<runtime-host>:8767` on the trusted LAN.
 
 ```bash
 just collect <experiment> "<exact prompt>"
 ```
 
-In the browser, use **Start collection** and fill in the config, experiment,
-and exact task prompt. CLI collection can remain open alongside the Viser **Collection** controls.
-`just collect-cli <experiment> "<exact prompt>"` enables the terminal keys.
-`just viser status` reports the viewer state. See the
-[Runbook](docs/RUNBOOK.md#persistent-observation-and-teleop-viser) for remote
-access and standalone viewing.
+Use **Start collection** in Viser or `just collect-cli <experiment> "<exact prompt>"` for terminal keys. For read-only monitoring, `just cameras start` exposes the Foxglove endpoint at `ws://<runtime-host>:8766` using the **Galaxea A1 Operations** layout.
 
-For general read-only monitoring, `just cameras start` brings up cameras and
-the Foxglove endpoint at `ws://<runtime-host>:8766`. Select the organization
-layout **Galaxea A1 Operations**. Ordinary `just stop` preserves the camera
-and observation processes. `just cameras stop` closes cameras and the
-Foxglove endpoint.
+---
 
-## Package boundaries
+## Supported Baseline & Package Boundaries
 
-| Repository | Responsibility |
+| Component | Baseline |
 | --- | --- |
-| [embodied-ops](https://github.com/pengyue-polaron/embodied-ops) | Hardware-independent workflow, versioned operator status, Foxglove layout publication, artifact, and LeRobot format mechanics |
-| [lerobot-robot-galaxea-a1](https://github.com/pengyue-polaron/lerobot-robot-galaxea-a1) | Auto-discovered LeRobot `Robot` client for the A1 Runtime |
+| Motion controller | Native 500 Hz C++17 lockstep MIT controller with `vendor` fallback |
+| Host runtime | Python 3.12 with isolated Python 3.11 OpenPI backend |
+| Robot framework | LeRobot 0.6 with LeRobotDataset v3.0 canonical recording |
+| Hardware boundary | ROS 1 Noetic control container and ROS 2 Jazzy camera and observation containers |
+
+| Package | Responsibility |
+| --- | --- |
+| [embodied-ops](https://github.com/pengyue-polaron/embodied-ops) | Hardware-independent workflows, operator status, Foxglove layouts, and dataset mechanics |
+| [lerobot-robot-galaxea-a1](https://github.com/pengyue-polaron/lerobot-robot-galaxea-a1) | Auto-discovered LeRobot `Robot` client talking over `galaxea-a1-runtime-protocol` |
 | [lerobot-teleoperator-galaxea-a1-so-leader](https://github.com/pengyue-polaron/lerobot-teleoperator-galaxea-a1-so-leader) | Auto-discovered LeRobot `Teleoperator` for the modified SO-101 leader |
 
-The Robot plugin communicates through the lightweight
-`galaxea-a1-runtime-protocol` package released from this repository. It does
-not import the Runtime package or own ROS; the Runtime owns the server, leases,
-watchdog, and Unix-socket security. The
-Teleoperator plugin owns only its serial bus and reports truthful leader units.
-
-Both plugins follow LeRobot's third-party discovery conventions. The A1 pair
-and its first-frame hold/relative mapping processor are composed by this
-Runtime: LeRobot 0.6's generic CLI selects identity processors, while this
-setup requires pair-specific degree-to-radian, relative-anchor, sign, scale,
-bias, limit, and gripper mapping.
+---
 
 ## Hardware
 
-The reference setup pairs a Galaxea A1 follower with a modified SO-101 leader.
-Collection uses an Intel RealSense D405 wrist camera and a configured AgentView
-camera.
+The reference workstation pairs a Galaxea A1 follower with a modified SO-101 leader, an Intel RealSense D405 wrist camera, and an AgentView camera.
 
 <p align="center">
   <img src="assets/images/a1-d405-wrist-camera.png" width="520" alt="Intel RealSense D405 wrist camera mounted on the Galaxea A1">
@@ -122,32 +145,34 @@ camera.
 - [D405 wrist-camera holder](assets/cad/d405_wrist_camera_holder/README.md)
 - [Modified SO-101 leader parts](assets/cad/so100_leader/README.md)
 
-## Repository map
+---
+
+## Repository Map & Documentation
 
 | Path | Purpose |
 | --- | --- |
-| `galaxea_a1_runtime/` | Runtime, hardware, collection, policy, and conversion modules |
-| `scripts/` | Thin application and lifecycle entrypoints |
-| `configs/` | System, data, backend, model, and deployment contracts |
-| `docker/` | ROS 1 control and ROS 2 camera execution environments |
-| `external/` | Pinned SDK and LeRobot plugin submodules |
-| `third_party/` | Pinned vendor snapshots; no A1-specific behavior |
-| `assets/` | Setup images and mechanical files |
-| `data/`, `outputs/`, `models/` | Ignored datasets, run results, and model weights |
-
-## Documentation
+| `scripts/runtime/native/` | Modular 500 Hz C++17 controller, dynamics, TOPP trajectories, and Cartesian planner |
+| `galaxea_a1_runtime/kinematics/` | Shared control parameters, URDF dynamics, motion utilities, and `A1MotionClient` |
+| `galaxea_a1_runtime/hardware/` | Hardware drivers and sub-millisecond `FastLmIkSolver` |
+| `galaxea_a1_runtime/apps/` | Teleop, GraspGenX, LingBot, pi0.5, camera, reset, and operator panel apps |
+| `scripts/` | Thin runtime, build, benchmark, and application entrypoints |
+| `configs/` | Tracked system, camera, grasp, pose, and deployment contracts |
+| `docker/` | ROS 1 control and ROS 2 observation and camera containers |
+| `external/`, `third_party/` | Pinned SDK and LeRobot submodules and vendor snapshots |
 
 | Document | Covers |
 | --- | --- |
+| [Control & Kinematics](docs/CONTROL_AND_KINEMATICS.md) | 500 Hz C++17 architecture, dynamics, VLA streaming, and A/B benchmarks |
 | [Runbook](docs/RUNBOOK.md) | Setup, operation, expected results, and recovery |
-| [Safety](docs/SAFETY.md) | Control paths, relay invariants, and debug constraints |
+| [Safety](docs/SAFETY.md) | Control paths, fail-closed relay invariants, and debug constraints |
 | [Architecture](docs/ARCHITECTURE.md) | Layers, ownership, data contracts, and artifact layout |
+| [GraspGenX](docs/GRASPGENX.md) | Multi-object grasp perception, fast IK planning, and execution |
 | [Model registry](models/README.md) | Model artifacts and inference backends |
+
+---
 
 ## Research
 
-The real-robot experiments in
-[TFP: Temporally Conditioned Memory-Fusion Policies for Visuomotor Learning](https://arxiv.org/abs/2607.08283)
-used this Galaxea A1 platform.
+The real-robot experiments in [TFP: Temporally Conditioned Memory-Fusion Policies for Visuomotor Learning](https://arxiv.org/abs/2607.08283) used this Galaxea A1 platform.
 
 Yushen Liang, Yue Peng, Baosheng Jin, et al. · SemRob 2026 @ RSS 2026

@@ -20,7 +20,7 @@ eef_pose = "/end_effector_pose"
 eef_target = "/a1_ee_target"
 
 [relay]
-rate_hz = 100.0
+rate_hz = 250.0
 status_rate_hz = 5.0
 enable_timeout_s = 2.0
 max_status_age_s = 1.0

@@ -95,23 +95,45 @@ class SafeArmCommandRelay:
             gripper_position_control,
             queue_size=1,
         )
+        self.forward_lock = threading.Lock()
         self.status_pub = rospy.Publisher(
             config.relay_status_topic, String, queue_size=1, latch=True
         )
-        rospy.Subscriber(config.joint_topic, JointState, self._joint_cb, queue_size=1)
         rospy.Subscriber(
-            config.input_topic, arm_control, self._command_cb, queue_size=1
+            config.joint_topic,
+            JointState,
+            self._joint_cb,
+            queue_size=1,
+            tcp_nodelay=True,
+        )
+        rospy.Subscriber(
+            config.input_topic,
+            arm_control,
+            self._command_cb,
+            queue_size=1,
+            tcp_nodelay=True,
         )
         rospy.Subscriber(
             config.gripper_input_topic,
             gripper_position_control,
             self._gripper_command_cb,
             queue_size=1,
+            tcp_nodelay=True,
         )
         rospy.Subscriber(
-            config.motor_status_topic, status_stamped, self._status_cb, queue_size=1
+            config.motor_status_topic,
+            status_stamped,
+            self._status_cb,
+            queue_size=1,
+            tcp_nodelay=True,
         )
-        rospy.Subscriber(config.enable_topic, Bool, self._enable_cb, queue_size=1)
+        rospy.Subscriber(
+            config.enable_topic,
+            Bool,
+            self._enable_cb,
+            queue_size=1,
+            tcp_nodelay=True,
+        )
 
     def _enable_cb(self, msg):
         with self.lock:
@@ -159,6 +181,7 @@ class SafeArmCommandRelay:
         with self.lock:
             self.command = copy.deepcopy(msg)
             self.command_time = time.monotonic()
+        self._evaluate_and_forward(publish_arm=True)
 
     def _status_cb(self, msg):
         try:
@@ -252,11 +275,8 @@ class SafeArmCommandRelay:
         if newly_latched:
             rospy.logerr("A1 relay FAULT: %s", reason)
 
-    def run(self):
-        rate = rospy.Rate(self.config.rate)
-        status_period = 1.0 / self.config.status_rate
-        last_status_time = 0.0
-        while not rospy.is_shutdown():
+    def _evaluate_and_forward(self, *, publish_arm: bool):
+        with self.forward_lock:
             now, joints, command, gripper_command, gripper_age, inputs, fault_reason = (
                 self._snapshot()
             )
@@ -286,13 +306,20 @@ class SafeArmCommandRelay:
                         )
                         self.initial_alignment_checked = True
                         rospy.logwarn(
-                            "A1 relay ACTIVE; pass-through joint commands enabled"
+                            "A1 relay ACTIVE; event-driven pass-through joint commands enabled"
                         )
                     output = list(raw)
                 except ValueError as exc:
                     self._latch_fault(str(exc))
-                    rate.sleep()
-                    continue
+                    return (
+                        now,
+                        "FAULT",
+                        str(exc),
+                        inputs,
+                        gripper_command,
+                        gripper_age,
+                        False,
+                    )
 
                 gripper_ready = (
                     gripper_command is not None
@@ -307,14 +334,22 @@ class SafeArmCommandRelay:
                     )
                     if gripper_reason is not None:
                         self._latch_fault(gripper_reason)
-                        rate.sleep()
-                        continue
+                        return (
+                            now,
+                            "FAULT",
+                            gripper_reason,
+                            inputs,
+                            gripper_command,
+                            gripper_age,
+                            False,
+                        )
 
-                command.header.stamp = rospy.Time.now()
-                p_des = list(command.p_des)
-                p_des[: self.config.arm_joints] = output
-                command.p_des = p_des
-                self.command_pub.publish(command)
+                if publish_arm:
+                    command.header.stamp = rospy.Time.now()
+                    p_des = list(command.p_des)
+                    p_des[: self.config.arm_joints] = output
+                    command.p_des = p_des
+                    self.command_pub.publish(command)
                 if gripper_ready:
                     gripper_command.header.stamp = rospy.Time.now()
                     self.gripper_pub.publish(gripper_command)
@@ -324,11 +359,40 @@ class SafeArmCommandRelay:
                 oldest = max(inputs.joint_age, inputs.source_age, inputs.status_age)
                 if oldest > self.config.arming_timeout:
                     self._latch_fault(reason)
+                    state = "FAULT"
+
+            return (
+                now,
+                state,
+                reason or "",
+                inputs,
+                gripper_command,
+                gripper_age,
+                gripper_forwarding,
+            )
+
+    def run(self):
+        # Event-driven _command_cb forwards staged arm commands immediately (<0.3ms);
+        # this supervision loop monitors freshness, arming timeouts, gripper, and status.
+        supervise_hz = max(50.0, min(self.config.rate, 100.0))
+        rate = rospy.Rate(supervise_hz)
+        status_period = 1.0 / self.config.status_rate
+        last_status_time = 0.0
+        while not rospy.is_shutdown():
+            (
+                now,
+                state,
+                reason,
+                inputs,
+                gripper_command,
+                gripper_age,
+                gripper_forwarding,
+            ) = self._evaluate_and_forward(publish_arm=False)
 
             if now - last_status_time >= status_period:
                 self._publish_status(
                     state,
-                    reason or "",
+                    reason,
                     inputs,
                     gripper_age if gripper_command is not None else float("inf"),
                     gripper_forwarding,

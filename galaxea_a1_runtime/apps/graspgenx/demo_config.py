@@ -3,6 +3,7 @@
 from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
+import shutil
 
 from galaxea_a1_runtime.configuration.base import (
     load_toml,
@@ -24,6 +25,23 @@ class DemoConfig:
     pointcloud_port: int
     grasp_port: int
     fast_targets: tuple[str, ...]
+
+
+def _resolve_codex_executable(raw: str, root: Path) -> Path:
+    candidate = Path(raw).expanduser()
+    if candidate.is_absolute():
+        return candidate
+    if "/" in raw:
+        return (root / candidate).absolute()
+    found = shutil.which(raw)
+    if found:
+        return Path(found).resolve()
+    nvm_dir = Path.home() / ".nvm/versions/node"
+    if nvm_dir.is_dir():
+        matches = sorted(nvm_dir.glob(f"*/bin/{raw}"), reverse=True)
+        if matches:
+            return matches[0].resolve()
+    return (root / candidate).absolute()
 
 
 def load_demo_config(path: Path, *, repo_root: Path | None = None):
@@ -58,7 +76,7 @@ def load_demo_config(path: Path, *, repo_root: Path | None = None):
         path,
         root,
         pick,
-        (root / string(data, "codex_executable")).absolute(),
+        _resolve_codex_executable(string(data, "codex_executable"), root),
         floating(data, "agent_timeout_s"),
         integer(data, "pointcloud_port"),
         integer(data, "grasp_port"),
