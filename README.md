@@ -1,11 +1,11 @@
 <h1 align="center">Galaxea A1 Runtime</h1>
 
 <p align="center">
-  500 Hz native C++17 control, teleoperation, LeRobot data collection, and policy deployment for the Galaxea A1 arm.
+  Optimized control, teleoperation, LeRobot data collection, and policy deployment for the Galaxea A1 arm.
 </p>
 
 <p align="center">
-  <img alt="500 Hz Lockstep MIT" src="https://img.shields.io/badge/Control-500_Hz_C%2B%2B17_MIT-1F4E79">
+  <img alt="A1 OptControl" src="https://img.shields.io/badge/Control-A1_OptControl-0F766E">
   <a href="https://huggingface.co/docs/lerobot/v0.6.0/en/integrate_hardware"><img alt="LeRobot 0.6" src="https://img.shields.io/badge/LeRobot-0.6-2C5E8A"></a>
   <img alt="ROS 2 Jazzy" src="https://img.shields.io/badge/ROS_2-Jazzy-2E7D6B?logo=ros&amp;logoColor=white">
   <img alt="ROS 1 Noetic" src="https://img.shields.io/badge/ROS_1-Noetic-4A5568?logo=ros&amp;logoColor=white">
@@ -16,60 +16,60 @@
   <img src="assets/images/a1-teleoperation-setup.png" width="88%" alt="Galaxea A1 follower and modified SO-101 leader">
 </p>
 
-This repository is the composition root for the Galaxea A1 platform. It owns the 500 Hz native controller, kinematics, fail-closed safety relay, ROS boundaries, data collection, GraspGenX picking, and VLA policy deployment.
+This repository is the composition root for the Galaxea A1 platform. It owns **A1 OptControl**, kinematics, the fail-closed safety relay, ROS boundaries, data collection, GraspGenX picking, and VLA policy deployment.
 
-- **500 Hz native C++17 control**: Replaces the closed-source vendor tracker by default behind the same fail-closed command relay.
+- **A1 OptControl**: Native C++17 motion controller replacing the closed-source official tracker by default behind the same fail-closed command relay.
 - **Teleoperation and LeRobot recording**: Pair the A1 with a modified SO-101 leader and record synchronized cameras directly to LeRobotDataset v3.0.
-- **Policy and grasp deployment**: Run LingBot, OpenPI pi0.5, and fluid GraspGenX pick-and-place through unified streaming and timed-chunk interfaces.
+- **Policy and grasp deployment**: Run LingBot, OpenPI pi0.5, and continuous GraspGenX pick-and-place through unified streaming and timed-chunk interfaces.
 - **Live observability**: Monitor cameras, URDF joint feedback, diagnostics, and logs in Teleop Viser or Foxglove.
 
 ---
 
-## 500 Hz Control vs. Official Vendor Controller
+## A1 OptControl vs. Official Controller
 
-The default runtime replaces `mobiman/jointTracker_demo_node` with a modular C++17 controller locked 1:1 to `/hdas/feedback_arm`. Set `A1_TRACKER_BACKEND=vendor` to fall back to the official tracker at any time.
+The default runtime replaces the official `mobiman/jointTracker_demo_node` with **A1 OptControl**, a native C++17 lockstep MIT controller with calibrated dynamics and online disturbance rejection. Set `A1_TRACKER_BACKEND=vendor` to switch back to the official tracker at any time.
 
-- **Faster, tighter tracking**: Lockstep 500 Hz MIT control and event-driven relay forwarding eliminate rate bottlenecks and corner lag.
-- **Online payload compensation**: Recursive Newton-Euler inverse dynamics, calibrated friction, and a bounded disturbance observer cancel gravity droop and unmodeled load sag during lifts.
-- **Continuous motion and far-reach IK**: G2 corner blending, TOPP path timing, and position-priority IK let multi-waypoint tasks run without stop-and-go pauses or workspace stalls.
-- **Quiet contact and stable VLA streaming**: High-damping contact gains eliminate wrist whine, a passive third-order stream tracker rejects noisy policy micro-deltas, and timed action chunks splice with C2 continuity.
-- **Sub-second GraspGenX planning**: In-process analytical IK and cached arm collision geometry replace slow Docker TRAC-IK round trips.
+- **Faster and tighter tracking**: High-rate lockstep control and event-driven relay forwarding eliminate rate bottlenecks, overshoot, and corner lag.
+- **Online payload compensation**: Full inverse dynamics, calibrated friction, and a bounded disturbance observer cancel gravity droop and unmodeled load sag during lifts.
+- **Continuous motion and far-reach IK**: G2 corner blending, time-optimal path timing, and position-priority IK let multi-waypoint tasks flow without pauses or workspace stalls.
+- **Smooth tracking without vibration**: High-damping contact gains remove wrist whine, a passive stream tracker suppresses noisy policy micro-deltas, and timed action chunks splice cleanly.
+- **Fast GraspGenX planning**: In-process analytical IK and cached arm collision geometry replace slow container IK round trips.
 
-| Benchmark | Official Vendor | 500 Hz C++ Controller |
+| Benchmark | Official Controller | A1 OptControl |
 | --- | --- | --- |
 | Fast 4-corner box | 0.18 m/s peak, 19.8 mm error | **0.41 m/s peak, 1.3 mm error** |
 | Far reach at 0.58 m | 11.5 mm error | **2.3 mm error** |
 | Fine micro-tracking RMS | 2.7 mm | **1.0 mm** |
 | 20-cycle large sweep | 81.9 s, 10.5 mm far error | **55.9 s, 1.8 mm far error** |
-| Heavy water bottle lift sag | -7.0 mm constant | **-5.5 mm adapting to -2.8 mm** |
+| Heavy bottle lift sag | -7.0 mm constant | **-5.5 mm adapting to -2.8 mm** |
 
-### Fast Motion, Far Reach, and Fine Tracking
+### Fast Motion, Far Reach, and Vibration Rejection
 
 <p align="center">
-  <img src="docs/assets/a1_control/fig1_vendor_vs_smooth_ab.png" width="100%" alt="Official vendor controller vs 500 Hz C++ controller across fast box, far reach, and fine micro-tracking">
+  <img src="docs/assets/a1_control/ab_side_by_side.gif" width="84%" alt="Zoomed side-by-side comparison of Official Controller shaking and drifting vs A1 OptControl gliding smoothly">
 </p>
 
 <p align="center">
-  <img src="docs/assets/a1_control/ab_side_by_side.gif" width="88%" alt="Side-by-side real-robot comparison of the official vendor controller and the 500 Hz C++ controller">
+  <img src="docs/assets/a1_control/fig1_vendor_vs_smooth_ab.png" width="100%" alt="Official Controller vs A1 OptControl across fast box, far reach, fine path tracking, and command smoothness">
 </p>
 
-### Long-Horizon Repeatability and Payload Adaptation
+### Repeatability and Unmodeled Payload Adaptation
 
 <p align="center">
-  <img src="docs/assets/a1_control/fig2_repeatability_and_payload.png" width="100%" alt="20-cycle repeatability and heavy water bottle payload sag comparison">
+  <img src="docs/assets/a1_control/water_bottle_payload.gif" width="84%" alt="Zoomed heavy water bottle lift test showing Official Controller constant sag vs A1 OptControl online adaptation">
 </p>
 
 <p align="center">
-  <img src="docs/assets/a1_control/water_bottle_payload.gif" width="88%" alt="Side-by-side heavy water bottle lift test comparing vendor sag against online disturbance observer adaptation">
+  <img src="docs/assets/a1_control/fig2_repeatability_and_payload.png" width="100%" alt="20-cycle sweep repeatability and heavy water bottle 3x lift payload sag comparison">
 </p>
 
-### Fluid GraspGenX Pick, Lift, and Place
+### Continuous GraspGenX Pick, Lift, and Place
 
 <p align="center">
-  <img src="docs/assets/a1_control/graspgenx_fluid_pick.gif" width="76%" alt="Continuous zero-stop GraspGenX multi-object pick, lift, and place on the Galaxea A1">
+  <img src="docs/assets/a1_control/graspgenx_fluid_pick.gif" width="60%" alt="Continuous zero-stop GraspGenX multi-object pick, lift, and place with A1 OptControl">
 </p>
 
-See [Control & Kinematics](docs/CONTROL_AND_KINEMATICS.md) for the controller architecture, single-source parameter export, and full benchmark breakdown.
+See [A1 OptControl](docs/CONTROL_AND_KINEMATICS.md) for the controller architecture, single-source parameter export, and full benchmark details.
 
 ---
 
@@ -83,7 +83,7 @@ docker compose -f docker-compose.a1-noetic.yml build a1-noetic
 just check
 ```
 
-Start the default 500 Hz runtime, command a move, or run the hardware benchmark:
+Start the runtime with A1 OptControl, command a move, or run the built-in benchmark:
 
 ```bash
 scripts/runtime/a1_joint_runtime.sh services
@@ -121,7 +121,7 @@ Use **Start collection** in Viser or `just collect-cli <experiment> "<exact prom
 
 | Component | Baseline |
 | --- | --- |
-| Motion controller | Native 500 Hz C++17 lockstep MIT controller with `vendor` fallback |
+| Motion controller | A1 OptControl native C++17 controller with `vendor` fallback |
 | Host runtime | Python 3.12 with isolated Python 3.11 OpenPI backend |
 | Robot framework | LeRobot 0.6 with LeRobotDataset v3.0 canonical recording |
 | Hardware boundary | ROS 1 Noetic control container and ROS 2 Jazzy camera and observation containers |
@@ -151,7 +151,7 @@ The reference workstation pairs a Galaxea A1 follower with a modified SO-101 lea
 
 | Path | Purpose |
 | --- | --- |
-| `scripts/runtime/native/` | Modular 500 Hz C++17 controller, dynamics, TOPP trajectories, and Cartesian planner |
+| `scripts/runtime/native/` | Modular C++17 A1 OptControl dynamics, trajectories, planner, and controller node |
 | `galaxea_a1_runtime/kinematics/` | Shared control parameters, URDF dynamics, motion utilities, and `A1MotionClient` |
 | `galaxea_a1_runtime/hardware/` | Hardware drivers and sub-millisecond `FastLmIkSolver` |
 | `galaxea_a1_runtime/apps/` | Teleop, GraspGenX, LingBot, pi0.5, camera, reset, and operator panel apps |
@@ -162,7 +162,7 @@ The reference workstation pairs a Galaxea A1 follower with a modified SO-101 lea
 
 | Document | Covers |
 | --- | --- |
-| [Control & Kinematics](docs/CONTROL_AND_KINEMATICS.md) | 500 Hz C++17 architecture, dynamics, VLA streaming, and A/B benchmarks |
+| [A1 OptControl](docs/CONTROL_AND_KINEMATICS.md) | Controller architecture, dynamics, VLA streaming, and hardware A/B benchmarks |
 | [Runbook](docs/RUNBOOK.md) | Setup, operation, expected results, and recovery |
 | [Safety](docs/SAFETY.md) | Control paths, fail-closed relay invariants, and debug constraints |
 | [Architecture](docs/ARCHITECTURE.md) | Layers, ownership, data contracts, and artifact layout |

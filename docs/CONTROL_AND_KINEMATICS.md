@@ -1,6 +1,6 @@
-# 500 Hz Control and Kinematics
+# A1 OptControl
 
-`scripts/runtime/a1_joint_runtime.sh` defaults to the native C++17 smooth controller instead of the closed-source vendor `mobiman/jointTracker_demo_node`. The CAN driver, ROS 1 control topics, and fail-closed `safe_arm_command_relay.py` remain unchanged. Set `A1_TRACKER_BACKEND=vendor` to switch back to the official tracker at any time.
+`scripts/runtime/a1_joint_runtime.sh` defaults to **A1 OptControl**, a modular C++17 kinematics and control stack that replaces the closed-source official `mobiman/jointTracker_demo_node`. The CAN driver, ROS 1 control topics, and fail-closed `safe_arm_command_relay.py` remain unchanged. Set `A1_TRACKER_BACKEND=vendor` to switch back to the official tracker at any time.
 
 ## Architecture
 
@@ -10,18 +10,18 @@
 | Kinematics & dynamics | `scripts/runtime/native/a1_model.hpp` | Forward kinematics, geometric Jacobian, and recursive Newton-Euler inverse dynamics |
 | Trajectory generator | `scripts/runtime/native/a1_trajectories.hpp` | 7-segment S-curves, TOPP path timing, and C2 quintic VLA chunk blending |
 | Cartesian planner | `scripts/runtime/native/a1_planner.hpp` | G2 corner blending, far-reach position-priority IK, capsule self-collision, and table clearance |
-| 500 Hz controller node | `scripts/runtime/native/a1_controller_node.hpp` | Lockstep MIT control, disturbance observer, and passive third-order VLA stream tracker |
+| Controller node | `scripts/runtime/native/a1_controller_node.hpp` | Lockstep 500 Hz MIT control, disturbance observer, and passive third-order VLA stream tracker |
 | Command relay | `scripts/runtime/safe_arm_command_relay.py` | Event-driven command pass-through behind fail-closed lease and safety gates |
 | Python motion client | `galaxea_a1_runtime/kinematics/client.py` | Safe context-managed arming, waypoint flight, streaming, and timed joint chunk execution |
 | Fast grasp IK | `galaxea_a1_runtime/hardware/fast_ik.py` | Sub-millisecond in-process Levenberg-Marquardt IK replacing Docker TRAC-IK calls |
 
 ## Key Improvements over the Official Controller
 
-- **500 Hz lockstep execution**: The C++17 node steps 1:1 on incoming `/hdas/feedback_arm` frames and forwards through an event-driven relay, removing control-loop beat jitter and rate bottlenecks.
+- **Lockstep execution**: The native C++17 node steps 1:1 on incoming `/hdas/feedback_arm` frames at 500 Hz and forwards through an event-driven relay, removing rate bottlenecks and control-loop jitter.
 - **Calibrated inverse dynamics and disturbance observer**: Recursive Newton-Euler gravity and inertial feedforward pair with Coulomb friction, viscous damping, rotor inertia, and a bounded disturbance observer that compensates unmodeled payload sag online.
 - **Continuous multi-waypoint motion**: Waypoints are corner-blended with G2 quintic fillets and retimed with TOPP so the arm flows through pick, lift, and place sequences without stop-and-go pauses.
 - **Far-reach workspace accuracy**: Position-priority damped least squares with multi-seed transit fallback resolves targets out to extended reach without branch flips or steady-state droop.
-- **Quiet contact and passive VLA streaming**: High-damping MIT gains with capped inertia scaling prevent wrist resonance during grasps. High-frequency policy streams pass through a critically damped third-order tracker that avoids velocity-derivative noise spikes, while timed action chunks splice with C2 quintic continuity.
+- **Quiet contact and vibration-free VLA streaming**: High-damping MIT gains with capped inertia scaling prevent wrist resonance during grasps. High-frequency policy streams pass through a critically damped third-order tracker that eliminates velocity-derivative noise spikes, while timed action chunks splice with C2 continuity.
 - **Fast GraspGenX planning**: `FastLmIkSolver` and cached link-local arm clouds in `CachedArmSurface` cut grasp planning latency from multi-second container round trips to sub-second batch execution.
 
 ## Parameter Export and Auto-Rebuild
@@ -30,17 +30,17 @@
 
 ## Real-Hardware Benchmarks
 
-All tests ran on the same physical Galaxea A1 arm under identical safety gates, comparing the official vendor tracker against the default 500 Hz C++ controller.
+All tests ran on the same physical Galaxea A1 arm under identical safety gates, comparing the official controller against A1 OptControl.
 
 <p align="center">
-  <img src="assets/a1_control/fig1_vendor_vs_smooth_ab.png" width="100%" alt="Official vendor controller vs 500 Hz C++ controller across fast box, far reach, and fine micro-tracking">
+  <img src="assets/a1_control/fig1_vendor_vs_smooth_ab.png" width="100%" alt="Official Controller vs A1 OptControl across fast box, far reach, fine path tracking, and command smoothness">
 </p>
 
 <p align="center">
   <img src="assets/a1_control/fig2_repeatability_and_payload.png" width="100%" alt="20-cycle large-amplitude repeatability and heavy water bottle payload sag comparison">
 </p>
 
-| Benchmark | Official Vendor | 500 Hz C++ Controller |
+| Benchmark | Official Controller | A1 OptControl |
 | --- | --- | --- |
 | Fast 4-corner box peak speed | 0.18 m/s | 0.41 m/s |
 | Fast 4-corner endpoint error | 19.8 mm | 1.3 mm |
@@ -53,7 +53,7 @@ All tests ran on the same physical Galaxea A1 arm under identical safety gates, 
 
 ## Quick Usage
 
-Start the stack with the default 500 Hz smooth backend, move to a pose, or run the built-in benchmark:
+Start the stack with A1 OptControl, move to a pose, or run the built-in benchmark:
 
 ```bash
 scripts/runtime/a1_joint_runtime.sh services
