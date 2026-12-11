@@ -181,7 +181,7 @@ The reference workstation pairs a Galaxea A1 follower with a modified SO-101 lea
 
 | Document | Covers |
 | --- | --- |
-| [ROS-Light & Unified Architecture](docs/DEROS_ARCHITECTURE.md) | `embodied-ops` v0.12 unification, ROS boundary, ROS-free Skills/MCP, and HIL migration status |
+| [ROS-Light & Unified Architecture](docs/DEROS_ARCHITECTURE.md) | `embodied-ops` v0.13 unification, ROS boundary, ROS-free Skills/MCP, and OpenArm parity |
 | [ROS 2 Observation & Cameras](docs/ROS2.md) | ROS 2 Jazzy camera pipeline, Foxglove bridge, and observation containers |
 | [A1 OptControl](docs/CONTROL_AND_KINEMATICS.md) | Controller architecture, dynamics, VLA streaming, and hardware A/B benchmarks |
 | [Runbook](docs/RUNBOOK.md) | Setup, operation, expected results, and recovery |
