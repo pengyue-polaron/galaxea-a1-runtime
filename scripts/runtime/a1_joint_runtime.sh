@@ -28,7 +28,6 @@ SMOOTH_PROFILE="${A1_SMOOTH_PROFILE:-normal}"
 source "${ROOT}/scripts/runtime/a1_services.sh"
 ROSCORE_CONTAINER="${A1_OBSERVABILITY_ROSCORE_CONTAINER}"
 OBSERVABILITY_CONTAINER="${A1_OBSERVABILITY_TELEMETRY_CONTAINER}"
-FOXGLOVE_CONTAINER="${A1_OBSERVABILITY_FOXGLOVE_CONTAINER}"
 
 stop_runtime() {
   a1_remove_runtime_containers \
@@ -111,7 +110,7 @@ start_services() {
   a1_start_command_relay "${RELAY_CONTAINER}"
   a1_wait_topic "${RELAY_CONTAINER}" "${RELAY_STATUS_TOPIC}"
 
-  a1_step "4/4 Starting scoped Foxglove observability"
+  a1_step "4/4 Starting observability"
   a1_start_observability
 
   a1_success "Joint runtime services ready; relay remains LOCKED"
@@ -169,7 +168,7 @@ status() {
 
 logs() {
   for name in "${DRIVER_CONTAINER}" "${TRACKER_CONTAINER}" "${RELAY_CONTAINER}" \
-    "${OBSERVABILITY_CONTAINER}" "${FOXGLOVE_CONTAINER}" "${ROSCORE_CONTAINER}"; do
+    "${OBSERVABILITY_CONTAINER}" "${ROSCORE_CONTAINER}"; do
     a1_info "Logs: ${name}"
     docker logs --tail "${A1_LOG_TAIL:-120}" "${name}" 2>&1 || true
   done

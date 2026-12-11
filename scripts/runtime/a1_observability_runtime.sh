@@ -39,7 +39,6 @@ start_observability() {
 stop_all_observability() {
   a1_remove_runtime_containers \
     "${A1_OBSERVABILITY_VISER_CONTAINER}" \
-    "${A1_OBSERVABILITY_FOXGLOVE_CONTAINER}" \
     "${A1_OBSERVABILITY_NATIVE_CONTAINER}" \
     "${A1_OBSERVABILITY_BRIDGE_CONTAINER}" \
     "${A1_OBSERVABILITY_TELEMETRY_CONTAINER}"

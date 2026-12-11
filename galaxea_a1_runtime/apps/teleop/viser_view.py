@@ -78,6 +78,10 @@ class TeleopTelemetry:
         self.clock_start = monotonic()
         self.lock = Lock()
         self.frames = {}
+        self.frame_times: dict[str, deque[float]] = {
+            "front": deque(maxlen=60),
+            "wrist": deque(maxlen=60),
+        }
         self.camera_stamps = {}
         self.leader_feedback = LeaderFeedback()
         self.signals = {}
@@ -203,7 +207,7 @@ class TeleopTelemetry:
                 "workflow": workflow,
                 "control_enabled": self.control_enabled,
                 "cameras": {
-                    name: self._fresh_frame(name, now) is not None
+                    name: self._camera_state(name, now, wall_ns)
                     for name in ("front", "wrist")
                 },
                 "devices": {
@@ -271,11 +275,39 @@ class TeleopTelemetry:
             0 <= now_ns - source_ns <= self.system.cameras.max_age_s * 1e9
         )
 
+    def _camera_state(self, camera: str, now: float, now_ns: int) -> dict:
+        entry = self.frames.get(camera)
+        max_age = self.system.cameras.max_age_s
+        age_s = round(max(0.0, now - entry[0]), 3) if entry is not None else None
+        live = entry is not None and (now - entry[0]) <= max_age
+        online = self._camera_online(camera, now_ns)
+        preview_fps: float | None = None
+        if live:
+            times = self.frame_times.get(camera)
+            if times:
+                cutoff = now - 2.0
+                while times and times[0] < cutoff:
+                    times.popleft()
+                if len(times) >= 2:
+                    span = times[-1] - times[0]
+                    if span > 0.05:
+                        preview_fps = round((len(times) - 1) / span, 2)
+        return {
+            "live": live,
+            "online": online,
+            "preview_fps": preview_fps,
+            "age_s": age_s,
+        }
+
     def _image(self, camera, message) -> None:
         data = bytes(message.data)
         if data.startswith(b"\xff\xd8") and data.endswith(b"\xff\xd9"):
+            now = monotonic()
             with self.lock:
-                self.frames[camera] = (monotonic(), data)
+                self.frames[camera] = (now, data)
+                times = self.frame_times.get(camera)
+                if times is not None:
+                    times.append(now)
 
     def _joint(self, topic, names, message) -> None:
         try:

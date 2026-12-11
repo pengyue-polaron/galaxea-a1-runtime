@@ -30,7 +30,6 @@ check:
     find {{repo}}/scripts -type f -name '*.sh' -print0 | xargs -0 -r -n1 bash -n
     {{vpy}} -m ruff check {{repo}}/galaxea_a1_runtime {{repo}}/scripts
     {{vpy}} -m ruff format --check {{repo}}/galaxea_a1_runtime {{repo}}/scripts
-    {{vpy}} {{repo}}/scripts/runtime/render_foxglove_layout.py --check
 
 # List tracked operator configurations.
 configs:
@@ -128,10 +127,6 @@ camera-check *args:
 # Start, stop, inspect, or read logs from the persistent cameras.
 cameras action="start":
     scripts/apps/cameras/a1_camera_observability_runtime.sh "{{action}}"
-
-# Start the read-only Foxglove bridge without the A1 driver or relay.
-foxglove action="start":
-    scripts/runtime/a1_observability_runtime.sh foxglove "{{action}}"
 
 # Manage the Teleop Viser view without starting the A1 driver or relay.
 viser action="start":
