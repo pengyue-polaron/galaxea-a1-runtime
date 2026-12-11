@@ -2,20 +2,17 @@
 
 from __future__ import annotations
 
-import json
 import threading
 import time
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from http import HTTPStatus
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
 
 import cv2
 import numpy as np
+from embodied_ops.runtime import CameraFrame, CameraPreviewHttpServer
 
 from galaxea_a1_runtime.configuration.image import ImageRoi
 from galaxea_a1_runtime.configuration.web_preview import WebPreviewConfig
@@ -31,6 +28,7 @@ class _StreamState:
     overlay_roi: ImageRoi | None = None
     overlay_label: str = ""
     last_source_seq: int = -1
+    encoded_source_seq: int = -1
     jpeg: bytes | None = None
     encoded_seq: int = -1
     source_monotonic_s: float | None = None
@@ -39,7 +37,11 @@ class _StreamState:
 
 
 class CameraWebPreview:
-    """Serve latest frames without opening cameras or touching ROS."""
+    """Serve latest frames without opening cameras or touching ROS.
+
+    Implements ``embodied_ops.runtime.CameraReader`` and delegates HTTP/MJPEG/snapshot/healthz
+    serving to ``embodied_ops.runtime.CameraPreviewHttpServer``.
+    """
 
     def __init__(self, config: WebPreviewConfig, *, max_source_age_s: float):
         config.validate()
@@ -48,11 +50,32 @@ class CameraWebPreview:
         self.config = config
         self.max_source_age_s = max_source_age_s
         self._streams: dict[str, _StreamState] = {}
-        self._condition = threading.Condition()
+        self._lock = threading.Lock()
+        self._lifecycle_lock = threading.Lock()
         self._stop = threading.Event()
-        self._server: ThreadingHTTPServer | None = None
-        self._server_thread: threading.Thread | None = None
+        self._http: CameraPreviewHttpServer | None = None
         self._encoder_thread: threading.Thread | None = None
+
+    def camera_roles(self) -> tuple[str, ...]:
+        return tuple(self._streams.keys())
+
+    def latest_jpeg(self, role: str) -> CameraFrame | None:
+        resolved = "agent" if role == "front" else role
+        with self._lock:
+            state = self._streams.get(resolved)
+            if (
+                state is None
+                or state.jpeg is None
+                or state.source_monotonic_s is None
+                or state.encoded_source_seq < 0
+            ):
+                return None
+            return CameraFrame(
+                role=role,
+                jpeg_bytes=state.jpeg,
+                seq=state.encoded_source_seq,
+                monotonic_s=state.source_monotonic_s,
+            )
 
     def register_reader(
         self,
@@ -64,7 +87,7 @@ class CameraWebPreview:
         overlay_roi: ImageRoi | None = None,
         overlay_label: str = "",
     ) -> None:
-        if self._server is not None:
+        if self._http is not None:
             raise RuntimeError(
                 "cannot register camera streams after web preview starts"
             )
@@ -81,50 +104,137 @@ class CameraWebPreview:
     def start(self) -> None:
         if not self.config.enabled:
             return
-        if set(self._streams) != {"agent", "wrist"}:
-            raise RuntimeError(
-                "web preview requires registered 'agent' and 'wrist' readers"
+        with self._lifecycle_lock:
+            if self._http is not None:
+                raise RuntimeError("web preview is already running")
+            if self._encoder_thread is not None and self._encoder_thread.is_alive():
+                raise RuntimeError(
+                    "previous web preview encoder thread is still running"
+                )
+            if set(self._streams) != {"agent", "wrist"}:
+                raise RuntimeError(
+                    "web preview requires registered 'agent' and 'wrist' readers"
+                )
+            self._stop.clear()
+            http_server = CameraPreviewHttpServer(
+                self,
+                host=self.config.bind,
+                port=self.config.port,
+                max_age_s=self.max_source_age_s,
+                mjpeg_fps=self.config.fps,
+                role_aliases={"front": "agent"},
+                unknown_snapshot_status=int(HTTPStatus.NOT_FOUND),
+                server_version="A1CameraWeb/1",
+                health_provider=self.health,
+                extra_get_handler=self._extra_get,
+                monotonic=time.perf_counter,
             )
-        handler = self._handler_type()
-        self._server = ThreadingHTTPServer(
-            (self.config.bind, self.config.port), handler
-        )
-        self._server.daemon_threads = True
-        self._server_thread = threading.Thread(
-            target=self._server.serve_forever,
-            name="camera-web-http",
-            daemon=True,
-        )
-        self._encoder_thread = threading.Thread(
-            target=self._encode_loop,
-            name="camera-web-encoder",
-            daemon=True,
-        )
-        self._encoder_thread.start()
-        self._server_thread.start()
+            encoder_thread = threading.Thread(
+                target=self._encode_loop,
+                name="camera-web-encoder",
+                daemon=True,
+            )
+            try:
+                encoder_thread.start()
+                http_server.start()
+            except BaseException:
+                self._stop.set()
+                try:
+                    http_server.close(timeout_s=2.0)
+                finally:
+                    if encoder_thread.ident is not None:
+                        encoder_thread.join(timeout=2.0)
+                    self._http = None
+                    self._encoder_thread = (
+                        encoder_thread if encoder_thread.is_alive() else None
+                    )
+                raise
+            self._http = http_server
+            self._encoder_thread = encoder_thread
         info(f"Camera Web listening on http://{self.config.bind}:{self.config.port}")
 
     def close(self) -> None:
-        self._stop.set()
-        with self._condition:
-            self._condition.notify_all()
-        if self._server is not None:
-            self._server.shutdown()
-            self._server.server_close()
-        if self._server_thread is not None:
-            self._server_thread.join(timeout=2.0)
-        if self._encoder_thread is not None:
-            self._encoder_thread.join(timeout=2.0)
-        alive = [
-            thread.name
-            for thread in (self._server_thread, self._encoder_thread)
-            if thread is not None and thread.is_alive()
-        ]
-        self._server = None
-        self._server_thread = None
-        self._encoder_thread = None
-        if alive:
-            raise RuntimeError(f"web preview threads did not stop: {alive}")
+        with self._lifecycle_lock:
+            http_server = self._http
+            encoder_thread = self._encoder_thread
+            if http_server is None and (
+                encoder_thread is None or not encoder_thread.is_alive()
+            ):
+                return
+            self._stop.set()
+            http_err: BaseException | None = None
+            try:
+                if http_server is not None:
+                    http_server.close(timeout_s=2.0)
+            except BaseException as exc:
+                http_err = exc
+            finally:
+                if encoder_thread is not None and encoder_thread.ident is not None:
+                    encoder_thread.join(timeout=2.0)
+                enc_alive = encoder_thread is not None and encoder_thread.is_alive()
+                if http_err is None:
+                    self._http = None
+                if not enc_alive:
+                    self._encoder_thread = None
+            if http_err is not None:
+                raise http_err
+            if enc_alive and encoder_thread is not None:
+                raise RuntimeError(
+                    f"web preview threads did not stop: {[encoder_thread.name]}"
+                )
+
+    def health(self) -> dict[str, Any]:
+        now = time.perf_counter()
+        streams: dict[str, Any] = {}
+        with self._lock:
+            for name, state in self._streams.items():
+                age = (
+                    None
+                    if state.source_monotonic_s is None
+                    else max(0.0, now - state.source_monotonic_s)
+                )
+                times = list(state.encode_times)
+                fps = 0.0
+                if len(times) >= 2 and times[-1] > times[0]:
+                    fps = (len(times) - 1) / (times[-1] - times[0])
+                streams[name] = {
+                    "source": state.source,
+                    "ready": state.jpeg is not None,
+                    "fresh": age is not None and age <= self.max_source_age_s,
+                    "age_s": None if age is None else round(age, 3),
+                    "preview_fps": round(fps, 2),
+                    "source_seq": state.last_source_seq,
+                    "error": state.last_error,
+                    "overlay_roi_xywh": (
+                        None
+                        if state.overlay_roi is None
+                        else list(state.overlay_roi.xywh)
+                    ),
+                }
+        ok = all(
+            item["ready"] and item["fresh"] and item["error"] is None
+            for item in streams.values()
+        )
+        return {"ok": ok, "streams": streams}
+
+    def _extra_get(
+        self, path: str, _query: dict[str, list[str]]
+    ) -> tuple[int, str, bytes, dict[str, str]] | None:
+        if path == "/":
+            return (
+                int(HTTPStatus.OK),
+                "text/html; charset=utf-8",
+                _DASHBOARD_HTML.encode(),
+                {
+                    "X-Content-Type-Options": "nosniff",
+                    "X-Frame-Options": "DENY",
+                    "Content-Security-Policy": (
+                        "default-src 'self'; img-src 'self'; "
+                        "script-src 'unsafe-inline'; style-src 'unsafe-inline'"
+                    ),
+                },
+            )
+        return None
 
     def _encode_loop(self) -> None:
         interval = 1.0 / self.config.fps
@@ -173,157 +283,31 @@ class CameraWebPreview:
                     (name, sample.seq, sample.monotonic_s, encoded.tobytes(), now)
                 )
             if updates:
-                with self._condition:
+                with self._lock:
                     for name, source_seq, source_time, jpeg, now in updates:
                         state = self._streams[name]
                         state.last_source_seq = source_seq
+                        state.encoded_source_seq = source_seq
                         state.source_monotonic_s = source_time
                         state.jpeg = jpeg
                         state.encoded_seq += 1
                         state.encode_times.append(now)
                         state.last_error = None
-                    self._condition.notify_all()
+                if self._http is not None:
+                    self._http.notify_frame()
             remaining = interval - (time.perf_counter() - started)
             self._stop.wait(max(0.001, remaining))
 
     def _set_stream_error(
         self, name: str, error: BaseException, *, source_seq: int | None = None
     ) -> None:
-        with self._condition:
+        with self._lock:
             state = self._streams[name]
             if source_seq is not None:
                 state.last_source_seq = source_seq
             state.last_error = f"{type(error).__name__}: {error}"
-            self._condition.notify_all()
-
-    def _handler_type(self) -> type[BaseHTTPRequestHandler]:
-        preview = self
-
-        class Handler(BaseHTTPRequestHandler):
-            server_version = "A1CameraWeb/1"
-
-            def do_GET(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler API
-                path = urlsplit(self.path).path
-                if path == "/":
-                    preview._send_dashboard(self)
-                elif path == "/healthz":
-                    preview._send_health(self)
-                elif path in {"/agent.mjpg", "/wrist.mjpg"}:
-                    preview._send_mjpeg(self, path[1:].split(".", 1)[0])
-                elif path in {"/snapshot/agent.jpg", "/snapshot/wrist.jpg"}:
-                    preview._send_snapshot(self, Path(path).stem)
-                else:
-                    self.send_error(HTTPStatus.NOT_FOUND)
-
-            def log_message(self, _format: str, *_args: Any) -> None:
-                return
-
-        return Handler
-
-    def _send_dashboard(self, handler: BaseHTTPRequestHandler) -> None:
-        body = _DASHBOARD_HTML.encode()
-        handler.send_response(HTTPStatus.OK)
-        handler.send_header("Content-Type", "text/html; charset=utf-8")
-        handler.send_header("Content-Length", str(len(body)))
-        handler.send_header("Cache-Control", "no-store")
-        handler.send_header("X-Content-Type-Options", "nosniff")
-        handler.send_header("X-Frame-Options", "DENY")
-        handler.send_header(
-            "Content-Security-Policy",
-            "default-src 'self'; img-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'",
-        )
-        handler.end_headers()
-        handler.wfile.write(body)
-
-    def _send_health(self, handler: BaseHTTPRequestHandler) -> None:
-        now = time.perf_counter()
-        streams: dict[str, Any] = {}
-        with self._condition:
-            for name, state in self._streams.items():
-                age = (
-                    None
-                    if state.source_monotonic_s is None
-                    else max(0.0, now - state.source_monotonic_s)
-                )
-                times = list(state.encode_times)
-                fps = 0.0
-                if len(times) >= 2 and times[-1] > times[0]:
-                    fps = (len(times) - 1) / (times[-1] - times[0])
-                streams[name] = {
-                    "source": state.source,
-                    "ready": state.jpeg is not None,
-                    "fresh": age is not None and age <= self.max_source_age_s,
-                    "age_s": None if age is None else round(age, 3),
-                    "preview_fps": round(fps, 2),
-                    "source_seq": state.last_source_seq,
-                    "error": state.last_error,
-                    "overlay_roi_xywh": (
-                        None
-                        if state.overlay_roi is None
-                        else list(state.overlay_roi.xywh)
-                    ),
-                }
-        ok = all(
-            item["ready"] and item["fresh"] and item["error"] is None
-            for item in streams.values()
-        )
-        body = json.dumps({"ok": ok, "streams": streams}).encode()
-        handler.send_response(HTTPStatus.OK if ok else HTTPStatus.SERVICE_UNAVAILABLE)
-        handler.send_header("Content-Type", "application/json")
-        handler.send_header("Content-Length", str(len(body)))
-        handler.send_header("Cache-Control", "no-store")
-        handler.end_headers()
-        handler.wfile.write(body)
-
-    def _send_snapshot(self, handler: BaseHTTPRequestHandler, name: str) -> None:
-        with self._condition:
-            state = self._streams.get(name)
-            jpeg = None if state is None else state.jpeg
-        if jpeg is None:
-            handler.send_error(HTTPStatus.SERVICE_UNAVAILABLE, "camera frame not ready")
-            return
-        handler.send_response(HTTPStatus.OK)
-        handler.send_header("Content-Type", "image/jpeg")
-        handler.send_header("Content-Length", str(len(jpeg)))
-        handler.send_header("Cache-Control", "no-store")
-        handler.end_headers()
-        handler.wfile.write(jpeg)
-
-    def _send_mjpeg(self, handler: BaseHTTPRequestHandler, name: str) -> None:
-        handler.send_response(HTTPStatus.OK)
-        handler.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
-        handler.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
-        handler.send_header("Pragma", "no-cache")
-        handler.end_headers()
-        last_seq = -1
-        try:
-            while not self._stop.is_set():
-                with self._condition:
-                    state = self._streams[name]
-                    self._condition.wait_for(
-                        lambda state=state, last_seq=last_seq: (
-                            self._stop.is_set()
-                            or (
-                                state.jpeg is not None and state.encoded_seq != last_seq
-                            )
-                        ),
-                        timeout=2.0,
-                    )
-                    if (
-                        self._stop.is_set()
-                        or state.jpeg is None
-                        or state.encoded_seq == last_seq
-                    ):
-                        continue
-                    jpeg = state.jpeg
-                    last_seq = state.encoded_seq
-                handler.wfile.write(b"--frame\r\nContent-Type: image/jpeg\r\n")
-                handler.wfile.write(f"Content-Length: {len(jpeg)}\r\n\r\n".encode())
-                handler.wfile.write(jpeg)
-                handler.wfile.write(b"\r\n")
-                handler.wfile.flush()
-        except (BrokenPipeError, ConnectionResetError, TimeoutError):
-            return
+        if self._http is not None:
+            self._http.notify_frame()
 
 
 def color_from_frameset(value: Any) -> np.ndarray:

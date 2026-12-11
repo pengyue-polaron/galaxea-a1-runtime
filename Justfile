@@ -315,9 +315,9 @@ grasp-reset:
 
 # ── Unified Skills & MCP (ROS-free, shared embodied-ops contract) ────────────
 
-# Run the unified ROS-free HTTP Skill Server (`dryrun` or `real`).
-skill-server backend="dryrun" host="127.0.0.1" port="8780":
-    {{vpy}} -c "from galaxea_a1_runtime.apps.skills import serve_a1_skill_server; raise SystemExit(serve_a1_skill_server(backend='{{backend}}', host='{{host}}', port=int('{{port}}')))"
+# Run the unified ROS-free HTTP Skill Server (`dryrun` or `real`; pass flags like `--port 8780 --camera-preview-url http://127.0.0.1:8088`).
+skill-server backend="dryrun" *args:
+    {{vpy}} -m galaxea_a1_runtime.apps.skills.service --backend "{{backend}}" {{args}}
 
 # Run the unified ROS-free MCP stdio bridge (in-process or forwarding to skill-url).
 skill-mcp *args:

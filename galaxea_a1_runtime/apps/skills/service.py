@@ -7,20 +7,19 @@ Galaxea A1 through the exact same HTTP and MCP contracts with zero ROS imports.
 
 from __future__ import annotations
 
+import argparse
 import base64
-import json
 import math
 import signal
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
-from embodied_ops.runtime import CameraReader
+from embodied_ops.runtime import CameraFrame, CameraReader
 from embodied_ops.skills import (
     CancellationToken,
     RouteBinding,
-    SkillBusyError,
-    SkillClosedError,
     SkillExecutionGate,
     SkillHttpServer,
     SkillRegistry,
@@ -43,6 +42,26 @@ DEFAULT_A1_SKILL_HOST = "127.0.0.1"
 DEFAULT_A1_SKILL_PORT = 8780
 
 
+class _FreshCameraReader:
+    """Enforces A1's configured ``max_age_s`` freshness bound on any ``CameraReader``."""
+
+    def __init__(self, inner: CameraReader, *, max_age_s: float) -> None:
+        self._inner = inner
+        self._max_age_s = float(max_age_s)
+
+    def camera_roles(self) -> tuple[str, ...]:
+        return self._inner.camera_roles()
+
+    def latest_jpeg(self, role: str) -> CameraFrame | None:
+        frame = self._inner.latest_jpeg(role)
+        if frame is None:
+            return None
+        age = time.monotonic() - float(frame.monotonic_s)
+        if age < 0.0 or age > self._max_age_s:
+            return None
+        return frame
+
+
 class A1SkillService:
     """Thread-safe guarded manipulation skill executor for Galaxea A1."""
 
@@ -51,11 +70,13 @@ class A1SkillService:
         backend: A1Backend,
         *,
         camera_reader: CameraReader | None = None,
+        owned_camera_service: Any | None = None,
         ready_pose_rad: tuple[float, ...] = DEFAULT_READY_POSE_RAD,
         park_pose_rad: tuple[float, ...] = DEFAULT_PARK_POSE_RAD,
     ) -> None:
         self.backend = backend
         self.camera_reader = camera_reader
+        self._owned_camera_service = owned_camera_service
         self.ready_pose_rad = ready_pose_rad
         self.park_pose_rad = park_pose_rad
         self.gate = SkillExecutionGate()
@@ -65,7 +86,20 @@ class A1SkillService:
     def close(self) -> None:
         self.gate.begin_close("service_close")
         self.gate.wait_until_idle(timeout_s=5.0)
-        self.backend.close()
+        backend_err: BaseException | None = None
+        try:
+            self.backend.close()
+        except BaseException as exc:
+            backend_err = exc
+        cam_closed = True
+        if self._owned_camera_service is not None:
+            cam_closed = bool(self._owned_camera_service.close())
+        if backend_err is not None:
+            raise backend_err
+        if not cam_closed:
+            raise RuntimeError(
+                "DirectCameraService worker threads did not stop cleanly"
+            )
 
     def stop(self, reason: str = "stop_requested") -> dict[str, Any]:
         outcome = self.gate.cancel_active(reason)
@@ -167,18 +201,7 @@ class A1SkillService:
         *,
         token: CancellationToken | None = None,
     ) -> dict[str, Any]:
-        if token is not None:
-            if token.is_cancelled:
-                return {"ok": False, "action": action_name, "reason": "CANCELLED"}
-            return fn(token)
-        try:
-            lease = self.gate.admit(action_name)
-        except SkillBusyError as exc:
-            return {"ok": False, "reason": "BUSY", "detail": str(exc)}
-        except SkillClosedError as exc:
-            return {"ok": False, "reason": "CLOSED", "detail": str(exc)}
-        with lease:
-            return fn(lease.token)
+        return self.gate.run_exclusive(action_name, fn, token=token)
 
     def move_eef(
         self, params: dict[str, Any], *, token: CancellationToken | None = None
@@ -457,9 +480,29 @@ def build_a1_skill_service(
     *,
     system_config: SystemConfig | Path = SYSTEM_CONFIG,
     camera_reader: CameraReader | None = None,
+    camera_preview_url: str | None = None,
+    direct_cameras: bool = False,
     endpoint: str | None = None,
 ) -> A1SkillService:
-    """Construct ``A1SkillService`` for ``dryrun`` or ``real`` without importing ROS."""
+    """Construct ``A1SkillService`` for ``dryrun`` or ``real`` without importing ROS.
+
+    Camera observation precedence:
+    1. Explicit ``camera_reader`` if provided.
+    2. ``direct_cameras=True`` -> starts opt-in ROS-free ``DirectCameraService``
+       (exclusive device owner; do not combine with the ROS 2 camera container).
+    3. ``camera_preview_url`` (or live ``real`` backend default from
+       ``system.web_preview``, typically ``http://127.0.0.1:8088``, when neither
+       ``camera_reader`` nor ``direct_cameras`` is set) -> read-only
+       ``HttpCameraReader`` wrapped with ``system.cameras.max_age_s`` freshness
+       checks, without opening camera devices.
+    """
+    if camera_reader is not None and (direct_cameras or camera_preview_url):
+        raise ValueError(
+            "Provide at most one of camera_reader, camera_preview_url, or direct_cameras"
+        )
+    if direct_cameras and camera_preview_url:
+        raise ValueError("Cannot enable both direct_cameras and camera_preview_url")
+
     system = (
         system_config
         if isinstance(system_config, SystemConfig)
@@ -473,7 +516,38 @@ def build_a1_skill_service(
         raise ValueError(
             f"Unknown backend {backend_name!r}; expected 'dryrun' or 'real'"
         )
-    return A1SkillService(backend, camera_reader=camera_reader)
+
+    owned_cam = None
+    resolved_reader = camera_reader
+    try:
+        if resolved_reader is None and direct_cameras:
+            from galaxea_a1_runtime.hardware.direct_cameras import DirectCameraService
+
+            owned_cam = DirectCameraService(system)
+            owned_cam.start()
+            resolved_reader = owned_cam
+        elif resolved_reader is None and (camera_preview_url or backend_name == "real"):
+            from galaxea_a1_runtime.hardware.direct_cameras import (
+                default_a1_camera_preview_url,
+                make_a1_http_camera_reader,
+            )
+
+            preview_url = camera_preview_url or default_a1_camera_preview_url(system)
+            resolved_reader = _FreshCameraReader(
+                make_a1_http_camera_reader(preview_url),
+                max_age_s=float(system.cameras.max_age_s),
+            )
+    except BaseException:
+        backend.close()
+        if owned_cam is not None:
+            owned_cam.close()
+        raise
+
+    return A1SkillService(
+        backend,
+        camera_reader=resolved_reader,
+        owned_camera_service=owned_cam,
+    )
 
 
 def create_a1_skill_http_server(
@@ -505,22 +579,6 @@ def create_a1_skill_http_server(
         RouteBinding("POST", "/api/skill/stop", "stop"),
     )
 
-    def _custom_get(path: str, _qs: dict[str, list[str]], _body: bytes | None):
-        if path.startswith("/api/camera/") and path.endswith(".jpg"):
-            role = path[len("/api/camera/") : -len(".jpg")]
-            frame = (
-                service.camera_reader.latest_jpeg(role)
-                if service.camera_reader is not None
-                else None
-            )
-            if frame is None:
-                err = json.dumps({"ok": False, "error": f"No frame for {role}"}).encode(
-                    "utf-8"
-                )
-                return (404, "application/json; charset=utf-8", err)
-            return (200, "image/jpeg", frame.jpeg_bytes)
-        return None
-
     def _health() -> dict[str, Any]:
         snap = service.backend.snapshot()
         return {
@@ -536,8 +594,8 @@ def create_a1_skill_http_server(
         host=host,
         port=port,
         routes=routes,
-        custom_get_handler=_custom_get,
         health_provider=_health,
+        camera_reader=lambda: service.camera_reader,
     )
 
 
@@ -547,28 +605,75 @@ def serve_a1_skill_server(
     host: str = DEFAULT_A1_SKILL_HOST,
     port: int = DEFAULT_A1_SKILL_PORT,
     system_config: Path = SYSTEM_CONFIG,
+    camera_preview_url: str | None = None,
+    direct_cameras: bool = False,
 ) -> int:
-    service = build_a1_skill_service(backend, system_config=system_config)
-    server = create_a1_skill_http_server(service, host=host, port=port)
-    print(
-        f"[PASS] Galaxea A1 Skill Server ready (backend={backend}) -> http://{host}:{port}",
-        flush=True,
+    service = build_a1_skill_service(
+        backend,
+        system_config=system_config,
+        camera_preview_url=camera_preview_url,
+        direct_cameras=direct_cameras,
     )
-
-    def _on_term(_signum: int, _frame: Any) -> None:
-        service.stop("sigterm")
-        server.request_stop()
-
+    server: SkillHttpServer | None = None
     prev_term = signal.getsignal(signal.SIGTERM)
-    if threading.current_thread() is threading.main_thread():
-        signal.signal(signal.SIGTERM, _on_term)
+    installed_sigterm = False
     try:
+        server = create_a1_skill_http_server(service, host=host, port=port)
+        print(
+            f"[PASS] Galaxea A1 Skill Server ready (backend={backend}) -> http://{host}:{port}",
+            flush=True,
+        )
+
+        def _on_term(_signum: int, _frame: Any) -> None:
+            service.stop("sigterm")
+            if server is not None:
+                server.request_stop()
+
+        if threading.current_thread() is threading.main_thread():
+            signal.signal(signal.SIGTERM, _on_term)
+            installed_sigterm = True
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
-        if threading.current_thread() is threading.main_thread():
+        if installed_sigterm:
             signal.signal(signal.SIGTERM, prev_term)
-        server.close(timeout_s=5.0)
-        service.close()
+        try:
+            if server is not None:
+                server.close(timeout_s=5.0)
+        finally:
+            service.close()
     return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Galaxea A1 unified HTTP Skill Server (ROS-free)"
+    )
+    parser.add_argument("--backend", default="dryrun", choices=("dryrun", "real"))
+    parser.add_argument("--host", default=DEFAULT_A1_SKILL_HOST)
+    parser.add_argument("--port", type=int, default=DEFAULT_A1_SKILL_PORT)
+    parser.add_argument("--system-config", type=Path, default=SYSTEM_CONFIG)
+    parser.add_argument(
+        "--camera-preview-url",
+        default=None,
+        help="Read-only HTTP camera preview URL (default for real: system.web_preview, e.g. http://127.0.0.1:8088)",
+    )
+    parser.add_argument(
+        "--direct-cameras",
+        action="store_true",
+        help="Opt-in ROS-free DirectCameraService (do not run with ROS 2 cameras)",
+    )
+    args = parser.parse_args(argv)
+    return serve_a1_skill_server(
+        backend=args.backend,
+        host=args.host,
+        port=args.port,
+        system_config=args.system_config,
+        camera_preview_url=args.camera_preview_url,
+        direct_cameras=args.direct_cameras,
+    )
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -7,7 +7,12 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-from embodied_ops.runtime import ArmSpec, RobotSnapshot, StateReader
+from embodied_ops.runtime import (
+    ArmSpec,
+    RobotSnapshot,
+    StateReader,
+    validate_finite_vector,
+)
 from embodied_ops.skills import CancellationToken
 
 from galaxea_a1_runtime.configuration.system import SystemConfig
@@ -58,11 +63,7 @@ def wxyz_to_xyzw(quat_wxyz: Sequence[float]) -> tuple[float, float, float, float
 
 def validate_joint_limits(q_rad: Sequence[float], spec: ArmSpec) -> tuple[float, ...]:
     """Reject non-finite, wrong-length, or out-of-range joint targets without silent clamping."""
-    if len(q_rad) != spec.dof:
-        raise ValueError(f"expected {spec.dof} joints, got {len(q_rad)}")
-    values = tuple(float(v) for v in q_rad)
-    if not all(math.isfinite(v) for v in values):
-        raise ValueError("joint target contains non-finite values")
+    values = validate_finite_vector(q_rad, expected_len=spec.dof, label="joint target")
     assert spec.lower_limits_rad is not None and spec.upper_limits_rad is not None
     for idx, (val, lo, hi) in enumerate(
         zip(values, spec.lower_limits_rad, spec.upper_limits_rad, strict=True)

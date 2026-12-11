@@ -1,23 +1,58 @@
-"""ROS-free direct camera service implementing ``embodied_ops.runtime.CameraReader``.
+"""ROS-free direct camera service and read-only HTTP camera reader for Galaxea A1.
 
-Wraps A1's existing ``hardware/cameras.py`` (RealSense + V4L2/OpenCV) with one
-exclusive capture owner per camera role so skills, web previews, and direct
-recording do not require the ROS 2 camera container or ROS 1-to-ROS 2 bridge.
+Provides two ``embodied_ops.runtime.CameraReader`` implementations:
+
+- :func:`make_a1_http_camera_reader`: connects read-only to the live
+  ``CameraWebPreview`` HTTP server (mapping ``front`` -> ``agent``) without
+  opening hardware camera devices, safe to use alongside the ROS 2 camera owner.
+- :class:`DirectCameraService`: opt-in single-owner ROS-free capture service
+  wrapping ``hardware/cameras.py`` (RealSense + V4L2/OpenCV). Use only when no
+  other camera container owns the physical USB/RealSense devices.
 """
 
 from __future__ import annotations
 
-import json
 import threading
 import time
 from collections.abc import Callable, Mapping
-from http import HTTPStatus
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
-from embodied_ops.runtime import CameraFrame
+from embodied_ops.runtime import (
+    CameraFrame,
+    CameraPreviewHttpServer,
+    HttpCameraReader,
+)
 
 from galaxea_a1_runtime.configuration.system import SystemConfig
+
+DEFAULT_A1_CAMERA_PREVIEW_URL = "http://127.0.0.1:8088"
+
+
+def default_a1_camera_preview_url(system: SystemConfig) -> str:
+    """Derive the local camera preview HTTP URL from ``system.web_preview``."""
+    preview = getattr(system, "web_preview", None)
+    if preview is None:
+        return DEFAULT_A1_CAMERA_PREVIEW_URL
+    bind = str(getattr(preview, "bind", "127.0.0.1") or "127.0.0.1")
+    host = "127.0.0.1" if bind in ("0.0.0.0", "::", "") else bind
+    port = int(getattr(preview, "port", 8088))
+    return f"http://{host}:{port}"
+
+
+def make_a1_http_camera_reader(
+    preview_url: str = DEFAULT_A1_CAMERA_PREVIEW_URL,
+    *,
+    timeout_s: float = 1.0,
+    allow_missing_age_header: bool = False,
+) -> HttpCameraReader:
+    """Create a read-only ``CameraReader`` targeting A1's live preview HTTP server."""
+    return HttpCameraReader(
+        preview_url,
+        roles=("front", "agent", "wrist"),
+        role_aliases={"front": "agent"},
+        timeout_s=timeout_s,
+        allow_missing_age_header=allow_missing_age_header,
+    )
 
 
 def _bgr_to_jpeg(frame_bgr: Any, *, quality: int = 80) -> bytes:
@@ -32,7 +67,7 @@ def _bgr_to_jpeg(frame_bgr: Any, *, quality: int = 80) -> bytes:
 
 
 class DirectCameraService:
-    """Single-owner ROS-free background camera reader implementing ``CameraReader``."""
+    """Opt-in single-owner ROS-free background camera reader implementing ``CameraReader``."""
 
     def __init__(
         self,
@@ -80,6 +115,27 @@ class DirectCameraService:
             enable_depth=use_depth,
         )
 
+    def _close_cameras_locked(
+        self,
+        cameras: dict[str, Any],
+        *,
+        skip_roles: set[str] | frozenset[str] = frozenset(),
+    ) -> list[str]:
+        """Close non-skipped camera handles; retain any handle whose ``close()`` raises."""
+        failed: list[str] = []
+        for role, cam in list(cameras.items()):
+            if role in skip_roles:
+                continue
+            close_fn = getattr(cam, "close", None)
+            if callable(close_fn):
+                try:
+                    close_fn()
+                except Exception:  # noqa: BLE001
+                    failed.append(role)
+                    continue
+            cameras.pop(role, None)
+        return failed
+
     def start(self) -> None:
         """Open each configured camera once (atomic rollback on partial failure)."""
         with self._lifecycle_lock:
@@ -89,6 +145,13 @@ class DirectCameraService:
                     f"DirectCameraService already has active workers: {alive_workers}"
                 )
             self._threads.clear()
+            if self._cameras:
+                # Finish releasing any retained devices from a prior timed-out close/rollback.
+                failed_release = self._close_cameras_locked(self._cameras)
+                if failed_release:
+                    raise RuntimeError(
+                        f"DirectCameraService failed to release retained cameras: {failed_release}"
+                    )
             self._stop_event = threading.Event()
             opener = self._camera_opener or self._default_open
 
@@ -98,26 +161,35 @@ class DirectCameraService:
                     self._seq.setdefault(role, 0)
                     opened[role] = opener(role, cfg)
             except BaseException:
-                for cam in opened.values():
-                    close_fn = getattr(cam, "close", None)
-                    if callable(close_fn):
-                        try:
-                            close_fn()
-                        except Exception:  # noqa: BLE001
-                            pass
+                self._close_cameras_locked(opened)
+                self._cameras = opened
                 raise
 
             self._cameras = opened
             stop_ev = self._stop_event
-            for role, cam in opened.items():
-                t = threading.Thread(
-                    target=self._capture_loop,
-                    args=(role, cam, stop_ev),
-                    name=f"a1-direct-cam-{role}",
-                    daemon=True,
-                )
-                self._threads[role] = t
-                t.start()
+            started_threads: dict[str, threading.Thread] = {}
+            try:
+                for role, cam in opened.items():
+                    t = threading.Thread(
+                        target=self._capture_loop,
+                        args=(role, cam, stop_ev),
+                        name=f"a1-direct-cam-{role}",
+                        daemon=True,
+                    )
+                    t.start()
+                    started_threads[role] = t
+            except BaseException:
+                stop_ev.set()
+                still_alive: dict[str, threading.Thread] = {}
+                for role, t in started_threads.items():
+                    t.join(timeout=2.0)
+                    if t.is_alive():
+                        still_alive[role] = t
+                self._close_cameras_locked(opened, skip_roles=set(still_alive))
+                self._threads = still_alive
+                self._cameras = opened
+                raise
+            self._threads = started_threads
 
     def _capture_loop(self, role: str, cam: Any, stop_ev: threading.Event) -> None:
         while not stop_ev.is_set():
@@ -165,10 +237,11 @@ class DirectCameraService:
         self, role: str, *, max_age_s: float | None = None
     ) -> CameraFrame | None:
         """Return latest fresh JPEG frame for ``role``, or ``None`` if absent or stale."""
+        resolved = "front" if role == "agent" and "front" in self._roles else role
         limit = float(self.system.cameras.max_age_s if max_age_s is None else max_age_s)
         now = self._monotonic()
         with self._lock:
-            frame = self._frames.get(role)
+            frame = self._frames.get(resolved)
         if frame is None:
             return None
         age = now - frame.monotonic_s
@@ -209,61 +282,30 @@ class DirectCameraService:
             self._stop_event.set()
             still_alive: dict[str, threading.Thread] = {}
             for role, t in self._threads.items():
-                t.join(timeout=timeout_s)
+                if t.ident is not None:
+                    t.join(timeout=timeout_s)
                 if t.is_alive():
                     still_alive[role] = t
             self._threads = still_alive
-            for role, cam in list(self._cameras.items()):
-                if role in still_alive:
-                    continue
-                close_fn = getattr(cam, "close", None)
-                if callable(close_fn):
-                    try:
-                        close_fn()
-                    except Exception:  # noqa: BLE001
-                        pass
-                self._cameras.pop(role, None)
-            return not still_alive
+            failed_close = self._close_cameras_locked(
+                self._cameras, skip_roles=set(still_alive)
+            )
+            return not still_alive and not failed_close
 
 
-def serve_direct_camera_preview(
+def create_direct_camera_preview_server(
     service: DirectCameraService,
     *,
     bind: str = "127.0.0.1",
     port: int = 8088,
-) -> ThreadingHTTPServer:
-    """Create a minimal ROS-free HTTP server exposing ``/health`` and ``/<role>.jpg``."""
-
-    class _Handler(BaseHTTPRequestHandler):
-        def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
-            return
-
-        def do_GET(self) -> None:
-            if self.path == "/health":
-                body = json.dumps(service.health(), allow_nan=False).encode("utf-8")
-                self.send_response(HTTPStatus.OK)
-                self.send_header("Content-Type", "application/json; charset=utf-8")
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
-                return
-            if self.path.startswith("/") and self.path.endswith(".jpg"):
-                role = self.path[1:-4]
-                frame = service.latest_jpeg(role)
-                if frame is None:
-                    self.send_response(HTTPStatus.NOT_FOUND)
-                    self.end_headers()
-                    return
-                self.send_response(HTTPStatus.OK)
-                self.send_header("Content-Type", "image/jpeg")
-                self.send_header("Content-Length", str(len(frame.jpeg_bytes)))
-                self.send_header("Cache-Control", "no-store")
-                self.end_headers()
-                self.wfile.write(frame.jpeg_bytes)
-                return
-            self.send_response(HTTPStatus.NOT_FOUND)
-            self.end_headers()
-
-    httpd = ThreadingHTTPServer((bind, int(port)), _Handler)
-    httpd.daemon_threads = True
-    return httpd
+) -> CameraPreviewHttpServer:
+    """Expose ``DirectCameraService`` over the unified ``CameraPreviewHttpServer``."""
+    return CameraPreviewHttpServer(
+        service,
+        host=bind,
+        port=int(port),
+        max_age_s=float(service.system.cameras.max_age_s),
+        role_aliases={"agent": "front"},
+        server_version="A1DirectCameraPreview/1",
+        health_provider=service.health,
+    )

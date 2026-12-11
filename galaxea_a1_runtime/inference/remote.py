@@ -1,4 +1,9 @@
-"""ROS-free remote inference provider and GraspGen client built on embodied-ops v0.11."""
+"""Staged ROS-free remote inference provider and GraspGen client on embodied-ops v0.11.
+
+Provides declarative TOML profile loading and ``embodied_ops.inference`` re-exports for
+new ROS-free clients. Existing ``apps/pi05``, ``apps/lingbot``, and ``apps/graspgenx``
+apps continue to use their current local transports until migrated.
+"""
 
 from __future__ import annotations
 

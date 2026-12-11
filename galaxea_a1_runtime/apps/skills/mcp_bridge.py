@@ -48,9 +48,11 @@ class A1McpServer:
         self._bridge.serve_stdio()
 
     def close(self) -> None:
-        self._bridge.close()
-        if self.service is not None:
-            self.service.close()
+        try:
+            self._bridge.close()
+        finally:
+            if self.service is not None:
+                self.service.close()
 
 
 def serve_a1_mcp_stdio(
@@ -58,17 +60,33 @@ def serve_a1_mcp_stdio(
     backend: str = "dryrun",
     skill_url: str | None = None,
     system_config: Path = SYSTEM_CONFIG,
+    camera_preview_url: str | None = None,
+    direct_cameras: bool = False,
 ) -> int:
+    if skill_url and (camera_preview_url or direct_cameras):
+        raise ValueError(
+            "Cannot combine --skill-url with local camera options "
+            "(--camera-preview-url / --direct-cameras)"
+        )
     service = (
         None
         if skill_url
-        else build_a1_skill_service(backend, system_config=system_config)
+        else build_a1_skill_service(
+            backend,
+            system_config=system_config,
+            camera_preview_url=camera_preview_url,
+            direct_cameras=direct_cameras,
+        )
     )
-    server = A1McpServer(service=service, skill_url=skill_url)
+    server: A1McpServer | None = None
     try:
+        server = A1McpServer(service=service, skill_url=skill_url)
         server.serve_stdio()
     finally:
-        server.close()
+        if server is not None:
+            server.close()
+        elif service is not None:
+            service.close()
     return 0
 
 
@@ -79,11 +97,23 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--backend", default="dryrun", choices=("dryrun", "real"))
     parser.add_argument("--skill-url", default=None)
     parser.add_argument("--system-config", type=Path, default=SYSTEM_CONFIG)
+    parser.add_argument(
+        "--camera-preview-url",
+        default=None,
+        help="Read-only HTTP camera preview URL when running in-process",
+    )
+    parser.add_argument(
+        "--direct-cameras",
+        action="store_true",
+        help="Opt-in ROS-free DirectCameraService when running in-process",
+    )
     args = parser.parse_args(argv)
     return serve_a1_mcp_stdio(
         backend=args.backend,
         skill_url=args.skill_url,
         system_config=args.system_config,
+        camera_preview_url=args.camera_preview_url,
+        direct_cameras=args.direct_cameras,
     )
 
 

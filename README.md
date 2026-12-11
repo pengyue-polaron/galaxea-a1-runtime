@@ -19,7 +19,8 @@
 This repository is the composition root for the Galaxea A1 platform. It owns **A1 OptControl**, kinematics, the fail-closed safety relay, ROS boundaries, data collection, GraspGenX picking, and VLA policy deployment.
 
 - **A1 OptControl**: Native C++17 motion controller replacing the closed-source official tracker by default behind the same fail-closed command relay.
-- **Teleoperation and LeRobot recording**: Pair the A1 with a modified SO-101 leader and record synchronized cameras directly to LeRobotDataset v3.0.
+- **Teleoperation and LeRobot recording**: Pair the A1 with a modified SO-101 leader; `just collect` records synchronized MCAP bags and exports canonical LeRobotDataset v3.0.
+- **Unified Skills & MCP (ROS-free)**: Expose guarded A1 manipulation skills over the shared `embodied-ops` HTTP (`/api/skills/*`, `/api/camera/{role}.jpg`) and MCP stdio contracts (`just skill-server`, `just skill-mcp`) with zero ROS imports.
 - **Policy and grasp deployment**: Run LingBot, OpenPI pi0.5, and continuous GraspGenX pick-and-place through unified streaming and timed-chunk interfaces.
 - **Live observability**: Monitor cameras, URDF joint feedback, diagnostics, and logs in Teleop Viser or Foxglove.
 
@@ -103,6 +104,24 @@ with A1MotionClient() as arm:
 
 `just check` runs without hardware. Before moving the arm, follow the workspace and acceptance checks in the [Runbook](docs/RUNBOOK.md).
 
+### Unified Skills & MCP (ROS-Free)
+
+Run the same `embodied-ops` HTTP/MCP skill surface used on OpenArm (6-DOF single-arm payloads; no ROS required for `dryrun` or client-side `real`):
+
+```bash
+# Hardware-free dry-run skill server (:8780) using URDF + FastLmIkSolver
+just skill-server dryrun
+
+# MCP stdio bridge forwarding to the HTTP server (or `--backend dryrun` in-process)
+just skill-mcp --skill-url http://127.0.0.1:8780
+
+# Live hardware (connects to running UDS robot service + read-only :8088 camera preview)
+just skill-server real
+# Optional overrides: `just skill-server real --port 8780 --camera-preview-url http://127.0.0.1:8088`
+```
+
+See [ROS-Light & Unified Architecture](docs/DEROS_ARCHITECTURE.md) for the exact ROS boundary, staged components, and OpenArm parity details.
+
 ---
 
 ## Teleop Viser & Collection
@@ -128,7 +147,7 @@ Use **Start collection** in Viser or `just collect-cli <experiment> "<exact prom
 
 | Package | Responsibility |
 | --- | --- |
-| [embodied-ops](https://github.com/pengyue-polaron/embodied-ops) | Hardware-independent workflows, operator status, Foxglove layouts, and dataset mechanics |
+| [embodied-ops](https://github.com/pengyue-polaron/embodied-ops) | Shared zero-dependency runtime snapshots, camera preview/reader, guarded HTTP/MCP skills, inference leases, operator panel, Foxglove layouts, and dataset mechanics |
 | [lerobot-robot-galaxea-a1](https://github.com/pengyue-polaron/lerobot-robot-galaxea-a1) | Auto-discovered LeRobot `Robot` client talking over `galaxea-a1-runtime-protocol` |
 | [lerobot-teleoperator-galaxea-a1-so-leader](https://github.com/pengyue-polaron/lerobot-teleoperator-galaxea-a1-so-leader) | Auto-discovered LeRobot `Teleoperator` for the modified SO-101 leader |
 
@@ -162,6 +181,8 @@ The reference workstation pairs a Galaxea A1 follower with a modified SO-101 lea
 
 | Document | Covers |
 | --- | --- |
+| [ROS-Light & Unified Architecture](docs/DEROS_ARCHITECTURE.md) | `embodied-ops` v0.11 unification, ROS boundary, ROS-free Skills/MCP, and HIL migration status |
+| [ROS 2 Observation & Cameras](docs/ROS2.md) | ROS 2 Jazzy camera pipeline, Foxglove bridge, and observation containers |
 | [A1 OptControl](docs/CONTROL_AND_KINEMATICS.md) | Controller architecture, dynamics, VLA streaming, and hardware A/B benchmarks |
 | [Runbook](docs/RUNBOOK.md) | Setup, operation, expected results, and recovery |
 | [Safety](docs/SAFETY.md) | Control paths, fail-closed relay invariants, and debug constraints |

@@ -1,4 +1,10 @@
-"""ROS-free vendor driver shim contract isolating Galaxea A1's closed-source iarm_node."""
+"""Staged ROS-free vendor driver shim contract for isolating Galaxea A1's iarm_node.
+
+Combines A1's fail-closed safety rules with ``embodied_ops.runtime.SessionLeaseManager``
+and an ``InMemoryVendorDriver`` for offline verification. Live hardware continues to run
+through the existing ``a1-noetic`` container until the C++ ROS1-to-UDS peer is wired and
+verified on hardware.
+"""
 
 from __future__ import annotations
 
