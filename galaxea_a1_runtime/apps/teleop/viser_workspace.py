@@ -11,7 +11,7 @@ from aiohttp import web
 from embodied_ops.runtime import CameraFrame
 from embodied_ops.workspace import (
     CameraDescriptor,
-    PasswordCookieAuth,
+    NoAuth,
     WorkspaceCapabilities,
     WorkspaceConfig,
     require_same_origin,
@@ -24,7 +24,6 @@ from galaxea_a1_runtime.runtime.operator_session import (
     OperatorSessionClient,
     OperatorSessionUnavailable,
 )
-from galaxea_a1_runtime.runtime.web_access import WEB_MOUNT
 
 DEFAULT_A1_SKILL_SERVER_URL = os.environ.get(
     "A1_SKILL_SERVER_URL", "http://127.0.0.1:8780"
@@ -60,11 +59,7 @@ class _A1CameraStreamProvider:
 def serve_workspace(system, telemetry, collection, model_port: int) -> None:
     cfg = system.observability
     repo_root = Path(__file__).resolve().parents[3]
-    auth = PasswordCookieAuth(
-        WEB_MOUNT,
-        cookie_name="a1-workspace",
-        workspace_label="A1 workspace",
-    )
+    auth = NoAuth()
 
     def _extra_routes(app: web.Application, _active_auth) -> None:
         add_workflow_routes(app, system, repo_root=repo_root)
@@ -138,7 +133,7 @@ def serve_workspace(system, telemetry, collection, model_port: int) -> None:
             robot_id="galaxea_a1",
             title="Galaxea A1",
             subtitle="Teleop & Inference",
-            auth_enabled=True,
+            auth_enabled=False,
             control_enabled=bool(system.operator_panel.control_enabled),
             features=(
                 "collection",
