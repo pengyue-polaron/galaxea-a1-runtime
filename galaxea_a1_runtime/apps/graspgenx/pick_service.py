@@ -238,15 +238,17 @@ def serve(config):
                         job = None
                         continue
                     status(job, "accepted", target=request.get("target", "复位"))
+                    import embodied_ops
+
+                    emb_parent = Path(embodied_ops.__file__).resolve().parent.parent
                     env = {
                         **os.environ,
                         **NUMERICAL_WORKER_ENV,
                         "PYTHONPATH": os.pathsep.join(
-                            str(config.root / p)
-                            for p in (
-                                ".",
-                                "external/graspgenx",
-                                "external/embodied-ops/src",
+                            (
+                                str(config.root),
+                                str(config.root / "external/graspgenx"),
+                                str(emb_parent),
                             )
                         ),
                     }

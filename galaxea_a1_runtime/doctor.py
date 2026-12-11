@@ -118,7 +118,6 @@ def run_static_doctor(repo_root: Path) -> list[Check]:
         data = tomllib.loads(pyproject.read_text())
         sources = data.get("tool", {}).get("uv", {}).get("sources", {})
         expected_sources = {
-            "embodied-ops": "external/embodied-ops",
             "lerobot": "third_party/lerobot",
             "lerobot-robot-galaxea-a1": "external/lerobot-robot-galaxea-a1",
             "lerobot-teleoperator-galaxea-a1-so-leader": (

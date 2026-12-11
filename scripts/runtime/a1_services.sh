@@ -6,7 +6,7 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/a1_console.sh"
 
 A1_ROS_PREFIX='source /opt/ros/noetic/setup.bash && source "${A1_SDK_ROOT}/install/setup.bash"'
 A1_MANAGED_CONTAINER_LABEL='io.galaxea.a1-runtime.managed=true'
-A1_CONTAINER_PYTHONPATH='/workspace:/workspace/external/embodied-ops/src'
+A1_CONTAINER_PYTHONPATH='/workspace:/opt/embodied_ops'
 A1_OBSERVABILITY_PREFIX="${A1_OBSERVABILITY_PREFIX:-a1-observability}"
 A1_OBSERVABILITY_ROSCORE_CONTAINER="${A1_OBSERVABILITY_PREFIX}-roscore"
 A1_OBSERVABILITY_TELEMETRY_CONTAINER="${A1_OBSERVABILITY_PREFIX}-telemetry"
@@ -99,10 +99,19 @@ a1_container_run() {
       ;;
   esac
   docker rm -f "${name}" >/dev/null 2>&1 || true
+  local embodied_ops_dir=""
+  if [[ -x "${ROOT}/.venv/bin/python" ]]; then
+    embodied_ops_dir="$("${ROOT}/.venv/bin/python" -c 'import embodied_ops, pathlib; print(pathlib.Path(embodied_ops.__file__).resolve().parent)' 2>/dev/null || true)"
+  fi
+  local emb_mount_args=()
+  if [[ -n "${embodied_ops_dir}" && -d "${embodied_ops_dir}" ]]; then
+    emb_mount_args=(-v "${embodied_ops_dir}:/opt/embodied_ops/embodied_ops:ro")
+  fi
   docker run -d \
     --name "${name}" \
     --label "${A1_MANAGED_CONTAINER_LABEL}" \
     "${access_args[@]}" \
+    "${emb_mount_args[@]}" \
     -e A1_SDK_ROOT=/workspace/third_party/A1_SDK \
     -e "PYTHONPATH=${A1_CONTAINER_PYTHONPATH}" \
     "${environment_args[@]}" \
@@ -369,7 +378,7 @@ a1_start_command_relay() {
 }
 
 a1_run_ros2_observability() {
-  PYTHONPATH="${ROOT}:${ROOT}/external/embodied-ops/src" "${ROOT}/.venv/bin/python" \
+  PYTHONPATH="${ROOT}" "${ROOT}/.venv/bin/python" \
     "${ROOT}/scripts/apps/observability/runtime.py" --config "${SYSTEM_CONFIG_PATH}" "$@"
 }
 

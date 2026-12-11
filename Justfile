@@ -52,18 +52,9 @@ prompt-catalog-create catalog catalog_id task_id prompt distribution:
         "{{catalog}}" "{{catalog_id}}" "{{task_id}}" "{{prompt}}" \
         --distribution "{{distribution}}" --repo-root "{{repo}}"
 
-# Build the unified React 19 workspace frontend packaged inside embodied-ops.
-web-build:
-    npm ci --prefix "{{repo}}/external/embodied-ops/web"
-    npm run build --prefix "{{repo}}/external/embodied-ops/web"
-
-# Install and start the password-protected web workspace on this host.
-web-setup: web-build
+# Install and start the web workspace on this host.
+web-setup:
     scripts/runtime/install_a1_web_service.sh
-
-# Render the tracked A1 Foxglove layout from System config.
-foxglove-layout:
-    {{vpy}} {{repo}}/scripts/runtime/render_foxglove_layout.py
 
 ros-python-check:
     #!/usr/bin/env bash
@@ -74,11 +65,13 @@ ros-python-check:
       PYTHONPATH="{{repo}}:${PYTHONPATH:-}" \
       {{vpy}} -m galaxea_a1_runtime.configuration.system \
       --repo-root "{{repo}}" --shell
+    emb_dir=$({{vpy}} -c 'import embodied_ops, pathlib; print(pathlib.Path(embodied_ops.__file__).resolve().parent)')
     docker image inspect "${IMAGE}" >/dev/null
     docker run --rm --network none \
       -e A1_SDK_ROOT=/workspace/third_party/A1_SDK \
       -e "PYTHONPATH=${A1_CONTAINER_PYTHONPATH}" \
       -v "{{repo}}:/workspace:ro" \
+      -v "${emb_dir}:/opt/embodied_ops/embodied_ops:ro" \
       "${IMAGE}" \
       /workspace/scripts/runtime/a1_ros_python_check.py \
       --config /workspace/configs/system/a1.toml

@@ -34,6 +34,9 @@ def main() -> int:
 
     system = load_system_config(args.config)
     root = Path(__file__).resolve().parents[3]
+    import embodied_ops
+
+    embodied_ops_dir = Path(embodied_ops.__file__).resolve().parent
     config = f"/workspace/{system.path.relative_to(root)}"
     common = [
         "--network",
@@ -44,6 +47,10 @@ def main() -> int:
         f"{os.getuid()}:{os.getgid()}",
         "-v",
         f"{root}:/workspace:ro",
+        "-v",
+        f"{embodied_ops_dir}:/opt/embodied_ops/embodied_ops:ro",
+        "-e",
+        "PYTHONPATH=/workspace:/opt/embodied_ops",
         "-e",
         f"ROS_DOMAIN_ID={system.ros2.domain_id}",
         "-e",

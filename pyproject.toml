@@ -37,7 +37,6 @@ include = ["galaxea_a1_runtime*"]
 environments = ["sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64' or platform_machine == 'arm64')"]
 
 [tool.uv.sources]
-embodied-ops = { path = "external/embodied-ops", editable = true }
 galaxea-a1-runtime-protocol = { path = "packages/galaxea-a1-runtime-protocol", editable = true }
 lerobot = { path = "third_party/lerobot", editable = true }
 lerobot-robot-galaxea-a1 = { path = "external/lerobot-robot-galaxea-a1", editable = true }

@@ -53,12 +53,11 @@ class CodeBackendConfig:
 
 def isolated_backend_pythonpath(repo_root: Path) -> str:
     """Expose the narrow first-party sources imported by policy servers."""
+    import embodied_ops
 
     root = repo_root.resolve()
-    sources = (
-        root,
-        root / "external/embodied-ops/src",
-    )
+    emb_parent = Path(embodied_ops.__file__).resolve().parent.parent
+    sources = (root, emb_parent)
     missing = [str(path) for path in sources if not path.is_dir()]
     if missing:
         raise FileNotFoundError(

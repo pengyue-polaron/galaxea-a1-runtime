@@ -16,5 +16,5 @@ RUN python3 -m venv --system-site-packages /opt/a1-viser \
 
 RUN /opt/a1-viser/bin/pip install --no-cache-dir "aiohttp>=3.12,<4"
 
-ENV PYTHONPATH=/workspace:/workspace/external/embodied-ops/src
+ENV PYTHONPATH=/workspace:/opt/embodied_ops
 WORKDIR /workspace
