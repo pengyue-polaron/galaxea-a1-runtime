@@ -77,8 +77,6 @@ class SystemHostConfig:
 
 @dataclass(frozen=True)
 class SystemRelayConfig:
-    rate_hz: float
-    status_rate_hz: float
     enable_timeout_s: float
     max_status_age_s: float
     max_input_age_s: float
@@ -229,8 +227,6 @@ def load_system_config(path: Path, *, repo_root: Path | None = None) -> SystemCo
         path=path,
         host=SystemHostConfig(a1_serial=string(host, "a1_serial")),
         relay=SystemRelayConfig(
-            rate_hz=floating(relay, "rate_hz"),
-            status_rate_hz=floating(relay, "status_rate_hz"),
             enable_timeout_s=floating(relay, "enable_timeout_s"),
             max_status_age_s=floating(relay, "max_status_age_s"),
             max_input_age_s=floating(relay, "max_input_age_s"),
@@ -390,8 +386,6 @@ def validate_system_config(config: SystemConfig) -> None:
     if (
         min(
             config.relay.enable_timeout_s,
-            config.relay.rate_hz,
-            config.relay.status_rate_hz,
             config.relay.max_status_age_s,
             config.relay.max_input_age_s,
             config.relay.arming_timeout_s,
@@ -473,7 +467,6 @@ def shell_values(config: SystemConfig) -> dict[str, str]:
         "JOINT_FEEDBACK_STARTUP_TIMEOUT_S": number(
             config.startup.joint_feedback_timeout_s
         ),
-        "FEEDBACK_STARTUP_TIMEOUT_S": number(config.startup.feedback_timeout_s),
         "TMUX_STARTUP_GRACE_S": str(config.startup.tmux_process_grace_s),
         "A1_ROBOT_SERVICE_ENDPOINT": config.robot_service.endpoint,
         "A1_ROBOT_SERVICE_SERVER_STARTUP_TIMEOUT_S": number(
@@ -513,7 +506,6 @@ def bash_config(config: SystemConfig) -> str:
             "OBSERVABILITY_STARTUP_TIMEOUT_S",
             "OBSERVABILITY_SHUTDOWN_TIMEOUT_S",
             "JOINT_FEEDBACK_STARTUP_TIMEOUT_S",
-            "FEEDBACK_STARTUP_TIMEOUT_S",
             "TMUX_STARTUP_GRACE_S",
             "A1_ROBOT_SERVICE_ENDPOINT",
             "A1_ROBOT_SERVICE_SERVER_STARTUP_TIMEOUT_S",

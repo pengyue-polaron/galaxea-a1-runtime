@@ -2,8 +2,6 @@
 a1_serial = "/dev/a1"
 
 [relay]
-rate_hz = 250.0
-status_rate_hz = 5.0
 enable_timeout_s = 2.0
 max_status_age_s = 1.0
 max_input_age_s = 0.25

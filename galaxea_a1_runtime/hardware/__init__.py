@@ -1,3 +1,3 @@
-"""Hardware adapters for cameras, freshness, geometry, and preview."""
+"""Hardware adapters for cameras, geometry, IK, and preview."""
 
 from __future__ import annotations
