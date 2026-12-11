@@ -171,5 +171,5 @@ def serve_workspace(system, telemetry, collection, model_port: int) -> None:
         telemetry=_A1TelemetryProvider(telemetry),
         cameras=_A1CameraStreamProvider(telemetry),
         extra_routes=_extra_routes,
-        on_startup_message=f"A1 Workspace (unified embodied_ops.workspace) ready at http://{cfg.viser_bind}:{cfg.viser_port}",
+        on_startup_message=f"A1 Workspace ready at http://{cfg.viser_bind}:{cfg.viser_port}",
     )

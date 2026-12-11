@@ -210,7 +210,7 @@ a1_observation_viewer_is_ready() {
   probe_host="$(a1_observation_probe_host "${bind}")"
   a1_container_is_running "${container}" || return
   if [[ "${viewer}" == viser ]]; then
-    docker logs "${container}" 2>&1 | grep -Fx "A1 Teleop Viser ready at http://${bind}:${port}" >/dev/null &&
+    docker logs "${container}" 2>&1 | grep -Fx "A1 Workspace ready at http://${bind}:${port}" >/dev/null &&
       curl --fail --silent --noproxy '*' --max-time 1 "http://${probe_host}:${port}/health" >/dev/null
   else
     a1_observation_endpoint_is_listening "${probe_host}" "${port}"
