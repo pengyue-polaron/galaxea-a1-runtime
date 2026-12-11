@@ -2,7 +2,7 @@
 
 This document explains how `galaxea-a1-runtime` shares the same operational and
 agent-control paradigm as `openarm-runtime` through
-[`embodied-ops`](https://github.com/pengyue-polaron/embodied-ops) (`>=0.14.2`, installed from PyPI) while
+[`embodied-ops`](https://github.com/pengyue-polaron/embodied-ops) (`>=0.14.4`, installed from PyPI) while
 keeping ROS isolated to the hardware driver and existing observation containers.
 
 ## Architecture & Current ROS Boundary
@@ -36,9 +36,9 @@ flowchart TD
 | --- | --- | --- | --- | --- |
 | Execution backends | `galaxea_a1_runtime/backend/` (`DryRunA1Backend`, `RealA1Backend`) | **ROS-free** | `embodied_ops.runtime` (`ArmSpec`, `ArmSample`, `RobotSnapshot`, `validate_finite_vector`) | `DryRunA1Backend` runs URDF + `FastLmIkSolver`; `RealA1Backend` speaks UDS gRPC to `A1RuntimeService` |
 | Guarded skills & MCP | `galaxea_a1_runtime/apps/skills/` (`service.py`, `registry.py`, `mcp_bridge.py`) | **ROS-free** | `embodied_ops.skills` (`SkillExecutionGate`, `SkillRegistry`, `SkillHttpServer`, `run_skill_http_server`, `SkillMcpBridge`) | Unified HTTP + MCP stdio control (`just skill-server`, `just skill-mcp`) |
-| Live camera web preview & HTTP reader | `hardware/web_preview.py`, `hardware/direct_cameras.py` (`make_a1_http_camera_reader`) | **ROS-free HTTP** | `embodied_ops.runtime` (`CameraFrame`, `CameraReader`, `FreshCameraReader`, `CameraPreviewHttpServer`, strict `HttpCameraReader`) | `A1SkillService` reads `system.web_preview` (`:8088`, `front`→`agent` alias) with `FreshCameraReader` without reopening camera devices |
+| Live camera web preview & HTTP reader | `hardware/web_preview.py`, `hardware/direct_cameras.py` (`make_a1_http_camera_reader`) | **ROS-free HTTP** | `embodied_ops.runtime` (`CameraFrame`, `CameraReader`, `FreshCameraReader`, `ThreadedCameraPreviewServer`, `CameraPreviewHttpServer`, strict `HttpCameraReader`) | `A1SkillService` reads `system.web_preview` (`:8088`, `front`→`agent` alias) with `FreshCameraReader` without reopening camera devices |
 | Direct Python cameras | `hardware/direct_cameras.py` (`DirectCameraService`, `create_direct_camera_preview_server`) | **ROS-free** (RealSense + V4L2/OpenCV) | `embodied_ops.runtime` (`CameraReader`, `CameraPreviewHttpServer`) | Opt-in exclusive device owner (`--direct-cameras`) when the ROS 2 camera container is stopped |
-| Live robot server & cameras | `apps/robot_service/device.py`, `apps/cameras/ros2_pipeline.py`, `scripts/runtime/` | **ROS 1** (`a1-noetic`) + **ROS 2** (cameras/telemetry) | `embodied_ops.operator_panel`, `embodied_ops.workspace`, `embodied_ops.datasets.lerobot` | Active production hardware path on `5090-wsj-gx` |
+| Live robot server, Web Workspace & export | `apps/robot_service/device.py`, `apps/teleop/{viser_workspace,workflow_portal,export_queue}.py`, `lerobot/direct_recording.py`, `apps/cameras/ros2_pipeline.py` | **ROS 1** (`a1-noetic`) + **ROS 2** (cameras/telemetry) | `embodied_ops.operator_panel`, `embodied_ops.workspace` (`WorkflowProvider`), `embodied_ops.export_queue`, `embodied_ops.datasets` (`AtomicLeRobotEpisode`, `lerobot`) | Active production hardware path on `5090-wsj-gx` (`:8767`) |
 
 ## Quick Start (Unified Skills & MCP)
 
