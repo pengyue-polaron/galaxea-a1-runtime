@@ -342,7 +342,7 @@ wheels = [
 
 [[package]]
 name = "embodied-ops"
-version = "0.13.0"
+version = "0.14.0"
 source = { editable = "external/embodied-ops" }
 
 [package.optional-dependencies]
@@ -351,9 +351,13 @@ lerobot-dataset = [
     { name = "pandas" },
     { name = "pyarrow" },
 ]
+web = [
+    { name = "aiohttp" },
+]
 
 [package.metadata]
 requires-dist = [
+    { name = "aiohttp", marker = "extra == 'web'", specifier = ">=3.9" },
     { name = "foxglove-sdk", marker = "extra == 'teleop-foxglove'", specifier = ">=0.27,<0.28" },
     { name = "huggingface-hub", marker = "extra == 'huggingface'", specifier = ">=1.0.0,<2.0.0" },
     { name = "numpy", marker = "extra == 'lerobot-dataset'", specifier = ">=1.24" },
@@ -363,10 +367,11 @@ requires-dist = [
     { name = "pyzmq", marker = "extra == 'teleop-zmq'", specifier = ">=26" },
     { name = "websockets", marker = "extra == 'teleop-foxglove'", specifier = ">=15,<18" },
 ]
-provides-extras = ["huggingface", "teleop-zmq", "teleop-foxglove", "lerobot-dataset"]
+provides-extras = ["huggingface", "web", "teleop-zmq", "teleop-foxglove", "lerobot-dataset"]
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "aiohttp", specifier = ">=3.9" },
     { name = "build", specifier = ">=1.2" },
     { name = "pytest", specifier = ">=8.3" },
     { name = "ruff", specifier = ">=0.11" },
@@ -454,7 +459,7 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "catkin-pkg" },
-    { name = "embodied-ops", extra = ["lerobot-dataset"] },
+    { name = "embodied-ops", extra = ["lerobot-dataset", "web"] },
     { name = "galaxea-a1-runtime-protocol" },
     { name = "huggingface-hub" },
     { name = "lerobot", extra = ["dataset", "feetech"] },
@@ -486,7 +491,7 @@ research = [
 [package.metadata]
 requires-dist = [
     { name = "catkin-pkg", specifier = ">=1.0.0" },
-    { name = "embodied-ops", extras = ["lerobot-dataset"], editable = "external/embodied-ops" },
+    { name = "embodied-ops", extras = ["lerobot-dataset", "web"], editable = "external/embodied-ops" },
     { name = "galaxea-a1-runtime-protocol", editable = "packages/galaxea-a1-runtime-protocol" },
     { name = "huggingface-hub", specifier = ">=1.0.0,<2.0.0" },
     { name = "lerobot", extras = ["dataset", "feetech"], editable = "third_party/lerobot" },

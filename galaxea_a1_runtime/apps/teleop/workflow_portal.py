@@ -23,7 +23,7 @@ from galaxea_a1_runtime.apps.teleop.reset_config import (
     load_home_pose,
     require_guided_reset,
 )
-from galaxea_a1_runtime.apps.teleop.web_auth import require_origin
+from embodied_ops.workspace.auth import require_same_origin as require_origin
 from galaxea_a1_runtime.collection import validate_experiment_name
 from galaxea_a1_runtime.configuration.paths import TELEOP_CONFIG
 from galaxea_a1_runtime.runtime.operator_session import (

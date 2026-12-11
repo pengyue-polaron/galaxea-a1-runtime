@@ -52,10 +52,10 @@ prompt-catalog-create catalog catalog_id task_id prompt distribution:
         "{{catalog}}" "{{catalog_id}}" "{{task_id}}" "{{prompt}}" \
         --distribution "{{distribution}}" --repo-root "{{repo}}"
 
-# Build the static React workspace from the locked Node dependencies.
+# Build the unified React 19 workspace frontend packaged inside embodied-ops.
 web-build:
-    npm ci --prefix "{{repo}}/web/teleop"
-    npm run build --prefix "{{repo}}/web/teleop"
+    npm ci --prefix "{{repo}}/external/embodied-ops/web"
+    npm run build --prefix "{{repo}}/external/embodied-ops/web"
 
 # Install and start the password-protected web workspace on this host.
 web-setup: web-build

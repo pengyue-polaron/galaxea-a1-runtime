@@ -3,7 +3,6 @@
 from __future__ import annotations
 import argparse
 from pathlib import Path
-import signal
 import sys
 
 from embodied_ops.operator_panel import (
@@ -11,10 +10,15 @@ from embodied_ops.operator_panel import (
     OperatorPanelApplication,
     PanelCapabilities,
     WorkflowLaunch,
-    create_operator_panel_server,
     fetch_camera_health,
     select_field,
     text_field,
+)
+from embodied_ops.workspace import (
+    LocalWorkflowProvider,
+    WorkspaceCapabilities,
+    WorkspaceConfig,
+    run_workspace,
 )
 from .demo_config import load_demo_config
 from .pick_config import load_pick_config
@@ -128,38 +132,29 @@ def main():
     config = load_demo_config(args.config)
     adapter = DemoAdapter(config)
     app = OperatorPanelApplication(adapter)
-    server = create_operator_panel_server(
-        app,
+    cfg = WorkspaceConfig(
+        capabilities=WorkspaceCapabilities(
+            robot_id="galaxea_a1_grasp_demo",
+            title="Galaxea A1 · Live Demo",
+            features=("operations", "cameras"),
+        ),
         bind=adapter.system.operator_panel.bind,
-        port=adapter.system.operator_panel.port,
+        port=int(adapter.system.operator_panel.port),
         asset_root=Path(__file__).with_name("demo_assets"),
+        csp_extra_directives="default-src 'self'; frame-src http: https:",
     )
-    original = server.RequestHandlerClass
 
-    class DemoHandler(original):
-        def send_header(self, keyword, value):
-            if keyword.lower() == "content-security-policy":
-                value += "; frame-src http: https:"
-            super().send_header(keyword, value)
-
-    server.RequestHandlerClass = DemoHandler
-
-    def stop(signum, frame):
-        raise KeyboardInterrupt()
-
-    signal.signal(signal.SIGTERM, stop)
-    print(
-        f"Demo ready: http://0.0.0.0:{adapter.system.operator_panel.port}", flush=True
-    )
-    try:
-        server.serve_forever()
-    except KeyboardInterrupt:
-        pass
-    finally:
-        server.server_close()
+    def _cleanup() -> None:
         current = app.workflow.snapshot()
-        if current["active"]:
+        if current.get("active"):
             app.stop({"run_id": current["run_id"]})
+
+    run_workspace(
+        cfg,
+        workflow=LocalWorkflowProvider(app),
+        on_startup_message=f"Demo ready: http://0.0.0.0:{adapter.system.operator_panel.port}",
+        on_cleanup=_cleanup,
+    )
 
 
 if __name__ == "__main__":
