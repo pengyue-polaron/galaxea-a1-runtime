@@ -2,7 +2,7 @@
 
 This document explains how `galaxea-a1-runtime` shares the same operational and
 agent-control paradigm as `openarm-runtime` through
-[`embodied-ops`](../external/embodied-ops/docs/ARCHITECTURE.md) (`>=0.11`) while
+[`embodied-ops`](../external/embodied-ops/docs/ARCHITECTURE.md) (`>=0.12`) while
 shrinking ROS toward the single irreducible closed-source vendor driver.
 
 ## Architecture & Current ROS Boundary
@@ -16,7 +16,7 @@ designed to be ROS-free.
 flowchart TD
     Agent["LLM / VLM Agent · Evaluation Harness"]
     MCP["apps/skills/mcp_bridge.py<br/>(A1McpServer over embodied_ops.skills.SkillMcpBridge)<br/>stdio (direct in-process registry or --skill-url HTTP)"]
-    HTTP["apps/skills/service.py<br/>(A1SkillService + SkillExecutionGate + SkillHttpServer)"]
+    HTTP["apps/skills/service.py &amp; registry.py<br/>(A1SkillService + SkillExecutionGate + SkillHttpServer + run_skill_http_server)"]
     Backend["backend/ (ROS-free StateReader)<br/>DryRunA1Backend (URDF + FastLmIkSolver)<br/>RealA1Backend (UDS gRPC -> A1RuntimeService)"]
     CamRead["CameraReader (ROS-free)<br/>HttpCameraReader -> CameraWebPreview (:8088)<br/>or opt-in DirectCameraService"]
     LiveServer["Live Hardware Server (current production)<br/>apps/robot_service/device.py + a1-noetic<br/>(iarm_node + A1 OptControl + safe_arm_command_relay)"]
@@ -37,8 +37,8 @@ flowchart TD
 | Layer | Module | ROS Dependency | Shared Base (`embodied-ops`) | Current Status |
 | --- | --- | --- | --- | --- |
 | Execution backends | `galaxea_a1_runtime/backend/` (`DryRunA1Backend`, `RealA1Backend`) | **ROS-free** | `embodied_ops.runtime` (`ArmSpec`, `ArmSample`, `RobotSnapshot`, `validate_finite_vector`) | **Usable today** (`DryRunA1Backend` uses tracked URDF + `FastLmIkSolver`; `RealA1Backend` connects over UDS gRPC to `A1RuntimeService`) |
-| Guarded skills & MCP | `galaxea_a1_runtime/apps/skills/` (`A1SkillService`, `A1McpServer`) | **ROS-free** | `embodied_ops.skills` (`SkillExecutionGate`, `SkillRegistry`, `SkillHttpServer`, `SkillMcpBridge`) | **Usable today** (`just skill-server`, `just skill-mcp`; stdio MCP with optional `--skill-url` HTTP forwarding) |
-| Live camera web preview & HTTP reader | `hardware/web_preview.py`, `hardware/direct_cameras.py` (`make_a1_http_camera_reader`) | **ROS-free HTTP** (reads frames from active camera owner) | `embodied_ops.runtime` (`CameraFrame`, `CameraReader`, `CameraPreviewHttpServer`, `HttpCameraReader`) | **Usable today** — `A1SkillService` defaults to `system.web_preview` (`:8088`, `/snapshot/agent.jpg`, `/snapshot/wrist.jpg`, `front`→`agent` alias) with `max_age_s` freshness enforcement without reopening devices |
+| Guarded skills & MCP | `galaxea_a1_runtime/apps/skills/` (`service.py`, `registry.py`, `mcp_bridge.py`) | **ROS-free** | `embodied_ops.skills` (`SkillExecutionGate`, `SkillRegistry`, `SkillHttpServer`, `run_skill_http_server`, `SkillMcpBridge`) | **Usable today** (`just skill-server`, `just skill-mcp`; stdio MCP with optional `--skill-url` HTTP forwarding) |
+| Live camera web preview & HTTP reader | `hardware/web_preview.py`, `hardware/direct_cameras.py` (`make_a1_http_camera_reader`) | **ROS-free HTTP** (reads frames from active camera owner) | `embodied_ops.runtime` (`CameraFrame`, `CameraReader`, `FreshCameraReader`, `CameraPreviewHttpServer`, strict `HttpCameraReader`) | **Usable today** — `A1SkillService` defaults to `system.web_preview` (`:8088`, `/snapshot/agent.jpg`, `/snapshot/wrist.jpg`, `front`→`agent` alias) wrapped in `FreshCameraReader` without reopening devices |
 | Direct Python cameras | `hardware/direct_cameras.py` (`DirectCameraService`, `create_direct_camera_preview_server`) | **ROS-free** (RealSense + V4L2/OpenCV) | `embodied_ops.runtime` (`CameraReader`, `CameraPreviewHttpServer`) | **Opt-in / Staged** (`--direct-cameras`); exclusive device owner — do **not** run simultaneously with the ROS 2 camera container |
 | 500 Hz OptControl math headers | `cpp/a1_optcontrol/CMakeLists.txt` | **ROS-free** (C++17 + Eigen3 header-only target) | Mirrors `openarm-runtime/cpp/openarm_unified_150hz/` | **Staged** — configures & compiles without ROS; live container still runs `scripts/runtime/native/a1_smooth_controller.cpp` |
 | Vendor shim arbiter | `galaxea_a1_runtime/runtime/driver_shim.py` | **ROS-free** (`A1VendorShimCoordinator` + `InMemoryVendorDriver`) | `embodied_ops.runtime.SessionLeaseManager`, `JointActionContract` | **Staged (HIL-pending)** — awaits thin C++ ROS1-to-UDS bridge around `iarm_node` |

@@ -43,15 +43,13 @@ def make_a1_http_camera_reader(
     preview_url: str = DEFAULT_A1_CAMERA_PREVIEW_URL,
     *,
     timeout_s: float = 1.0,
-    allow_missing_age_header: bool = False,
 ) -> HttpCameraReader:
-    """Create a read-only ``CameraReader`` targeting A1's live preview HTTP server."""
+    """Create a strict read-only ``CameraReader`` targeting A1's live preview server."""
     return HttpCameraReader(
         preview_url,
         roles=("front", "agent", "wrist"),
         role_aliases={"front": "agent"},
         timeout_s=timeout_s,
-        allow_missing_age_header=allow_missing_age_header,
     )
 
 

@@ -10,20 +10,16 @@ from __future__ import annotations
 import argparse
 import base64
 import math
-import signal
-import threading
-import time
 from pathlib import Path
 from typing import Any
 
-from embodied_ops.runtime import CameraFrame, CameraReader
+from embodied_ops.runtime import CameraReader, FreshCameraReader
 from embodied_ops.skills import (
     CancellationToken,
-    RouteBinding,
     SkillExecutionGate,
     SkillHttpServer,
     SkillRegistry,
-    SkillSpec,
+    run_skill_http_server,
 )
 
 from galaxea_a1_runtime.backend import (
@@ -38,28 +34,10 @@ from galaxea_a1_runtime.backend import (
 from galaxea_a1_runtime.configuration.paths import SYSTEM_CONFIG
 from galaxea_a1_runtime.configuration.system import SystemConfig, load_system_config
 
+from .registry import a1_http_routes, build_a1_skill_registry
+
 DEFAULT_A1_SKILL_HOST = "127.0.0.1"
 DEFAULT_A1_SKILL_PORT = 8780
-
-
-class _FreshCameraReader:
-    """Enforces A1's configured ``max_age_s`` freshness bound on any ``CameraReader``."""
-
-    def __init__(self, inner: CameraReader, *, max_age_s: float) -> None:
-        self._inner = inner
-        self._max_age_s = float(max_age_s)
-
-    def camera_roles(self) -> tuple[str, ...]:
-        return self._inner.camera_roles()
-
-    def latest_jpeg(self, role: str) -> CameraFrame | None:
-        frame = self._inner.latest_jpeg(role)
-        if frame is None:
-            return None
-        age = time.monotonic() - float(frame.monotonic_s)
-        if age < 0.0 or age > self._max_age_s:
-            return None
-        return frame
 
 
 class A1SkillService:
@@ -317,162 +295,9 @@ class A1SkillService:
 
     def build_registry(self) -> SkillRegistry:
         """Build (and cache) the single-source ``embodied_ops.skills.SkillRegistry``."""
-        if self._registry is not None:
-            return self._registry
-        reg = SkillRegistry(robot_id="galaxea_a1", gate=self.gate)
-        pos_schema = {
-            "type": "array",
-            "items": {"type": "number"},
-            "minItems": 3,
-            "maxItems": 3,
-        }
-        quat_schema = {
-            "type": "array",
-            "items": {"type": "number"},
-            "minItems": 4,
-            "maxItems": 4,
-        }
-
-        reg.register(
-            SkillSpec(
-                name="get_state",
-                description="Read Galaxea A1 6-DoF joint angles, TCP pose, normalized gripper state, and safety status.",
-                access="read",
-            ),
-            lambda _a, _c: self.get_state(),
-        )
-        reg.register(
-            SkillSpec(
-                name="observe_scene",
-                description="Observe Galaxea A1 state and optionally capture a JPEG snapshot from a ROS-free direct camera.",
-                input_schema={
-                    "type": "object",
-                    "properties": {
-                        "camera": {"type": "string", "default": "front"},
-                        "include_image_b64": {"type": "boolean", "default": False},
-                    },
-                },
-                access="read",
-            ),
-            lambda a, _c: self.observe_scene(
-                camera=str(a.get("camera", "front")),
-                include_image_b64=bool(a.get("include_image_b64", False)),
-            ),
-        )
-        reg.register(
-            SkillSpec(
-                name="plan_move_eef",
-                description="Dry-run 6-DoF analytical LM IK with URDF FK verification without moving Galaxea A1.",
-                input_schema={
-                    "type": "object",
-                    "required": ["position"],
-                    "properties": {
-                        "position": pos_schema,
-                        "quat_wxyz": quat_schema,
-                        "quat_xyzw": quat_schema,
-                        "max_joint_delta_rad": {"type": "number"},
-                    },
-                },
-                access="read",
-            ),
-            lambda a, _c: self.plan_move_eef(a),
-        )
-        reg.register(
-            SkillSpec(
-                name="move_eef",
-                description="Solve verified 6-DoF IK and execute a guarded end-effector motion on Galaxea A1.",
-                input_schema={
-                    "type": "object",
-                    "required": ["position"],
-                    "properties": {
-                        "position": pos_schema,
-                        "quat_wxyz": quat_schema,
-                        "quat_xyzw": quat_schema,
-                        "speed_scale": {"type": "number", "default": 0.8},
-                        "max_joint_delta_rad": {"type": "number"},
-                    },
-                },
-                access="mutate",
-            ),
-            lambda a, c: self.move_eef(a, token=c.token),
-        )
-        reg.register(
-            SkillSpec(
-                name="move_joints",
-                description="Execute a guarded 6-DoF joint-space move on Galaxea A1 (radians or degrees).",
-                input_schema={
-                    "type": "object",
-                    "properties": {
-                        "q_rad": {
-                            "type": "array",
-                            "items": {"type": "number"},
-                            "minItems": 6,
-                            "maxItems": 6,
-                        },
-                        "q_deg": {
-                            "type": "array",
-                            "items": {"type": "number"},
-                            "minItems": 6,
-                            "maxItems": 6,
-                        },
-                        "speed_scale": {"type": "number", "default": 0.8},
-                    },
-                },
-                access="mutate",
-            ),
-            lambda a, c: self.move_joints(a, token=c.token),
-        )
-        reg.register(
-            SkillSpec(
-                name="set_gripper",
-                description="Set Galaxea A1 gripper open fraction in [0.0, 1.0].",
-                input_schema={
-                    "type": "object",
-                    "required": ["open_frac"],
-                    "properties": {"open_frac": {"type": "number"}},
-                },
-                access="mutate",
-            ),
-            lambda a, c: self.set_gripper(a, token=c.token),
-        )
-        reg.register(
-            SkillSpec(
-                name="go_ready",
-                description="Move Galaxea A1 to its tracked ready hover pose with open gripper.",
-                input_schema={
-                    "type": "object",
-                    "properties": {"speed_scale": {"type": "number", "default": 0.8}},
-                },
-                access="mutate",
-            ),
-            lambda a, c: self.go_ready(
-                speed_scale=float(a.get("speed_scale", 0.8)), token=c.token
-            ),
-        )
-        reg.register(
-            SkillSpec(
-                name="go_park",
-                description="Return Galaxea A1 to its tracked park pose with closed gripper.",
-                input_schema={
-                    "type": "object",
-                    "properties": {"speed_scale": {"type": "number", "default": 0.6}},
-                },
-                access="mutate",
-            ),
-            lambda a, c: self.go_park(
-                speed_scale=float(a.get("speed_scale", 0.6)), token=c.token
-            ),
-        )
-        reg.register(
-            SkillSpec(
-                name="stop",
-                description="Immediately cancel any executing Galaxea A1 skill.",
-                access="control",
-            ),
-            lambda a, _c: self.stop(str(a.get("reason", "stop_requested"))),
-        )
-        self._registry = reg
-        return reg
+        if self._registry is None:
+            self._registry = build_a1_skill_registry(self)
+        return self._registry
 
 
 def build_a1_skill_service(
@@ -533,7 +358,7 @@ def build_a1_skill_service(
             )
 
             preview_url = camera_preview_url or default_a1_camera_preview_url(system)
-            resolved_reader = _FreshCameraReader(
+            resolved_reader = FreshCameraReader(
                 make_a1_http_camera_reader(preview_url),
                 max_age_s=float(system.cameras.max_age_s),
             )
@@ -558,26 +383,6 @@ def create_a1_skill_http_server(
 ) -> SkillHttpServer:
     """Create unified ``embodied_ops.skills.SkillHttpServer`` for Galaxea A1."""
     registry = service.build_registry()
-    routes = (
-        RouteBinding("GET", "/api/state", "get_state"),
-        RouteBinding(
-            "GET",
-            "/api/scene",
-            "observe_scene",
-            arg_builder=lambda _b, qs: {
-                "camera": qs.get("camera", ["front"])[0],
-                "include_image_b64": qs.get("include_image", ["0"])[0]
-                in ("1", "true", "yes"),
-            },
-        ),
-        RouteBinding("POST", "/api/plan/move_eef", "plan_move_eef"),
-        RouteBinding("POST", "/api/skill/move_eef", "move_eef"),
-        RouteBinding("POST", "/api/skill/move_joints", "move_joints"),
-        RouteBinding("POST", "/api/skill/gripper", "set_gripper"),
-        RouteBinding("POST", "/api/skill/ready", "go_ready"),
-        RouteBinding("POST", "/api/skill/park", "go_park"),
-        RouteBinding("POST", "/api/skill/stop", "stop"),
-    )
 
     def _health() -> dict[str, Any]:
         snap = service.backend.snapshot()
@@ -593,7 +398,7 @@ def create_a1_skill_http_server(
         registry,
         host=host,
         port=port,
-        routes=routes,
+        routes=a1_http_routes(),
         health_provider=_health,
         camera_reader=lambda: service.camera_reader,
     )
@@ -614,36 +419,12 @@ def serve_a1_skill_server(
         camera_preview_url=camera_preview_url,
         direct_cameras=direct_cameras,
     )
-    server: SkillHttpServer | None = None
-    prev_term = signal.getsignal(signal.SIGTERM)
-    installed_sigterm = False
-    try:
-        server = create_a1_skill_http_server(service, host=host, port=port)
-        print(
-            f"[PASS] Galaxea A1 Skill Server ready (backend={backend}) -> http://{host}:{port}",
-            flush=True,
-        )
-
-        def _on_term(_signum: int, _frame: Any) -> None:
-            service.stop("sigterm")
-            if server is not None:
-                server.request_stop()
-
-        if threading.current_thread() is threading.main_thread():
-            signal.signal(signal.SIGTERM, _on_term)
-            installed_sigterm = True
-        server.serve_forever()
-    except KeyboardInterrupt:
-        pass
-    finally:
-        if installed_sigterm:
-            signal.signal(signal.SIGTERM, prev_term)
-        try:
-            if server is not None:
-                server.close(timeout_s=5.0)
-        finally:
-            service.close()
-    return 0
+    return run_skill_http_server(
+        lambda: create_a1_skill_http_server(service, host=host, port=port),
+        on_stop=service.stop,
+        on_close=service.close,
+        ready_message=f"[PASS] Galaxea A1 Skill Server ready (backend={backend}) -> http://{host}:{port}",
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
