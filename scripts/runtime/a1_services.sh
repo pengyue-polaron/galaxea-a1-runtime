@@ -433,11 +433,6 @@ a1_start_observation_viewer() {
   done
 }
 
-a1_start_observability() {
-  a1_observability_locked a1_start_observation_viewer foxglove \
-    "${A1_OBSERVABILITY_FOXGLOVE_CONTAINER}" "${FOXGLOVE_BIND}" "${FOXGLOVE_PORT}"
-}
-
 a1_start_viser() {
   a1_observability_locked a1_start_observation_viewer viser \
     "${A1_OBSERVABILITY_VISER_CONTAINER}" "${VISER_BIND}" "${VISER_PORT}"

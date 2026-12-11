@@ -15,7 +15,6 @@ from embodied_ops.export_queue import (
 )
 from galaxea_a1_runtime.apps.teleop.bag_contract import (
     CAPTURE_CONTRACT,
-    MANIFEST_NAME,
     lock_recording,
 )
 from galaxea_a1_runtime.console import info, warning

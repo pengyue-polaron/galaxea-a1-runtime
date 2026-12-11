@@ -10,7 +10,7 @@ from math import isfinite
 from pathlib import Path
 from typing import Any
 
-from embodied_ops.foxglove import FOXGLOVE_WORKFLOW_STATUS_SCHEMA_VERSION
+from embodied_ops.operator_panel import TELEMETRY_WORKFLOW_STATUS_SCHEMA_VERSION
 
 from galaxea_a1_runtime.configuration.system import SystemConfig
 from galaxea_a1_runtime.constants import IDLE_TIMEOUT_CODE
@@ -19,8 +19,6 @@ from galaxea_a1_runtime.constants import IDLE_TIMEOUT_CODE
 DIAGNOSTIC_OK = 0
 DIAGNOSTIC_WARN = 1
 DIAGNOSTIC_ERROR = 2
-NO_MATCH_ALLOWLIST = ("^$",)
-FOXGLOVE_CAPABILITIES = ("connectionGraph", "assets")
 
 
 @dataclass(frozen=True)
@@ -43,25 +41,6 @@ def freshness_age_s(observed_at_s: float, *, now_s: float) -> float:
     ):
         raise ValueError("freshness timestamps must be finite and non-negative")
     return max(0.0, now_s - observed_at_s)
-
-
-def foxglove_topic_whitelist(system: SystemConfig) -> tuple[str, ...]:
-    """Return exact subscription-only topic regexes derived from tracked config."""
-
-    topics = {
-        *(topic for _, topic, _ in legacy_observation_topics(system)),
-        *system.observability.topics.__dict__.values(),
-        "/rosout",
-        "/tf",
-        "/tf_static",
-    }
-    return tuple(f"^{re.escape(topic)}$" for topic in sorted(topics))
-
-
-def foxglove_asset_uri_allowlist(system: SystemConfig) -> tuple[str, ...]:
-    """Allow only the configured URDF and the assets it references."""
-
-    return tuple(f"^{re.escape(uri)}$" for uri in observation_asset_uris(system))
 
 
 def observation_asset_uris(system: SystemConfig) -> tuple[str, ...]:
@@ -233,7 +212,7 @@ def operator_panel_diagnostic(
 ) -> DiagnosticFinding:
     """Summarize the versioned Operator Panel telemetry."""
 
-    if telemetry.get("schema_version") != FOXGLOVE_WORKFLOW_STATUS_SCHEMA_VERSION:
+    if telemetry.get("schema_version") != TELEMETRY_WORKFLOW_STATUS_SCHEMA_VERSION:
         raise ValueError("operator telemetry schema version mismatch")
     if telemetry.get("available") is False:
         error = telemetry.get("error")

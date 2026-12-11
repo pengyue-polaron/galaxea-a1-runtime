@@ -13,7 +13,7 @@ from threading import Lock, Thread
 from time import monotonic, time_ns
 import urllib.request
 
-from embodied_ops.foxglove import foxglove_workflow_status
+from embodied_ops.operator_panel import sanitize_workflow_status
 
 from galaxea_a1_runtime.apps.teleop.leader_feedback import LeaderFeedback
 from galaxea_a1_runtime.apps.teleop.twin import A1TwinManager
@@ -87,7 +87,7 @@ class TeleopTelemetry:
         self.sequence = 0
         self.diagnostic_at = 0.0
         self.diagnostics = []
-        self.workflow = foxglove_workflow_status(None)
+        self.workflow = sanitize_workflow_status(None)
         self.workflow_at = 0.0
         self.joint_names = system.joint_safety.names
 
@@ -160,7 +160,7 @@ class TeleopTelemetry:
             measured = self._signal(self.arm_topics[0], now)
             workflow = self.workflow
             if now - self.workflow_at > 2 / observation.operator_panel_poll_rate_hz:
-                workflow = foxglove_workflow_status(
+                workflow = sanitize_workflow_status(
                     None, error="Collection status unavailable"
                 )
             leader_live = leader_positions is not None
@@ -354,9 +354,9 @@ class TeleopTelemetry:
     def _poll_workflow(self) -> None:
         try:
             snapshot = self._session_client.status()
-            workflow = foxglove_workflow_status(snapshot)
+            workflow = sanitize_workflow_status(snapshot)
         except (OperatorSessionUnavailable, RuntimeError, ValueError):
-            workflow = foxglove_workflow_status(
+            workflow = sanitize_workflow_status(
                 None, error="Collection session unavailable"
             )
         with self.lock:

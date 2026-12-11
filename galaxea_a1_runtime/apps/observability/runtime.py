@@ -29,7 +29,6 @@ def main() -> int:
     core = commands.add_parser("core")
     core.add_argument("bridge")
     core.add_argument("native")
-    commands.add_parser("foxglove").add_argument("container")
     commands.add_parser("viser").add_argument("container")
     args = parser.parse_args()
 
@@ -54,17 +53,6 @@ def main() -> int:
         "-e",
         f"A1_SYSTEM_CONFIG_PATH={config}",
     ]
-    if args.command == "foxglove":
-        _run(
-            args.container,
-            common,
-            ROS2_IMAGE,
-            "ros2",
-            "launch",
-            "/workspace/scripts/apps/observability/foxglove.launch.py",
-        )
-        return 0
-
     state_root = process_state_root()
     state_root.mkdir(parents=True, exist_ok=True)
     with_session = [

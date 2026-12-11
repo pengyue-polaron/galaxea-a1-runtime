@@ -9,9 +9,8 @@ PYTHON_BIN="${ROOT}/.venv/bin/python"
 viewer="$1"
 action="${2:-start}"
 case "${viewer}" in
-  foxglove) container="${A1_OBSERVABILITY_FOXGLOVE_CONTAINER}" ;;
   viser) container="${A1_OBSERVABILITY_VISER_CONTAINER}" ;;
-  *) a1_fail "Expected foxglove or viser"; exit 2 ;;
+  *) a1_fail "Expected viser"; exit 2 ;;
 esac
 
 load_observability_config() {
@@ -21,13 +20,8 @@ load_observability_config() {
   fi
   a1_load_shell_config env PYTHONPATH="${ROOT}:${PYTHONPATH:-}" "${PYTHON_BIN}" \
     -m galaxea_a1_runtime.configuration.system "${args[@]}"
-  if [[ "${viewer}" == viser ]]; then
-    bind="${VISER_BIND}"
-    port="${VISER_PORT}"
-  else
-    bind="${FOXGLOVE_BIND}"
-    port="${FOXGLOVE_PORT}"
-  fi
+  bind="${VISER_BIND}"
+  port="${VISER_PORT}"
 }
 
 start_observability() {

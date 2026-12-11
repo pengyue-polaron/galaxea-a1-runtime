@@ -143,7 +143,7 @@ def build_a1_catalog(repo_root: Path) -> dict[str, Any]:
             },
         ],
         "camera_controls": standard_camera_controls(
-            stop_confirm=("Stop the persistent cameras and Foxglove workspace?")
+            stop_confirm=("Stop the persistent camera service?")
         ),
         "workflows": _workflow_forms(
             teleop_options=teleop_options,

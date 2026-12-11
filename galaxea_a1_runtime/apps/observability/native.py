@@ -12,7 +12,7 @@ from builtin_interfaces.msg import Time
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
 from sensor_msgs.msg import CompressedImage
 from std_msgs.msg import String
-from embodied_ops.foxglove import foxglove_workflow_status
+from embodied_ops.operator_panel import sanitize_workflow_status
 from galaxea_a1_runtime.configuration.system import load_system_config, SystemConfig
 from galaxea_a1_runtime.runtime.operator_session import (
     OperatorSessionClient,
@@ -40,7 +40,7 @@ class ObservabilityNode(Node):
         self._camera_retry_at = 0.0
         self._camera_ages = (None, None, None)
         self._last_camera_pair = (-1, -1)
-        self._operator_telemetry = foxglove_workflow_status(None)
+        self._operator_telemetry = sanitize_workflow_status(None)
         self._operator_session = OperatorSessionClient(
             timeout_s=system.observability.operator_session_timeout_s
         )
@@ -208,9 +208,9 @@ class ObservabilityNode(Node):
 
     def _poll_operator_panel(self) -> None:
         try:
-            normalized = foxglove_workflow_status(self._operator_session.status())
+            normalized = sanitize_workflow_status(self._operator_session.status())
         except (OperatorSessionUnavailable, RuntimeError, ValueError) as exc:
-            normalized = foxglove_workflow_status(
+            normalized = sanitize_workflow_status(
                 None,
                 error=f"Operator Session unavailable: {exc}",
             )
