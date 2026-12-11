@@ -163,11 +163,9 @@ def select(config, job_id, request_id, image_sha256, box, *, place_box=None):
 
 def stop_owned_runtime(config, job):
     if (job / "runtime_owned.json").exists():
-        subprocess.run(
-            [str(config.root / "scripts/runtime/a1_joint_runtime.sh"), "stop"],
-            check=True,
-        )
-        (config.spool / "runtime_owner.json").unlink(missing_ok=True)
+        from .pick_runtime import stop_resident
+
+        stop_resident(config, process_identity(os.getpid()))
 
 
 def serve(config):

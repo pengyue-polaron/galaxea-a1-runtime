@@ -16,7 +16,7 @@ from galaxea_a1_runtime.policies.eef_actions import (
 from galaxea_a1_runtime.schema import JOINT_ACTION_NAMES_RAD
 
 if TYPE_CHECKING:
-    from galaxea_a1_runtime.hardware.trac_ik import TracIkSolver
+    from galaxea_a1_runtime.hardware.fast_ik import FastLmIkSolver
 
 
 def absolute_eef_chunk(
@@ -40,7 +40,7 @@ def absolute_eef_chunk(
 
 def eef_joint_command(
     action: np.ndarray,
-    solver: TracIkSolver,
+    solver: FastLmIkSolver,
     read_joints: Callable[[], Sequence[float] | None],
 ) -> dict[str, float]:
     """Solve against fresh measured joints and recheck before the RPC."""

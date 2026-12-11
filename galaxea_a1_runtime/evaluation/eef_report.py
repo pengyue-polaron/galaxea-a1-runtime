@@ -39,7 +39,7 @@ def base_report(
         "limitations": [
             "evaluation data is the recorded training set",
             "teacher forcing does not test autonomous closed-loop recovery",
-            "no ROS, camera, serial, or robot hardware was opened",
+            "no camera, serial, or robot hardware was opened",
         ],
     }
 

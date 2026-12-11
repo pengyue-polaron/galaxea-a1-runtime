@@ -1,4 +1,4 @@
-"""Swappable ROS-free execution backends (DryRun and UDS-Real) for Galaxea A1."""
+"""Swappable execution backends (DryRun and UDS-Real) for Galaxea A1."""
 
 from .base import (
     A1_ARM_ID,

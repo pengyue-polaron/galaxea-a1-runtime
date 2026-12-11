@@ -7,9 +7,3 @@ ARM_JOINT_COUNT = 6
 IDLE_TIMEOUT_CODE = 1 << 6
 
 LEROBOT_DATASET_FORMAT = "v3.0"
-
-# Process entrypoints use node basenames; ROS graph lookups use resolved global names.
-EE_TRACKER_NODE_NAME = "eeTracker_demo_node"
-JOINT_TRACKER_NODE_NAME = "jointTracker_demo_node"
-EE_TRACKER_NODE = f"/{EE_TRACKER_NODE_NAME}"
-JOINT_TRACKER_NODE = f"/{JOINT_TRACKER_NODE_NAME}"

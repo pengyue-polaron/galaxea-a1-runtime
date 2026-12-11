@@ -35,7 +35,7 @@ class _StreamConfig:
 
 
 class CameraWebPreview:
-    """Serve latest frames without opening cameras or touching ROS.
+    """Serve latest frames without opening cameras or talking to hardware.
 
     Delegates thread lifecycle, stream freshness tracking, and HTTP/MJPEG/snapshot/healthz
     serving to ``embodied_ops.runtime.ThreadedCameraPreviewServer``.

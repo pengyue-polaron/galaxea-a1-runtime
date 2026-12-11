@@ -9,7 +9,7 @@ Inference is composed from five independently reusable layers:
 
 | Layer | Owns |
 | --- | --- |
-| System | cameras, ROS topics, physical limits, and relay safety |
+| System | devices, cameras, physical limits, and relay safety |
 | Backend | exact code revision, dependency lock, environment, and engine |
 | Model | immutable source revision, checkpoint step, complete content manifest, and weight-specific contract |
 | Task catalog | approved runtime prompts plus explicit train/OOD provenance |
@@ -156,8 +156,7 @@ just pi05-smoke
 Setup is hardware-free: it verifies the backend checkout and lock, synchronizes
 the backend-local environment, fetches the exact model revision, and validates
 all artifact hashes. Smoke starts only the GPU policy server and sends synthetic
-camera/state inputs. It does not initialize ROS, open cameras, or publish robot
-commands.
+camera and state inputs without starting hardware services.
 
 The service and client exchange an exact startup handshake. It covers source and
 model revisions, manifest digest, the complete task catalog, camera keys and shapes, state/action

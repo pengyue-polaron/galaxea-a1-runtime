@@ -1,4 +1,4 @@
-"""Serve the A1 Robot plugin without exposing ROS outside the Runtime."""
+"""Serve the A1 Robot plugin over local IPC."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ def build_server(
     session_factory: SessionFactory | None = None,
     server_factory: ServerFactory = A1RuntimeServer,
 ) -> A1RuntimeServer:
-    """Build the service from one typed System config without opening ROS."""
+    """Build the service from one typed System config without opening hardware."""
 
     device = A1RuntimeDevice(
         system=system,

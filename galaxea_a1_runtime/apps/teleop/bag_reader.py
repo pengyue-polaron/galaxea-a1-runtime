@@ -1,4 +1,4 @@
-"""Read indexed native parts without ROS or a decoder subprocess."""
+"""Read indexed raw recording parts."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import zlib
 
 from galaxea_a1_runtime.apps.teleop.bag_contract import (
     CAPTURE_CLOCK,
-    CAPTURE_CONTRACT,
+    RAW_CAPTURE_CONTRACTS,
     IMAGE_ROLES,
     MANIFEST_NAME,
     part_paths,
@@ -30,12 +30,12 @@ def read_bag(
     manifest = json.loads((episode / MANIFEST_NAME).read_text())
     if (
         not isinstance(manifest, dict)
-        or manifest.get("capture_contract") != CAPTURE_CONTRACT
+        or manifest.get("capture_contract") not in RAW_CAPTURE_CONTRACTS
         or manifest.get("clock") != CAPTURE_CLOCK
         or manifest.get("status") != "finalized"
         or not isinstance(manifest.get("topics"), dict)
     ):
-        raise ValueError("reader requires a finalized native raw episode")
+        raise ValueError("reader requires a finalized raw episode")
     paths = part_paths(episode, manifest)
     remaining = None if image_end_indices is None else dict(image_end_indices)
     if remaining is not None and (
@@ -62,7 +62,7 @@ def read_bag(
                 if not remaining:
                     return
     if remaining:
-        raise ValueError(f"native episode lacks requested image indices: {remaining}")
+        raise ValueError(f"raw episode lacks requested image indices: {remaining}")
 
 
 def read_part(
@@ -79,20 +79,20 @@ def read_part(
     if any(
         path.is_symlink() or not path.is_file() for path in (binary_path, index_path)
     ):
-        raise ValueError(f"incomplete native part {index_path.name}")
+        raise ValueError(f"incomplete raw part {index_path.name}")
     with binary_path.open("rb") as binary, index_path.open(encoding="utf-8") as index:
         binary_size = os.fstat(binary.fileno()).st_size
         end = count = 0
         for line in index:
             if not line.endswith("\n"):
-                raise ValueError(f"truncated native index {index_path.name}")
+                raise ValueError(f"truncated raw index {index_path.name}")
             row = json.loads(line)
             if row == {"records": count, "binary_bytes": binary_size}:
                 if end != binary_size or not count or index.read(1):
-                    raise ValueError(f"invalid native part footer in {index_path.name}")
+                    raise ValueError(f"invalid raw part footer in {index_path.name}")
                 return
             if not isinstance(row, dict):
-                raise ValueError(f"invalid native index row in {index_path.name}")
+                raise ValueError(f"invalid raw index row in {index_path.name}")
             role = row.get("role")
             if (
                 not isinstance(role, str)
@@ -107,7 +107,7 @@ def read_part(
                 or row["source_ns"] < 0
                 or row["source_stamp_ns"] < 0
             ):
-                raise ValueError(f"invalid native record identity in {index_path.name}")
+                raise ValueError(f"invalid raw record identity in {index_path.name}")
             count += 1
             indices[role] += 1
             selected = (
@@ -128,9 +128,7 @@ def read_part(
                     or type(crc) is not int
                     or not 0 <= crc <= 0xFFFFFFFF
                 ):
-                    raise ValueError(
-                        f"invalid native image extent in {index_path.name}"
-                    )
+                    raise ValueError(f"invalid raw image extent in {index_path.name}")
                 end += size
                 load = (
                     selected
@@ -142,7 +140,7 @@ def read_part(
                     data = binary.read(size)
                     if len(data) != size or zlib.crc32(data) != crc:
                         raise ValueError(
-                            f"native image checksum mismatch in {binary_path.name}"
+                            f"raw image checksum mismatch in {binary_path.name}"
                         )
                     if role == "depth":
                         data = _decode_depth(data, row["step"] * row["height"])
@@ -150,7 +148,7 @@ def read_part(
                         row["data"] = data
             if selected:
                 yield row
-        raise ValueError(f"no closed footer in native part {index_path.name}")
+        raise ValueError(f"no closed footer in raw part {index_path.name}")
 
 
 def _validate_image(row):
@@ -172,7 +170,7 @@ def _validate_image(row):
             and (row.get("step") != width * 2 or row.get("bigendian") != 0)
         )
     ):
-        raise ValueError(f"invalid native {role} image metadata")
+        raise ValueError(f"invalid raw {role} image metadata")
 
 
 def _decode_depth(data: bytes, expected: int) -> bytes:
@@ -182,5 +180,5 @@ def _decode_depth(data: bytes, expected: int) -> bytes:
     except zlib.error as exc:
         raise ValueError("invalid compressed depth payload") from exc
     if len(raw) != expected or not decoder.eof or decoder.unused_data:
-        raise ValueError("native depth payload does not match its declared dimensions")
+        raise ValueError("raw depth payload does not match its declared dimensions")
     return raw

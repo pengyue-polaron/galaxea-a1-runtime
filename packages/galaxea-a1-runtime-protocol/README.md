@@ -9,7 +9,5 @@ validation, codecs, and thin gRPC client.
 python -m pip install galaxea-a1-runtime-protocol
 ```
 
-The distribution does not host a server, open ROS, acquire a command lease, or
-own a watchdog. Those safety and lifecycle responsibilities remain inside the
-`galaxea-a1-runtime` repository. It is developed and released from that same
-repository; there is intentionally no separate protocol repository.
+The server, command lease, and watchdog live in the `galaxea-a1-runtime`
+repository. The protocol package is developed and released from the same repository.

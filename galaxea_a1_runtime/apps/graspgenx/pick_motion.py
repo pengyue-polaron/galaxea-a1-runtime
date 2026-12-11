@@ -1,307 +1,123 @@
-"""Guarded live motion adapter for the pick application; never host commands."""
+"""Guarded A1 motion and measured arrival checks for GraspGenX."""
 
 from __future__ import annotations
 
 from contextlib import contextmanager
-from dataclasses import replace
-import threading
 import time
 
 import numpy as np
 from scipy.spatial.transform import Rotation
 
 from galaxea_a1_runtime.apps.reset.config import load_a1_home_pose
-from galaxea_a1_runtime.runtime.ros_feedback import ordered_joint_positions
+from galaxea_a1_runtime.kinematics.client import A1MotionClient
+from galaxea_a1_runtime.runtime.telemetry_ipc import vector_values
+
 from .pick_geometry import matrix, solve_best
 
 
 class PickMotion:
     def __init__(self, config, system, solver):
-        from galaxea_a1_runtime.runtime.ros1_env import configure_ros1_python
-
-        configure_ros1_python(config.root)
-        import rospy
-        from sensor_msgs.msg import JointState
-        from galaxea_a1_runtime.apps.reset.runner import A1HomeRunner
-        from galaxea_a1_runtime.apps.reset.progress import ResetProgress
-        from galaxea_a1_runtime.runtime.ros_feedback import GripperFeedbackCache
-
         self._session = False
-        self._session_error = None
         self.config, self.system, self.solver = config, system, solver
         self.pose = load_a1_home_pose(config.paths["reset_pose"], system=system)
-        self.runner = A1HomeRunner(self.pose, ResetProgress(("A1",)))
-        self.grip = GripperFeedbackCache()
-        self.subscription = rospy.Subscriber(
-            system.topics.gripper_feedback, JointState, self.grip.callback, queue_size=1
-        )
-        original_publish = self.runner.publish_target
-
-        def checked_publish(q):
-            self.current()
-            self.check_joints(q)
-            original_publish(q)
-
-        self.runner.publish_target = checked_publish
-
-        def settled_hold(rate):
-            # Honor the configured hold, rather than returning immediately at
-            # the reset runner's coarse joint tolerance before Cartesian settling.
-            deadline = time.monotonic() + self.runner.pose.motion.hold_s
-            while time.monotonic() < deadline:
-                self.runner.publish_target(self.runner.pose.positions)
-                if not self.runner.relay.is_active():
-                    raise RuntimeError("Relay left ACTIVE during pick settling")
-                rate.sleep()
-            return self.current()
-
-        self.runner.hold_target = settled_hold
-        self.runner.wait_for_joints = lambda **kwargs: self.current_wait(
-            kwargs["timeout_s"]
-        )
-        self.current_wait(self.pose.motion.tracker_alignment_timeout_s)
+        self.arm = A1MotionClient(
+            repo_root=config.root, config_path=system.path
+        ).connect()
 
     def check_joints(self, q):
         q = np.asarray(q)
+        safety = self.system.joint_safety
         if (
-            q.shape != (len(self.system.joint_safety.names),)
+            q.shape != (len(safety.names),)
             or not np.isfinite(q).all()
-            or np.any(q < self.system.joint_safety.lower_limits)
-            or np.any(q > self.system.joint_safety.upper_limits)
+            or np.any(q < safety.lower_limits)
+            or np.any(q > safety.upper_limits)
         ):
             raise ValueError("Invalid or out-of-limit joint vector")
 
     def current(self):
-        msg = self.runner.joints.cache.get(
-            max_age_s=self.system.joint_safety.max_feedback_age_s
-        )
-        if msg is None:
+        joints = self.arm.current_joints()
+        if joints is None:
             raise RuntimeError("Joint feedback is stale")
-        q = ordered_joint_positions(
-            msg,
-            self.system.joint_safety.names,
-            label="pick feedback",
-            allow_unnamed=False,
-        )
-        self.check_joints(q)
-        return q
-
-    def current_wait(self, timeout):
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            if (
-                self.runner.joints.cache.get(
-                    max_age_s=self.system.joint_safety.max_feedback_age_s
-                )
-                is not None
-            ):
-                return self.current()
-            time.sleep(0.02)
-        raise RuntimeError("No fresh pick joint feedback")
+        self.check_joints(joints)
+        return tuple(joints.tolist())
 
     def stroke(self):
-        value = self.grip.normalized(
-            max_age_s=self.system.joint_safety.max_feedback_age_s,
-            stroke_min_mm=self.system.gripper.stroke_min_mm,
-            stroke_max_mm=self.system.gripper.stroke_max_mm,
+        snapshot = self.arm.telemetry.poll()
+        values = vector_values(
+            snapshot["signals"].get("measured_gripper") if snapshot else None,
+            1,
+            self.system.joint_safety.max_feedback_age_s,
         )
-        if value is None:
+        if values is None:
             raise RuntimeError("Gripper feedback is stale")
-        return (
-            self.system.gripper.stroke_min_mm
-            + value
-            * (self.system.gripper.stroke_max_mm - self.system.gripper.stroke_min_mm)
-        ) / 1000
+        return values[0] / 1000.0
 
     @contextmanager
     def execution_session(self):
-        """One staged-control lease for motion; keep holds fresh during bounded IK."""
-        import rospy
-        from std_msgs.msg import Bool, String
-
+        """Retain one guarded lease across the screened pick phases."""
         if self._session:
             raise RuntimeError("Nested pick control session")
-        original_publish = self.runner.publish_target
-        profile_pub = rospy.Publisher(
-            "/a1_smooth_profile", String, queue_size=1, latch=True
-        )
-        profile_pub.publish(String(data="normal"))
-        stop = threading.Event()
-        lock = threading.Lock()
-        now0 = time.monotonic()
-        state = [
-            tuple(self.current()),
-            now0,
-            now0,
-        ]  # [q, updated_at, last_published_at]
-        period = 1.0 / self.pose.motion.hz
-        thread = None
-        self._session_error = None
-
-        def update(q):
-            if self._session_error is not None:
-                raise RuntimeError("Pick session stopped") from self._session_error
-            self.current()
-            self.check_joints(q)
-            q_tuple = tuple(q)
-            with lock:
-                now = time.monotonic()
-                state[:] = [q_tuple, now, now]
-                original_publish(q_tuple)
-
-        def publish_loop():
-            try:
-                while not stop.is_set():
-                    if rospy.is_shutdown():
-                        raise RuntimeError("ROS shutdown during pick session")
-                    with lock:
-                        q, updated, last_pub = state
-                        now = time.monotonic()
-                        if now - updated > self.config["session_idle_timeout_s"]:
-                            raise RuntimeError("Pick session command owner timed out")
-                        if not self.runner.relay.is_active():
-                            raise RuntimeError("Pick session relay is not fresh ACTIVE")
-                        if now - last_pub >= period:
-                            original_publish(q)
-                            state[2] = now
-                    stop.wait(period * 0.5)
-            except BaseException as exc:
-                self._session_error = exc
-                self.runner.enable_pub.publish(Bool(data=False))
-
+        self.arm.arm(idle_timeout_s=self.config["session_idle_timeout_s"])
+        self._session = True
         try:
-            relay, received = self.runner.relay.status()
-            if (
-                relay is None
-                or received is None
-                or relay.state != "LOCKED"
-                or time.monotonic() - received > self.system.relay.max_status_age_s
-            ):
-                raise RuntimeError("Pick session requires fresh LOCKED relay")
-            self.runner.wait_for_staged_alignment(
-                state[0],
-                timeout_s=self.pose.motion.tracker_alignment_timeout_s,
-                tolerance_rad=self.pose.motion.tracker_alignment_tolerance_rad,
-                rate=rospy.Rate(self.pose.motion.hz),
-            )
-            self.runner.enable_pub.publish(Bool(data=True))
-            self.runner.wait_for_relay_active(
-                timeout_s=self.pose.motion.relay_enable_timeout_s
-            )
-            state[1] = time.monotonic()
-            self.runner.publish_target = update
-            self._session = True
-            thread = threading.Thread(
-                target=publish_loop, name="pick-staged-publisher", daemon=True
-            )
-            thread.start()
             yield
-            if self._session_error is not None:
-                raise RuntimeError("Pick session failed") from self._session_error
+            self.arm.require_active()
         finally:
-            stop.set()
-            if thread is not None:
-                thread.join(timeout=self.system.relay.enable_timeout_s)
-            self.runner.enable_pub.publish(Bool(data=False))
-            self.runner.publish_target = original_publish
             self._session = False
-            if thread is not None and thread.is_alive():
-                raise RuntimeError("Pick publisher did not stop")
-            self._wait_locked()
+            self.arm.disarm()
 
-    def _session_move(self, before, grip, *, settle):
-        import rospy
+    def _settle(self, target):
+        motion = self.pose.motion
+        self.arm.wait_settled(
+            target_q=np.asarray(target),
+            joint_tol_rad=motion.goal_tolerance_rad,
+            settle_hold_s=motion.hold_s,
+            timeout_s=motion.hold_s + motion.tracker_alignment_timeout_s,
+        )
+        return self.current()
 
-        rate = rospy.Rate(self.pose.motion.hz)
-        # Gripper-only actions hold the arm; do not run a duplicate zero-length trajectory.
-        if not np.array_equal(before, self.runner.pose.positions):
-            self.runner.move_smooth(before, rate)
-        if grip is not None:
-            self.runner.close_gripper()
-        if settle:
-            final = self.runner.hold_target(rate)
+    def _move(self, before, goal, grip, *, reset, settle):
+        motion = self.pose.motion
+        delta = goal - before
+        max_delta = float(np.max(np.abs(delta)))
+        if max_delta > 0:
+            duration = max(
+                self.config["min_move_s"],
+                1.5 * max_delta / motion.max_velocity_rad_s,
+                motion.min_duration_s if reset else 0.0,
+            )
+            steps = max(1, int(np.ceil(duration * motion.hz)))
+            for step in range(steps + 1):
+                alpha = step / steps
+                smooth = alpha * alpha * (3.0 - 2.0 * alpha)
+                self.arm.stream_joints(before + delta * smooth)
+                if step < steps:
+                    time.sleep(duration / steps)
         else:
-            final = self.current()
-        if self._session_error is not None or not self.runner.relay.is_active():
-            raise RuntimeError("Pick session interrupted") from self._session_error
-        if (
-            settle
-            and np.max(np.abs(np.asarray(final) - self.runner.pose.positions))
-            > self.pose.motion.goal_tolerance_rad
-        ):
-            raise RuntimeError("Pick session endpoint joint error exceeds tolerance")
-        return final
+            self.arm.stream_joints(goal)
+        if grip is not None:
+            self.arm.set_gripper(grip)
+            time.sleep(self.pose.gripper.publish_s)
+        return self._settle(goal) if settle else self.current()
 
     def move(
         self, q, *, grip=None, geometry=None, held_object=None, reset=False, settle=True
     ):
-        before = self.current()
-        self.check_joints(q)
+        before = np.asarray(self.current())
+        goal = np.asarray(q)
+        self.check_joints(goal)
         if geometry is not None:
-            geometry.path(before, q, held_object=held_object)
-        relay, received = self.runner.relay.status()
-        if (
-            relay is None
-            or received is None
-            or time.monotonic() - received > self.system.relay.max_status_age_s
-            or relay.state != ("ACTIVE" if self._session else "LOCKED")
-        ):
-            raise RuntimeError(
-                f"Pick phase requires fresh LOCKED relay: {self.runner.relay.summary()}"
-            )
-        # Cubic interpolation has a peak derivative of 1.5; bound actual speed.
-        duration = max(
-            self.config["min_move_s"],
-            1.5
-            * float(np.max(np.abs(np.asarray(q) - before)))
-            / self.pose.motion.max_velocity_rad_s,
-        )
-        motion = replace(
-            self.pose.motion,
-            min_duration_s=max(duration, self.pose.motion.min_duration_s)
-            if reset
-            else duration,
-            max_velocity_rad_s=self.pose.motion.max_velocity_rad_s,
-        )
-        stroke = self.pose.gripper.closed_stroke_mm
-        if grip is not None:
-            if not 0 <= grip <= 1:
-                raise ValueError("Gripper must be normalized")
-            stroke = self.system.gripper.stroke_min_mm + grip * (
-                self.system.gripper.stroke_max_mm - self.system.gripper.stroke_min_mm
-            )
-        self.runner.pose = replace(
-            self.pose,
-            positions=tuple(q),
-            motion=motion,
-            gripper=replace(
-                self.pose.gripper, enabled=grip is not None, closed_stroke_mm=stroke
-            ),
-        )
+            geometry.path(before, goal, held_object=held_object)
+        if grip is not None and not 0 <= grip <= 1:
+            raise ValueError("Gripper must be normalized")
         if self._session:
-            return self._session_move(before, grip, settle=settle)
-        self.runner.run()
-        return self._wait_locked()
-
-    def _wait_locked(self):
-        deadline = time.monotonic() + self.system.relay.enable_timeout_s
-        while time.monotonic() < deadline:
-            relay, received = self.runner.relay.status()
-            fresh = (
-                received is not None
-                and time.monotonic() - received <= self.system.relay.max_status_age_s
-            )
-            if fresh and relay is not None:
-                if relay.state == "FAULT":
-                    raise RuntimeError(
-                        f"Relay fault after pick phase: {self.runner.relay.summary()}"
-                    )
-                if relay.state == "LOCKED":
-                    return self.current()
-            time.sleep(0.01)
-        raise RuntimeError(
-            f"Relay did not acknowledge phase completion: {self.runner.relay.summary()}"
-        )
+            return self._move(before, goal, grip, reset=reset, settle=settle)
+        with self.execution_session():
+            fresh = np.asarray(self.current())
+            if geometry is not None:
+                geometry.path(fresh, goal, held_object=held_object)
+            return self._move(fresh, goal, grip, reset=reset, settle=settle)
 
     def trajectory(self, waypoints, geometry):
         from .pick_trajectory import JointTrajectory
@@ -334,8 +150,6 @@ class PickMotion:
         return trajectory
 
     def follow(self, trajectory, geometry, *, on_waypoint=None):
-        import rospy
-
         if not self._session:
             raise RuntimeError("Continuous trajectory requires an execution session")
         start = np.asarray(self.current())
@@ -345,29 +159,18 @@ class PickMotion:
         ):
             raise RuntimeError("Robot moved since trajectory screening")
         geometry.path(start, trajectory.spline(0))
-        rate = rospy.Rate(self.pose.motion.hz)
+        period = 1.0 / self.pose.motion.hz
         steps = max(1, int(np.ceil(trajectory.duration * self.pose.motion.hz)))
         waypoint = 1
         for step in range(steps + 1):
             t = trajectory.duration * step / steps
-            self.runner.publish_target(trajectory.spline(t))
-            if not self.runner.relay.is_active():
-                raise RuntimeError("Relay left ACTIVE during continuous trajectory")
+            self.arm.stream_joints(trajectory.spline(t))
             if waypoint < len(trajectory.times) - 1 and t >= trajectory.times[waypoint]:
                 if on_waypoint is not None:
                     on_waypoint(waypoint, self.current())
                 waypoint += 1
-            rate.sleep()
-        self.runner.pose = replace(
-            self.runner.pose, positions=tuple(trajectory.spline(trajectory.duration))
-        )
-        final = self.runner.hold_target(rate)
-        if (
-            np.max(np.abs(np.asarray(final) - self.runner.pose.positions))
-            > self.pose.motion.goal_tolerance_rad
-        ):
-            raise RuntimeError("Continuous endpoint joint error exceeds tolerance")
-        return final
+            time.sleep(period)
+        return self._settle(trajectory.spline(trajectory.duration))
 
     def arrival(self, target, *, grasp=False):
         position_tolerance = (

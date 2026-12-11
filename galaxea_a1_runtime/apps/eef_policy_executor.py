@@ -1,12 +1,12 @@
 """Shared fail-closed EEF policy command execution.
 
-The executor is ROS-free: bridge modules inject their relay monitor, command
-publisher, shutdown predicate, and clocks. This keeps the activation sequence
-identical across policy backends and directly unit-testable without hardware.
+The executor stages a measured hold before arming and keeps the target current
+while a policy waits for cameras or inference.
 """
 
 from __future__ import annotations
 
+import threading
 import time
 from collections.abc import Callable
 from typing import Any
@@ -14,8 +14,73 @@ from typing import Any
 import numpy as np
 
 from galaxea_a1_runtime.hardware.eef_ik import IkSolution
-from galaxea_a1_runtime.runtime.staged_motion import StagedMotionGate
-from galaxea_a1_runtime.runtime.ros_feedback import wait_for_staged_joint_alignment
+from galaxea_a1_runtime.runtime.staged_motion import (
+    StagedMotionGate,
+    wait_for_staged_joint_alignment,
+)
+from galaxea_a1_runtime.runtime.telemetry_ipc import (
+    TelemetryIpcClient,
+    TelemetrySnapshot,
+)
+
+_FEEDBACK_PERIOD_S = 0.02
+_KEEPALIVE_PERIOD_S = 0.05
+
+
+class PolicyRuntime:
+    """Read feedback and refresh guarded commands while inference is in flight."""
+
+    def __init__(self) -> None:
+        self._telemetry = TelemetryIpcClient()
+        self._snapshot: TelemetrySnapshot | None = None
+        self._stop = threading.Event()
+        self._error: Exception | None = None
+        self._workers: list[threading.Thread] = []
+
+    def start(
+        self,
+        keepalive: Callable[[], None],
+        *,
+        on_snapshot: Callable[[TelemetrySnapshot], None] | None = None,
+    ) -> None:
+        def poll() -> None:
+            snapshot = self._telemetry.poll()
+            if snapshot is not None:
+                if on_snapshot is not None:
+                    on_snapshot(snapshot)
+                self._snapshot = snapshot
+
+        for name, tick, period in (
+            ("policy-feedback", poll, _FEEDBACK_PERIOD_S),
+            ("policy-keepalive", keepalive, _KEEPALIVE_PERIOD_S),
+        ):
+            worker = threading.Thread(target=self._run, args=(tick, period), name=name)
+            worker.start()
+            self._workers.append(worker)
+
+    def _run(self, tick: Callable[[], None], period: float) -> None:
+        try:
+            while not self._stop.is_set():
+                started = time.monotonic()
+                tick()
+                self._stop.wait(max(0.0, period - (time.monotonic() - started)))
+        except Exception as exc:
+            self._error = exc
+            self._stop.set()
+
+    def snapshot(self) -> TelemetrySnapshot | None:
+        self.is_shutdown()
+        return self._snapshot
+
+    def is_shutdown(self) -> bool:
+        if self._error is not None:
+            raise RuntimeError("A1 policy socket worker failed") from self._error
+        return self._stop.is_set()
+
+    def close(self) -> None:
+        self._stop.set()
+        for worker in self._workers:
+            worker.join()
 
 
 class EefPolicyExecutor(StagedMotionGate):
@@ -62,8 +127,7 @@ class EefPolicyExecutor(StagedMotionGate):
         self.enable_motion()
 
         target = np.asarray(policy_action, dtype=np.float64).reshape(8).copy()
-        self.commander.publish_action(target, publish_gripper=False)
-        self.commander.publish_gripper(float(target[7]))
+        self.commander.publish_action(target, publish_gripper=True)
         return target
 
     def hold_for_replan(self) -> None:
@@ -110,17 +174,13 @@ def close_policy_resources(
     *,
     policy_label: str,
     executor: EefPolicyExecutor,
-    ik_solver: Any,
-    timer: Any | None,
+    runtime: PolicyRuntime,
     cameras: Any | None,
     client: Any | None,
 ) -> None:
     """Close bridge-owned resources in the fail-closed shutdown order."""
 
-    operations = [executor.disable_motion]
-    if timer is not None:
-        operations.append(timer.shutdown)
-    operations.append(ik_solver.close)
+    operations = [runtime.close, executor.disable_motion]
     if cameras is not None:
         operations.append(cameras.close)
     if client is not None:

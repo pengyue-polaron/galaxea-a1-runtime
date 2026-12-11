@@ -1,4 +1,4 @@
-"""URDF forward kinematics and the single TRAC-IK execution factory."""
+"""URDF forward kinematics and the in-process IK factory."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from galaxea_a1_runtime.configuration.system import SystemConfig
 
 
 if TYPE_CHECKING:
-    from galaxea_a1_runtime.hardware.trac_ik import TracIkSolver
+    from galaxea_a1_runtime.hardware.fast_ik import FastLmIkSolver
 
 
 @dataclass(frozen=True)
@@ -25,7 +25,7 @@ class IkSolution:
     orientation_error_rad: float
     max_joint_delta_rad: float
     solve_time_s: float
-    backend: str = "trac_ik_distance"
+    backend: str
 
 
 class A1EefIkTargetRejected(RuntimeError):
@@ -39,7 +39,7 @@ class _RevoluteJoint:
 
 
 class A1EefKinematics:
-    """Independently verify TRAC-IK endpoints against the tracked A1 URDF."""
+    """Independently verify IK endpoints against the tracked A1 URDF."""
 
     def __init__(
         self,
@@ -86,21 +86,10 @@ class A1EefKinematics:
         return transform
 
 
-def build_eef_ik_solver(system: SystemConfig) -> TracIkSolver:
-    from galaxea_a1_runtime.hardware.trac_ik import TracIkSolver
+def build_eef_ik_solver(system: SystemConfig) -> FastLmIkSolver:
+    from galaxea_a1_runtime.hardware.fast_ik import build_fast_ik_solver
 
-    config = system.eef_ik
-    joints = system.joint_safety
-    return TracIkSolver(
-        system=system,
-        urdf_path=config.urdf,
-        joint_names=joints.names,
-        lower_limits=joints.lower_limits,
-        upper_limits=joints.upper_limits,
-        position_tolerance_m=config.position_tolerance_m,
-        orientation_tolerance_rad=config.orientation_tolerance_rad,
-        max_solution_delta_rad=config.max_solution_delta_rad,
-    )
+    return build_fast_ik_solver(system)
 
 
 def _load_chain(

@@ -5,7 +5,10 @@ from __future__ import annotations
 from argparse import Namespace
 from pathlib import Path
 
-from galaxea_a1_runtime.apps.eef_policy_cli import run_eef_policy_bridge
+from galaxea_a1_runtime.apps.eef_policy_cli import (
+    interrupt_on_shutdown,
+    run_eef_policy_bridge,
+)
 from galaxea_a1_runtime.apps.lingbot.config import (
     default_config_path,
     load_lingbot_config,
@@ -52,20 +55,21 @@ def main() -> int:
     )
     if not config.execution.execute:
         warning("Dry run: execution.execute=false in the deployment config.")
-    bridge = A1LingBotEEBridge(
-        config,
-        task,
-        run_id=args.run_id,
-        front_video_filename=args.front_video_filename,
-        wrist_video_filename=args.wrist_video_filename,
-    )
-    return run_eef_policy_bridge(
-        bridge,
-        break_status_line=bridge.live_status.break_line,
-        record_outcome=lambda kind, message: record_lingbot_run_outcome(
-            config.recording.output_root,
-            args.run_id,
-            kind=kind,
-            message=message,
-        ),
-    )
+    with interrupt_on_shutdown():
+        bridge = A1LingBotEEBridge(
+            config,
+            task,
+            run_id=args.run_id,
+            front_video_filename=args.front_video_filename,
+            wrist_video_filename=args.wrist_video_filename,
+        )
+        return run_eef_policy_bridge(
+            bridge,
+            break_status_line=bridge.live_status.break_line,
+            record_outcome=lambda kind, message: record_lingbot_run_outcome(
+                config.recording.output_root,
+                args.run_id,
+                kind=kind,
+                message=message,
+            ),
+        )

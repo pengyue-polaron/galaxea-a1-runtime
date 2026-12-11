@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-from typing import Any
+from collections.abc import Callable, Sequence
 
 import numpy as np
 
 from galaxea_a1_runtime.console import warning
-from galaxea_a1_runtime.hardware.eef_bridge import pose_msg_to_xyz_quat
+from galaxea_a1_runtime.hardware.eef_bridge import pose_sample_to_xyz_quat
 from galaxea_a1_runtime.policies.eef_actions import (
     EefActionTransformConfig,
     absolute_action_to_relative,
@@ -17,7 +16,11 @@ from galaxea_a1_runtime.policies.eef_actions import (
     relative_action_to_absolute,
     validate_policy_action,
 )
-from galaxea_a1_runtime.hardware.freshness import LatestMessageCache
+from galaxea_a1_runtime.runtime.telemetry_ipc import (
+    TelemetrySnapshot,
+    sample_is_fresh,
+    vector_values,
+)
 
 
 class EefPolicyState:
@@ -26,66 +29,63 @@ class EefPolicyState:
     def __init__(
         self,
         *,
+        snapshot: Callable[[], TelemetrySnapshot | None],
         action_config: EefActionTransformConfig,
         pose_mode: str,
         max_feedback_age_s: float,
     ) -> None:
+        self.snapshot = snapshot
         self.action_config = action_config
         self.pose_mode = pose_mode
         self.max_feedback_age_s = max_feedback_age_s
-        self.pose_feedback: LatestMessageCache[Any] = LatestMessageCache()
-        self.gripper_feedback: LatestMessageCache[float] = LatestMessageCache()
         self.episode_origin: np.ndarray | None = None
 
-    def pose_callback(self, msg: Any) -> None:
-        if (
-            pose_msg_to_xyz_quat(msg, min_quat_norm=self.action_config.min_quat_norm)
-            is None
-        ):
-            self.pose_feedback.clear()
-            return
-        self.pose_feedback.set(msg)
+    def _pose(
+        self, snapshot: TelemetrySnapshot
+    ) -> tuple[np.ndarray, np.ndarray] | None:
+        sample = snapshot["eef_pose"]
+        if not sample_is_fresh(sample, self.max_feedback_age_s):
+            return None
+        return pose_sample_to_xyz_quat(
+            sample, min_quat_norm=self.action_config.min_quat_norm
+        )
 
-    def gripper_callback(self, msg: Any) -> None:
-        positions = getattr(msg, "position", ())
-        if not positions:
-            self.gripper_feedback.clear()
-            return
+    def _gripper(self, snapshot: TelemetrySnapshot) -> float | None:
+        values = vector_values(
+            snapshot["signals"].get("measured_gripper"), 1, self.max_feedback_age_s
+        )
+        if values is None:
+            return None
         try:
-            value = float(positions[0])
-            gripper_norm_from_stroke(value, self.action_config)
-        except (OverflowError, TypeError, ValueError):
-            self.gripper_feedback.clear()
-            return
-        self.gripper_feedback.set(value)
+            return gripper_norm_from_stroke(values[0], self.action_config)
+        except ValueError:
+            return None
 
     def pose_is_fresh(self) -> bool:
         return self.current_xyz_quat() is not None
 
     def gripper_is_fresh(self) -> bool:
-        return self.gripper_feedback.get(max_age_s=self.max_feedback_age_s) is not None
-
-    def current_pose_message(self) -> Any | None:
-        return self.pose_feedback.get(max_age_s=self.max_feedback_age_s)
+        snapshot = self.snapshot()
+        return snapshot is not None and self._gripper(snapshot) is not None
 
     def current_xyz_quat(self) -> tuple[np.ndarray, np.ndarray] | None:
-        return pose_msg_to_xyz_quat(
-            self.current_pose_message(),
-            min_quat_norm=self.action_config.min_quat_norm,
-        )
+        snapshot = self.snapshot()
+        return None if snapshot is None else self._pose(snapshot)
 
     def current_xyz(self) -> np.ndarray | None:
         value = self.current_xyz_quat()
         return None if value is None else value[0]
 
     def current_absolute_action(self) -> np.ndarray | None:
-        pose = self.current_xyz_quat()
-        gripper = self.gripper_feedback.get(max_age_s=self.max_feedback_age_s)
+        snapshot = self.snapshot()
+        if snapshot is None:
+            return None
+        pose = self._pose(snapshot)
+        gripper = self._gripper(snapshot)
         if pose is None or gripper is None:
             return None
         xyz, quat = pose
-        gripper_norm = gripper_norm_from_stroke(gripper, self.action_config)
-        return self._normalize(np.concatenate([xyz, quat, [gripper_norm]]))
+        return self._normalize(np.concatenate([xyz, quat, [gripper]]))
 
     def ensure_episode_origin(self) -> np.ndarray | None:
         if self.episode_origin is None:

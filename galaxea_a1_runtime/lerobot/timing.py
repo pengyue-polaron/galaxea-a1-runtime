@@ -7,6 +7,7 @@ from pathlib import Path
 
 from galaxea_a1_runtime.schema import BAG_CAPTURE_CLOCK, BAG_CAPTURE_CONTRACT
 
+RAW_CAPTURE_CONTRACTS = (BAG_CAPTURE_CONTRACT, "a1_native_raw_v1")
 LEGACY_DATASET_CAPTURE_CONTRACT = "rosbag2_mcap_aligned_v1"
 
 
@@ -62,10 +63,13 @@ def validate_timing(root: Path, *, info, provenance):
     if "capture_contract" not in provenance:
         return
     capture_contract = provenance["capture_contract"]
-    if capture_contract not in (BAG_CAPTURE_CONTRACT, LEGACY_DATASET_CAPTURE_CONTRACT):
+    if capture_contract not in (
+        *RAW_CAPTURE_CONTRACTS,
+        LEGACY_DATASET_CAPTURE_CONTRACT,
+    ):
         raise ValueError("unsupported collection capture contract")
-    native = capture_contract == BAG_CAPTURE_CONTRACT
-    clock = BAG_CAPTURE_CLOCK if native else "ros_system_time"
+    host_clock = capture_contract in RAW_CAPTURE_CONTRACTS
+    clock = BAG_CAPTURE_CLOCK if host_clock else "ros_system_time"
     import pyarrow.parquet as pq
 
     counts = {}
@@ -93,7 +97,7 @@ def validate_timing(root: Path, *, info, provenance):
         for prefix in prefixes
         for field in ("source_ns", "receive_ns", "receive_fallback", "message_index")
     )
-    if native:
+    if host_clock:
         required.update(f"{prefix}_source_stamp_ns" for prefix in prefixes)
     required.update(
         f"{role}_{field}" for role in image_roles for field in ("reused", "offset_ns")
@@ -140,7 +144,7 @@ def validate_timing(root: Path, *, info, provenance):
             expected = origin + row["grid_index"] * 1_000_000_000 // info["fps"]
             if row["sample_time_ns"] != expected or not origin <= expected < end:
                 raise ValueError("training clock differs from physical-time grid")
-            if native and any(
+            if host_clock and any(
                 type(stamp := row[f"{prefix}_source_stamp_ns"]) is not int or stamp < 0
                 for prefix in prefixes
             ):

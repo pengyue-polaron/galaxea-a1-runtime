@@ -37,49 +37,34 @@ from galaxea_a1_runtime.apps.pi05.kitchen_worker import (
 )
 from galaxea_a1_runtime.configuration.paths import KITCHEN_CONFIG
 from galaxea_a1_runtime.console import info, success
-from galaxea_a1_runtime.hardware.eef_bridge import pose_msg_to_xyz_quat
-from galaxea_a1_runtime.hardware.freshness import LatestMessageCache
+from galaxea_a1_runtime.hardware.eef_bridge import pose_sample_to_xyz_quat
 from galaxea_a1_runtime.hardware.video_recorder import recording_run_id
-from galaxea_a1_runtime.runtime.ros_feedback import (
-    A1JointStateCache,
-    GripperFeedbackCache,
+from galaxea_a1_runtime.gripper import normalize_stroke
+from galaxea_a1_runtime.runtime.telemetry_ipc import (
+    TelemetryIpcClient,
+    joint_positions,
+    sample_is_fresh,
+    vector_values,
 )
 from galaxea_a1_runtime.policies.eef_actions import build_action_transform_config
 
 
 class LiveObservations:
-    def __init__(self, config: KitchenConfig, root: Path, resources: ExitStack):
+    def __init__(self, config: KitchenConfig, resources: ExitStack):
         from galaxea_a1_runtime.apps.policy_camera import PolicyCameraSession
-        from galaxea_a1_runtime.runtime.ros1_env import configure_ros1_python
 
-        configure_ros1_python(root)
-        import rospy
-        from geometry_msgs.msg import PoseStamped
-        from sensor_msgs.msg import JointState
-
-        rospy.init_node(
-            "kitchen_pi05_observation", anonymous=True, disable_signals=True
-        )
         self.config = config
-        self.pose = LatestMessageCache()
-        self.joints = A1JointStateCache(config.system.joint_safety.names)
-        self.gripper = GripperFeedbackCache()
-        topics = config.system.topics
-        for topic, message, callback in (
-            (topics.eef_pose, PoseStamped, self.pose.callback),
-            (topics.joint_states, JointState, self.joints.callback),
-            (topics.gripper_feedback, JointState, self.gripper.callback),
-        ):
-            subscriber = rospy.Subscriber(topic, message, callback, queue_size=1)
-            resources.callback(subscriber.unregister)
+        self.telemetry = TelemetryIpcClient()
         self.cameras = PolicyCameraSession(
             config.system, front_key="front", wrist_key="wrist"
         )
         resources.callback(self.cameras.close)
 
-    def read_joints(self) -> np.ndarray | None:
-        return self.joints.positions(
-            max_age_s=self.config.system.joint_safety.max_feedback_age_s
+    def read_joints(self) -> tuple[float, ...] | None:
+        safety = self.config.system.joint_safety
+        snapshot = self.telemetry.poll(max_age_s=safety.max_feedback_age_s)
+        return joint_positions(
+            snapshot, safety.names, max_age_s=safety.max_feedback_age_s
         )
 
     def read(self, after: float, stop: threading.Event) -> dict[str, np.ndarray] | None:
@@ -87,23 +72,42 @@ class LiveObservations:
         deadline = time.monotonic() + system.joint_safety.state_timeout_s
         while not stop.is_set() and time.monotonic() < deadline:
             images = self.cameras.read_observation(after_monotonic_s=after)
-            pose = pose_msg_to_xyz_quat(
-                self.pose.get(max_age_s=system.eef.max_feedback_age_s),
-                min_quat_norm=system.eef.min_quat_norm,
+            snapshot = self.telemetry.poll(
+                max_age_s=system.joint_safety.max_feedback_age_s
             )
-            joints = self.read_joints()
-            gripper = self.gripper.normalized(
+            if snapshot is None:
+                stop.wait(0.005)
+                continue
+            pose_sample = snapshot["eef_pose"]
+            pose = (
+                pose_sample_to_xyz_quat(
+                    pose_sample, min_quat_norm=system.eef.min_quat_norm
+                )
+                if sample_is_fresh(pose_sample, system.eef.max_feedback_age_s)
+                else None
+            )
+            joints = joint_positions(
+                snapshot,
+                system.joint_safety.names,
                 max_age_s=system.joint_safety.max_feedback_age_s,
-                stroke_min_mm=system.gripper.stroke_min_mm,
-                stroke_max_mm=system.gripper.stroke_max_mm,
+            )
+            stroke = vector_values(
+                snapshot["signals"].get("measured_gripper"),
+                1,
+                system.joint_safety.max_feedback_age_s,
             )
             if (
                 images is not None
                 and pose is not None
                 and joints is not None
-                and gripper is not None
+                and stroke is not None
             ):
                 xyz, quaternion = pose
+                gripper = normalize_stroke(
+                    stroke[0],
+                    stroke_min_mm=system.gripper.stroke_min_mm,
+                    stroke_max_mm=system.gripper.stroke_max_mm,
+                )
                 state = np.asarray(
                     (*xyz, *quaternion, *joints, gripper), dtype=np.float32
                 )
@@ -204,7 +208,6 @@ def offline(
 
 def live(
     config: KitchenConfig,
-    root: Path,
     worker: socket.socket,
     task: str,
     execute: bool,
@@ -239,7 +242,7 @@ def live(
 
     with ExitStack() as resources:
         resources.callback(report_steps, force=True)
-        observations = LiveObservations(config, root, resources)
+        observations = LiveObservations(config, resources)
         prompt = config.prompts[task]
         announce_progress(
             "inference",
@@ -261,7 +264,6 @@ def live(
             from galaxea_a1_runtime.hardware.eef_ik import build_eef_ik_solver
 
             solver = build_eef_ik_solver(config.system)
-            resources.callback(solver.close)
         warmup_actions, _ = predict(
             worker, warmup, prompt, 10.0, action_dim=config.action_dim
         )
@@ -458,7 +460,6 @@ def main() -> int:
             else:
                 live(
                     config,
-                    root,
                     worker,
                     args.task,
                     args.mode == "run",

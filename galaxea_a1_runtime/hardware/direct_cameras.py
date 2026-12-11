@@ -1,11 +1,11 @@
-"""ROS-free direct camera service and read-only HTTP camera reader for Galaxea A1.
+"""direct camera service and read-only HTTP camera reader for Galaxea A1.
 
 Provides two ``embodied_ops.runtime.CameraReader`` implementations:
 
 - :func:`make_a1_http_camera_reader`: connects read-only to the live
   ``CameraWebPreview`` HTTP server (mapping ``front`` -> ``agent``) without
   opening hardware camera devices.
-- :class:`DirectCameraService`: opt-in single-owner ROS-free capture service
+- :class:`DirectCameraService`: opt-in single-owner capture service
   wrapping ``hardware/cameras.py`` (RealSense + V4L2/OpenCV). Shares the
   host daemon's ownership lock.
 """
@@ -65,7 +65,7 @@ def _bgr_to_jpeg(frame_bgr: Any, *, quality: int = 80) -> bytes:
 
 
 class DirectCameraService:
-    """Opt-in single-owner ROS-free background camera reader implementing ``CameraReader``."""
+    """Opt-in single-owner background camera reader implementing ``CameraReader``."""
 
     def __init__(
         self,

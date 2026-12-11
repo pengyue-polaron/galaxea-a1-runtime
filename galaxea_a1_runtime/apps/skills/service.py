@@ -1,8 +1,8 @@
-"""Unified ROS-free Guarded Skill Service & HTTP Server for Galaxea A1.
+"""Unified Guarded Skill Service & HTTP Server for Galaxea A1.
 
 Mirrors OpenArm's skill & MCP paradigm over ``embodied_ops.skills`` so VLM/LLM
 agents, GraspGen pipelines, and evaluation harnesses control both OpenArm and
-Galaxea A1 through the exact same HTTP and MCP contracts with zero ROS imports.
+Galaxea A1 through the same HTTP and MCP contracts.
 """
 
 from __future__ import annotations
@@ -309,11 +309,11 @@ def build_a1_skill_service(
     direct_cameras: bool = False,
     endpoint: str | None = None,
 ) -> A1SkillService:
-    """Construct ``A1SkillService`` for ``dryrun`` or ``real`` without importing ROS.
+    """Construct ``A1SkillService`` for ``dryrun`` or ``real``.
 
     Camera observation precedence:
     1. Explicit ``camera_reader`` if provided.
-    2. ``direct_cameras=True`` -> starts opt-in ROS-free ``DirectCameraService``
+    2. ``direct_cameras=True`` -> starts opt-in ``DirectCameraService``
        (exclusive device owner, available while the host camera daemon is stopped).
     3. ``camera_preview_url`` (or live ``real`` backend default from
        ``system.web_preview``, typically ``http://127.0.0.1:8088``, when neither
@@ -428,9 +428,7 @@ def serve_a1_skill_server(
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(
-        description="Galaxea A1 unified HTTP Skill Server (ROS-free)"
-    )
+    parser = argparse.ArgumentParser(description="Galaxea A1 unified HTTP Skill Server")
     parser.add_argument("--backend", default="dryrun", choices=("dryrun", "real"))
     parser.add_argument("--host", default=DEFAULT_A1_SKILL_HOST)
     parser.add_argument("--port", type=int, default=DEFAULT_A1_SKILL_PORT)

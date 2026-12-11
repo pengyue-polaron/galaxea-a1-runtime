@@ -62,14 +62,6 @@ build-runtime *args:
 models:
     {{vpy}} {{repo}}/scripts/models/model_store.py doctor --repo-root "{{repo}}"
 
-# Build the isolated upstream TRAC-IK adapter without hardware access.
-trac-ik-setup:
-    {{vpy}} -m galaxea_a1_runtime.apps.trac_ik_setup
-
-# Hardware-free runtime readiness check, separate from static configuration validation.
-trac-ik-check:
-    {{vpy}} -m galaxea_a1_runtime.apps.trac_ik_setup --check
-
 model-fetch config:
     {{vpy}} {{repo}}/scripts/models/model_store.py fetch \
         --repo-root "{{repo}}" "{{config}}"
@@ -281,12 +273,12 @@ grasp-demo:
 grasp-reset:
     {{vpy}} -m galaxea_a1_runtime.apps.graspgenx.pick_service --config configs/graspgenx/agentview.toml reset
 
-# ── Unified Skills & MCP (ROS-free, shared embodied-ops contract) ────────────
+# ── Unified Skills & MCP (shared embodied-ops contract) ────────────
 
-# Run the unified ROS-free HTTP Skill Server (`dryrun` or `real`; pass flags like `--port 8780 --camera-preview-url http://127.0.0.1:8088`).
+# Run the unified HTTP Skill Server (`dryrun` or `real`; pass flags like `--port 8780 --camera-preview-url http://127.0.0.1:8088`).
 skill-server backend="dryrun" *args:
     {{vpy}} -m galaxea_a1_runtime.apps.skills.service --backend "{{backend}}" {{args}}
 
-# Run the unified ROS-free MCP stdio bridge (in-process or forwarding to skill-url).
+# Run the unified MCP stdio bridge (in-process or forwarding to skill-url).
 skill-mcp *args:
     {{vpy}} -m galaxea_a1_runtime.apps.skills.mcp_bridge {{args}}

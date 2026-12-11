@@ -12,22 +12,8 @@ from galaxea_a1_runtime.configuration.base import (
     floating,
     integer,
     require_exact_keys,
-    required_table,
     string,
 )
-
-
-@dataclass(frozen=True)
-class ObservabilityTopicsConfig:
-    front_image: str
-    wrist_image: str
-    staged_joint_state: str
-    host_joint_state: str
-    gripper_feedback_state: str
-    gripper_target_state: str
-    gripper_command_state: str
-    workflow_status: str
-    diagnostics: str
 
 
 @dataclass(frozen=True)
@@ -46,7 +32,6 @@ class ObservabilityConfig:
     camera_retry_s: float
     startup_timeout_s: float
     shutdown_timeout_s: float
-    topics: ObservabilityTopicsConfig
 
     def validate(self) -> None:
         try:
@@ -102,15 +87,8 @@ def parse_observability_config(
             "camera_retry_s",
             "startup_timeout_s",
             "shutdown_timeout_s",
-            "topics",
         },
         label="observability",
-    )
-    topics = required_table(data, "topics")
-    require_exact_keys(
-        topics,
-        required=set(ObservabilityTopicsConfig.__annotations__),
-        label="observability.topics",
     )
     config = ObservabilityConfig(
         enabled=boolean(data, "enabled"),
@@ -127,12 +105,6 @@ def parse_observability_config(
         camera_retry_s=floating(data, "camera_retry_s"),
         startup_timeout_s=floating(data, "startup_timeout_s"),
         shutdown_timeout_s=floating(data, "shutdown_timeout_s"),
-        topics=ObservabilityTopicsConfig(
-            **{
-                name: string(topics, name)
-                for name in ObservabilityTopicsConfig.__annotations__
-            }
-        ),
     )
     config.validate()
     return config

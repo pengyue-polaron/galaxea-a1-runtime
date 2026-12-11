@@ -1,8 +1,6 @@
 # GraspGenX snapshot preview and calibration review
 
-This workflow runs geometric grasp inference on a saved RGB-D scene. It has no
-ROS imports, command publishers, robot session, or execution option. It is an
-offline experiment, separate from the registered live policy deployments.
+This offline workflow runs geometric grasp inference on a saved RGB-D scene.
 
 The app lives in `galaxea_a1_runtime/apps/graspgenx/`. The model runs in
 `external/graspgenx/.venv`; the main runtime environment is unchanged. Setup
@@ -129,17 +127,15 @@ results, not robot grasp-success measurements.
 
 Before live execution, establish camera-to-base calibration, physical gripper
 geometry/TCP correspondence and collision-aware approach planning, then add a
-registered runtime adapter through the existing guarded IK/tracker/relay path.
+registered runtime adapter through the guarded IK and runtime relay path.
 This preview provides none of those motion capabilities.
 
 ## Calibration and A1 offline IK integration
 
 `calibration.py` fits measured 3D point correspondences; `robot_plan.py` converts
-one calibrated candidate to A1 `arm_seg6` targets and invokes the existing
-TRAC-IK worker in its isolated, device-free container. Neither command starts
-the driver, attaches a command publisher, enables the relay, or executes a
-grasp. Passing offline IK is not permission or sufficient evidence for motion.
-The LAN snapshot viewer remains read-only.
+one calibrated candidate to A1 `arm_seg6` targets and solves them with
+`FastLmIkSolver` in process. Both tools run offline. The LAN snapshot viewer
+is read-only.
 
 AgentView is a fixed camera: its camera-to-base transform is the **eye-to-hand**
 calibration result. This is not an additional calibration on top of a second
@@ -234,8 +230,7 @@ reset pose may be used for an offline study, but is not live robot feedback.
 ```
 
 The plan contains pregrasp, approach, closure and lift targets with normalized
-gripper values and native IK diagnostics. Workspace violations are rejected,
-not capped to a different grasp location. Both requested and solved FK
+gripper values and IK diagnostics. Workspace violations are rejected. Both requested and solved FK
 endpoints must lie inside the System workspace. System IK tolerances and
 joint-displacement limits remain unchanged. Subsequent offline solves use the
 previous predicted joint solution; real execution must instead use fresh
@@ -244,8 +239,7 @@ seed to pregrasp, swept-volume collision proof, object-retention feedback,
 velocity profile or live scene freshness gate in this offline tool.
 
 The 2026-11-05 integration validation used temporary **synthetic** calibration
-and tool records, the actual saved model candidate, and the real native IK
-worker. It passed 16 checks, including transform direction, independent-point
+and tool records, the saved model candidate, and the endpoint solver used at the time. It passed 16 checks, including transform direction, independent-point
 fit, malformed inputs, workspace rejection and a six-waypoint IK sequence.
 `outputs/graspgenx/robot_integration_checks.json` records those checks. This did
 not calibrate the physical installation or perform a grasp.
@@ -275,10 +269,7 @@ For acquisition, aim for 15–25 diverse, settled poses and at least five
 additional held-out poses. Rotate about different axes as well as translating;
 translation-only samples cannot determine the hand-eye relationship. Keep the
 board clearly visible and retain the same camera resolution/intrinsics. Use
-guarded Teleop for movement, not manual pushing of a powered arm. Driver and
-fresh named feedback must be restored before acquisition: the 2026-11-05
-read-only probe found stale ROS node registrations, refused driver connections,
-and no joint/relay messages within the five-second observation windows.
+guarded Teleop for movement, not manual pushing of a powered arm. Verify that the runtime reports fresh named joint feedback before acquisition.
 
 Official references: [GraspGenX gripper assets](https://huggingface.co/datasets/adithyamurali/gripper_descriptions),
 [Galaxea A1/G1 hardware](https://docs.galaxea-ai.com/Guide/A1/A1_Hardware_Guide/),
@@ -287,8 +278,8 @@ and [OpenCV hand-eye calibration](https://docs.opencv.org/4.12.0/d9/d0c/group__c
 ## CAD registration experiment (2026-11-05)
 
 AgentView aligned depth is enabled in System at 640x480. `registration_capture`
-reads RGB-D from the persistent host camera service and subscribes to ROS 1
-named joints and relay status. It requires LOCKED relay, stationary joints,
+reads RGB-D from the persistent host camera service and named joint and relay
+feedback from `a1-telemetry.sock`. It requires LOCKED relay, stationary joints,
 fresh feedback, and bounded source timestamp skew. Use the matching front color
 intrinsics from `a1-camera-info.json` in the managed process-state directory.
 The depth array stores aligned `uint16` millimeters, and deprojection uses the
@@ -433,8 +424,8 @@ Artifacts under `outputs/calibration/model_registration_20261105/`:
 
 Fresh bridge RGB-D and named joint feedback are in
 `outputs/graspgenx/deployment_capture_01/`. `prepare` accepts this capture format
-as well as the original diagnostic format; ROS aligned 16UC1 depth is converted
-from millimeters and full color CameraInfo is used for deprojection.
+and uses aligned 16UC1 depth in millimeters and full color intrinsics for
+deprojection.
 `deployment_scene_01` and `deployment_preview_01` contain 200 G1 candidates,
 17 passing the 5 mm observed-surface screen. All 17 were evaluated with the
 accepted calibration, nominal tool, a 10 cm approach, a 10 cm base-Z lift,
@@ -451,7 +442,7 @@ unseen-cable, or self-collision guarantees.
 The standard guarded reset runner then executed
 `configs/poses/graspgenx_pregrasp_198_20261105.toml`, with gripper disabled,
 20 s minimum duration and 0.08 rad/s maximum joint velocity. It used the
-existing joint target, tracker and fail-closed relay route. Fresh feedback
+guarded joint target and runtime relay route. Fresh feedback
 and stationary RGB-D afterward are in
 `outputs/graspgenx/pregrasp_observation_01/`. Maximum joint tracking error was
 0.03336 rad, while measured FK remained 23.13 mm from the requested Cartesian
@@ -655,10 +646,10 @@ Vendor controller gains are unchanged. Actual cycle timing needs a new live run.
 
 After scene verification, transit, grasp, lift, release and park share one
 ACTIVE staged-control session. Camera capture and planning still happen while
-LOCKED. A single publisher holds the last validated joint target while bounded
+LOCKED. One command owner refreshes the last validated joint target while bounded
 IK/path work runs, checks fresh joint/relay feedback each tick, and disables on
 failure. `session_idle_timeout_s` bounds main-thread command inactivity; it is
-not refreshed by the publisher itself. Cleanup stops and joins the publisher,
+independent of command refresh. Cleanup stops refreshing the command,
 disables motion, and waits for LOCKED before returning. Standalone reset uses
 the same session for returning and closing the jaws.
 
@@ -692,10 +683,9 @@ backend. This follows the request-count/output-reduction principles in the
 
 ### Temporarily resident demo runtime
 
-`keep_runtime_alive = true` in the pick configuration retains the driver,
-tracker and relay after a successful job. Idle motion stays disabled/LOCKED.
-A job may reuse only the same controller PID/start identity, System digest and
-exact container IDs; competing command publishers still reject startup.
+`keep_runtime_alive = true` in the pick configuration retains the runtime after
+a successful job with the relay `LOCKED`. Each job verifies the owning process,
+System digest, and managed runtime identity before acquiring the command lease.
 Failures/cancellation tear down the owned runtime. Gracefully stopping
 `just grasp-service` also stops the resident runtime. A dead controller's stale
 ownership marker is not silently adopted by a new controller.

@@ -15,8 +15,8 @@ from embodied_ops.export_queue import (
     recordings_root as _recordings_root,
 )
 from galaxea_a1_runtime.apps.teleop.bag_contract import (
-    CAPTURE_CONTRACT,
-    is_native_recording,
+    RAW_CAPTURE_CONTRACTS,
+    is_raw_recording,
     lock_recording,
 )
 from galaxea_a1_runtime.console import info, warning
@@ -33,16 +33,16 @@ def recordings_root(config) -> Path:
     return _recordings_root(config.collection.dataset_root.parent)
 
 
-def _native_recordings(root: Path) -> list[tuple[Path, dict]]:
+def _raw_recordings(root: Path) -> list[tuple[Path, dict]]:
     return [
         (bag, manifest)
         for bag, manifest in raw_recordings(root)
-        if is_native_recording(bag, manifest)
+        if is_raw_recording(bag, manifest)
     ]
 
 
 def enforce_raw_retention(config, *, protect: Iterable[Path] = ()) -> list[RemovedBag]:
-    """Rotate native recordings after discard or whole-take dataset commit."""
+    """Rotate raw recordings after discard or whole-take dataset commit."""
 
     policy = config.collection.raw_retention
     if policy is None:
@@ -54,8 +54,8 @@ def enforce_raw_retention(config, *, protect: Iterable[Path] = ()) -> list[Remov
 
     removed: list[RemovedBag] = []
     retained: list[tuple[Path, dict[str, object]]] = []
-    native = _native_recordings(root)
-    for bag, manifest in native:
+    recordings = _raw_recordings(root)
+    for bag, manifest in recordings:
         if bag.resolve() in protected:
             continue
         if _is_abandoned(manifest):
@@ -65,7 +65,7 @@ def enforce_raw_retention(config, *, protect: Iterable[Path] = ()) -> list[Remov
         else:
             retained.append((bag, manifest))
 
-    total = sum(_directory_bytes(bag) for bag, _ in native)
+    total = sum(_directory_bytes(bag) for bag, _ in recordings)
     if total <= policy.max_bytes:
         return removed
     exported = _committed_whole_takes(config.collection.dataset_root)
@@ -89,7 +89,7 @@ def enforce_raw_retention(config, *, protect: Iterable[Path] = ()) -> list[Remov
         total -= item.bytes_freed
     if total > policy.max_bytes:
         warning(
-            f"Native raw recordings remain at {total / 1e9:.1f} GB, above the "
+            f"Raw recordings remain at {total / 1e9:.1f} GB, above the "
             f"{policy.max_bytes / 1e9:.1f} GB cap; remaining bags are "
             "protected, pending a whole-take export, or awaiting recovery"
         )
@@ -125,7 +125,7 @@ def _committed_whole_takes(dataset_root: Path) -> set[tuple]:
                 continue
             if (
                 isinstance(source, dict)
-                and source.get("capture_contract") == CAPTURE_CONTRACT
+                and source.get("capture_contract") in RAW_CAPTURE_CONTRACTS
                 and bool(source.get("files_sha256"))
                 and "slice" not in source
                 and "recovery" not in source
@@ -147,7 +147,7 @@ def remove_raw_episode(config, episode: Path, *, reason: str) -> RemovedBag | No
     manifest = _load_manifest(path)
     if (
         manifest is None
-        or not is_native_recording(path, manifest)
+        or not is_raw_recording(path, manifest)
         or not _is_abandoned(manifest)
     ):
         return None
@@ -165,7 +165,7 @@ def raw_recordings_usage(config) -> tuple[int, int] | None:
     if policy is None:
         return None
     root = recordings_root(config)
-    used = sum(_directory_bytes(bag) for bag, _ in _native_recordings(root))
+    used = sum(_directory_bytes(bag) for bag, _ in _raw_recordings(root))
     return used, policy.max_bytes
 
 

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import signal
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from typing import Protocol
 
 from galaxea_a1_runtime.console import info, warning
@@ -12,6 +14,19 @@ class EefPolicyBridge(Protocol):
     def run(self) -> None: ...
 
     def close(self) -> None: ...
+
+
+@contextmanager
+def interrupt_on_shutdown() -> Iterator[None]:
+    signals = (signal.SIGHUP, signal.SIGTERM)
+    previous = {signum: signal.getsignal(signum) for signum in signals}
+    try:
+        for signum in signals:
+            signal.signal(signum, signal.default_int_handler)
+        yield
+    finally:
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
 
 
 def run_eef_policy_bridge(
@@ -28,7 +43,7 @@ def run_eef_policy_bridge(
     except KeyboardInterrupt:
         if break_status_line is not None:
             break_status_line()
-        message = "Ctrl+C received; locking the arm and closing policy resources."
+        message = "Shutdown requested. Locking the arm and closing policy resources."
         info(message)
         outcome = ("operator_interrupted", message)
     except Exception as exc:

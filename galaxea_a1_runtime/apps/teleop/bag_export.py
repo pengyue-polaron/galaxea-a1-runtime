@@ -1,4 +1,4 @@
-"""Offline conversion of native A1 recordings to LeRobot with source timing."""
+"""Offline conversion of raw A1 recordings to LeRobot with source timing."""
 
 from __future__ import annotations
 
@@ -21,6 +21,7 @@ from galaxea_a1_runtime.apps.teleop.bag_contract import (
     ACTION_ROLES,
     CAPTURE_CLOCK,
     CAPTURE_CONTRACT,
+    RAW_CAPTURE_CONTRACTS,
     IMAGE_ROLES,
     MANIFEST_NAME,
     STATE_ROLES,
@@ -254,12 +255,12 @@ def _export(episode, *, config, experiment, intervals, automatic) -> list[Export
     manifest = json.loads((episode / MANIFEST_NAME).read_text())
     if (
         not isinstance(manifest, dict)
-        or manifest.get("capture_contract") != CAPTURE_CONTRACT
+        or manifest.get("capture_contract") not in RAW_CAPTURE_CONTRACTS
         or manifest.get("status") != "finalized"
         or manifest.get("disposition") != "save"
     ):
         raise ValueError(
-            "only finalized, operator-saved native recordings can be exported"
+            "only finalized, operator-saved raw recordings can be exported"
         )
     if manifest.get("clock") != CAPTURE_CLOCK or manifest.get(
         "topics"
@@ -272,6 +273,7 @@ def _export(episode, *, config, experiment, intervals, automatic) -> list[Export
     experiment = validate_experiment_name(experiment or manifest["experiment"])
     identity = direct_dataset_identity(config, experiment)
     provenance = export_provenance(config, experiment)
+    provenance["capture_contract"] = manifest["capture_contract"]
     sources = sorted(
         (_slice_source(manifest, episode, selection) for selection in intervals),
         key=source_interval,
@@ -552,7 +554,7 @@ def main():
     parser.add_argument(
         "episode",
         type=Path,
-        help="native episode directory containing episode.json and part files",
+        help="raw episode directory containing episode.json and part files",
     )
     parser.add_argument("--config", type=Path, default=default_config_path(repo))
     parser.add_argument(

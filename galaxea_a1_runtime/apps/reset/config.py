@@ -17,16 +17,6 @@ from galaxea_a1_runtime.configuration.system import SystemConfig
 
 
 @dataclass(frozen=True)
-class A1HomeTopics:
-    joint_states: str
-    target: str
-    staged_command: str
-    relay_enable: str
-    relay_status: str
-    gripper_target: str
-
-
-@dataclass(frozen=True)
 class A1HomeMotion:
     hz: float
     min_duration_s: float
@@ -52,7 +42,6 @@ class A1HomePose:
     path: Path
     names: tuple[str, ...]
     positions: tuple[float, ...]
-    topics: A1HomeTopics
     motion: A1HomeMotion
     gripper: A1GripperHome
 
@@ -131,14 +120,6 @@ def load_a1_home_pose(
         path=path,
         names=names,
         positions=positions,
-        topics=A1HomeTopics(
-            joint_states=system.topics.joint_states,
-            target=system.topics.joint_target,
-            staged_command=system.topics.staged_command,
-            relay_enable=system.topics.motion_enable,
-            relay_status=system.topics.relay_status,
-            gripper_target=system.topics.gripper_target,
-        ),
         motion=motion,
         gripper=gripper,
     )

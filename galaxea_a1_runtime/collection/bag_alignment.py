@@ -1,15 +1,14 @@
-"""ROS-free, integer-clock alignment of recorded A1 observations and commands."""
+"""Integer-clock alignment of recorded A1 observations and commands."""
 
 from __future__ import annotations
 
 from bisect import bisect_left, bisect_right
 from dataclasses import dataclass
-from types import SimpleNamespace
 
 import numpy as np
 
 from galaxea_a1_runtime.gripper import normalize_stroke
-from galaxea_a1_runtime.runtime.ros_feedback import ordered_joint_positions
+from galaxea_a1_runtime.schema import ordered_joint_positions
 
 NS_PER_SECOND = 1_000_000_000
 
@@ -145,18 +144,18 @@ def align_records(records, *, config, start_ns, end_ns):
 
     def joint(item):
         return ordered_joint_positions(
-            SimpleNamespace(name=item["names"], position=item["values"]),
+            item["names"],
+            item["values"],
             system.joint_safety.names,
             label=item["role"],
-            allow_unnamed=False,
         )
 
     def gripper(item):
         value = ordered_joint_positions(
-            SimpleNamespace(name=item["names"], position=item["values"]),
+            item["names"],
+            item["values"],
             ("gripper_stroke_mm",),
             label=item["role"],
-            allow_unnamed=False,
         )[0]
         return [
             normalize_stroke(

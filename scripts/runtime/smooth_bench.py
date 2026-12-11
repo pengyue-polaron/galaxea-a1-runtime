@@ -9,6 +9,7 @@ speed profiles via A1MotionClient, then returns home and locks the relay.
 from __future__ import annotations
 
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -21,6 +22,7 @@ if str(ROOT_DIR) not in sys.path:
 from galaxea_a1_runtime.configuration.system import SYSTEM_CONFIG
 from galaxea_a1_runtime.console import ArgumentParser, info, step, success
 from galaxea_a1_runtime.kinematics import SPEED_PROFILES, A1MotionClient
+from galaxea_a1_runtime.runtime.telemetry_ipc import sample_is_fresh
 
 Q_HOVER = np.array([0.0, 1.55, -1.30, -1.55, 0.55, 0.0], dtype=np.float64)
 BOX_WAYPOINTS = [
@@ -69,27 +71,37 @@ def main() -> None:
         repo_root=ROOT_DIR,
         config_path=args.config,
         profile="gentle",
-        node_name="a1_smooth_bench",
     ) as arm:
-        import rospy
-        from geometry_msgs.msg import PoseStamped
-
         q_home = arm.current_joints()
-        assert q_home is not None
+        if q_home is None:
+            raise RuntimeError("No fresh joint feedback at benchmark start")
 
         ee_log: list[tuple[float, list[float]]] = []
+        lock = threading.Lock()
+        stop = threading.Event()
 
-        def _ee_cb(msg: PoseStamped) -> None:
-            p = msg.pose.position
-            ee_log.append((time.monotonic(), [p.x, p.y, p.z]))
+        def sample_pose() -> None:
+            last_stamp = 0.0
+            while not stop.is_set():
+                snapshot = arm.telemetry.poll()
+                pose = None if snapshot is None else snapshot["eef_pose"]
+                if pose is not None and sample_is_fresh(
+                    pose, arm.system.eef.max_feedback_age_s
+                ):
+                    stamp = float(pose["received_at_s"])
+                    if stamp > last_stamp:
+                        with lock:
+                            ee_log.append((stamp, pose["position"]))
+                        last_stamp = stamp
+                stop.wait(0.02)
 
-        sub_ee = rospy.Subscriber(
-            arm.system.topics.eef_pose,
-            PoseStamped,
-            _ee_cb,
-            queue_size=50,
-            tcp_nodelay=True,
-        )
+        def measure(started: float, target: list[float]) -> tuple[float, float]:
+            with lock:
+                samples = [sample for sample in ee_log if sample[0] >= started]
+            return _summarize_ee(samples, target)
+
+        sampler = threading.Thread(target=sample_pose)
+        sampler.start()
         try:
             step("Moving safely to mid-air hover...")
             arm.goto_joints(Q_HOVER, profile="normal")
@@ -101,39 +113,32 @@ def main() -> None:
 
                 # 1. 16 cm straight SE(3) line
                 arm.goto_xyz(0.36, 0.08, 0.34, profile=prof)
-                ee_log.clear()
                 t0 = time.monotonic()
                 arm.goto_xyz(0.36, -0.08, 0.34, profile=prof)
                 dur = time.monotonic() - t0
-                err_mm, peak_v = _summarize_ee(ee_log, [0.36, -0.08, 0.34])
-                ev = (arm.controller_status or {}).get("last_ee_event", "")
+                err_mm, peak_v = measure(t0, [0.36, -0.08, 0.34])
                 info(
                     f"  [{prof}] 16cm line: dur={dur:.2f}s end_err={err_mm:.2f}mm "
-                    f"peak_v={peak_v:.3f}m/s ({ev})"
+                    f"peak_v={peak_v:.3f}m/s"
                 )
 
                 # 2. 4-corner G2 blended SE(3) flight (476 mm)
                 arm.goto_joints(Q_HOVER, profile=prof)
-                ee_log.clear()
                 t0 = time.monotonic()
                 arm.goto_waypoints(BOX_WAYPOINTS, profile=prof)
                 dur = time.monotonic() - t0
-                err_mm, peak_v = _summarize_ee(ee_log, BOX_WAYPOINTS[-1])
-                ev = (arm.controller_status or {}).get("last_ee_event", "")
+                err_mm, peak_v = measure(t0, BOX_WAYPOINTS[-1])
                 info(
                     f"  [{prof}] 4-corner G2 box: dur={dur:.2f}s end_err={err_mm:.2f}mm "
-                    f"peak_v={peak_v:.3f}m/s ({ev})"
+                    f"peak_v={peak_v:.3f}m/s"
                 )
 
             step("Returning cleanly to home...")
             arm.goto_joints(q_home, profile="gentle")
             success("Smooth controller benchmark complete!")
         finally:
-            sub_ee.unregister()
-            try:
-                arm.goto_joints(q_home, profile="gentle", timeout_s=8.0)
-            except Exception:
-                pass
+            stop.set()
+            sampler.join()
     info("Relay locked.")
 
 

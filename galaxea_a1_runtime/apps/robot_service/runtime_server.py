@@ -295,7 +295,7 @@ class _A1RuntimeService(a1_runtime_pb2_grpc.A1RuntimeServiceServicer):
         try:
             self.device.release_command_lease()
         except Exception as release_error:
-            # A failed release may leave ROS publishers or timers alive. Never
+            # A failed release may leave command workers alive. Never
             # allow another command owner into this process after that point.
             self._fail_closed_locked("A1 command release failed", release_error)
             raise self._fatal_error from release_error

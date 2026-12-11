@@ -22,6 +22,8 @@ from .pick_place import PlaceTarget
 from .pick_support import PlacementRegionRejected
 from galaxea_a1_runtime.configuration.system import load_system_config
 from galaxea_a1_runtime.hardware.fast_ik import build_fast_ik_solver
+from galaxea_a1_runtime.runtime.a1_client import A1ClientError
+from galaxea_a1_runtime.runtime.local_ipc import process_state_root
 
 
 def invoke(config, module, *arguments):
@@ -38,7 +40,7 @@ def invoke(config, module, *arguments):
     )
     command = [
         str(config.root / ".venv/bin/python")
-        if module == "prepare"
+        if module in {"prepare", "registration_capture"}
         else str(config.paths["model_python"]),
         "-m",
         "galaxea_a1_runtime.apps.graspgenx." + module,
@@ -72,9 +74,8 @@ def run(config, job, target, destination=None):
 
     validate_pick_artifacts(config)
     system = load_system_config(config.paths["system"])
-    solver = None
     motion = None
-    with pick_runtime(config, system, job):
+    with pick_runtime(config, job):
         try:
             status(job, "starting", target=target)
             solver = build_fast_ik_solver(system)
@@ -302,25 +303,19 @@ def run(config, job, target, destination=None):
                 )
         finally:
             if sys.exc_info()[0] is not None and motion is not None:
-                write_json(
-                    job / "failure_feedback.json",
-                    {"relay": motion.runner.relay.summary()},
-                )
-                with (job / "relay_failure.log").open("w") as relay_log:
-                    subprocess.run(
-                        [
-                            "docker",
-                            "logs",
-                            "--tail",
-                            "80",
-                            "a1-joint-runtime-command-relay",
-                        ],
-                        stdout=relay_log,
-                        stderr=subprocess.STDOUT,
-                        check=False,
-                    )
-            if solver is not None:
-                solver.close()
+                try:
+                    feedback = motion.arm.controller_status
+                except A1ClientError as exc:
+                    feedback = {"error": str(exc)}
+                write_json(job / "failure_feedback.json", feedback)
+                log = process_state_root() / "a1-runtime.log"
+                if log.is_file():
+                    with (job / "relay_failure.log").open("w") as relay_log:
+                        subprocess.run(
+                            ["tail", "-n", "80", str(log)],
+                            stdout=relay_log,
+                            check=False,
+                        )
 
 
 def main():

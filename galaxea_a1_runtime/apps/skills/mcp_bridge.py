@@ -91,9 +91,7 @@ def serve_a1_mcp_stdio(
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(
-        description="Galaxea A1 MCP stdio bridge (ROS-free)"
-    )
+    parser = argparse.ArgumentParser(description="Galaxea A1 MCP stdio bridge")
     parser.add_argument("--backend", default="dryrun", choices=("dryrun", "real"))
     parser.add_argument("--skill-url", default=None)
     parser.add_argument("--system-config", type=Path, default=SYSTEM_CONFIG)

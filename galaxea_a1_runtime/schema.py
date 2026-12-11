@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -55,9 +57,30 @@ DEFAULT_RGB_IMAGE_KEYS = (
     FRONT_IMAGE_FEATURE_KEY,
     WRIST_IMAGE_FEATURE_KEY,
 )
-BAG_CAPTURE_CONTRACT = "a1_native_raw_v1"
+BAG_CAPTURE_CONTRACT = "a1_raw_v1"
 BAG_CAPTURE_CLOCK = "host_monotonic"
 DIRECT_DATASET_SCHEMA_VERSION = "galaxea_a1_lerobot_dataset_v3_v3"
+
+
+def ordered_joint_positions(
+    names: Sequence[str],
+    positions: Sequence[float],
+    ordered_names: Sequence[str],
+    *,
+    label: str,
+) -> tuple[float, ...]:
+    """Validate a complete named vector and return it in configured order."""
+    if not ordered_names or len(set(ordered_names)) != len(ordered_names):
+        raise ValueError(f"{label} requires unique configured names")
+    if len(names) != len(positions) or len(names) != len(set(names)):
+        raise ValueError(f"{label} has mismatched positions or duplicate names")
+    if set(names) != set(ordered_names):
+        raise ValueError(f"{label} names differ from the configured names")
+    by_name = dict(zip(names, positions, strict=True))
+    values = tuple(float(by_name[name]) for name in ordered_names)
+    if not all(math.isfinite(value) for value in values):
+        raise ValueError(f"{label} contains non-finite values")
+    return values
 
 
 def normalize_dataset_task(value: str) -> str:

@@ -181,7 +181,7 @@ print_bridge_failure_log() {
 }
 
 doctor() {
-  A1_TRACKER_NODE="${JOINT_TRACKER_NODE}" "${BASE_RUNTIME}" doctor "$@"
+  "${BASE_RUNTIME}" doctor "$@"
 }
 
 collect() {
@@ -226,7 +226,7 @@ collect() {
   if [[ "${GUIDED_COLLECTION}" != true ]]; then
     start_bridge
   fi
-  a1_step "Recording native raw episodes for canonical LeRobot v3 export."
+  a1_step "Recording raw episodes for canonical LeRobot v3 export."
   local collector_args=(
     --experiment "${experiment}"
     --config "${CONFIG_PATH}"

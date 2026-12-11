@@ -4,14 +4,99 @@ from __future__ import annotations
 
 import math
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 from galaxea_a1_runtime.console import success
-from galaxea_a1_runtime.runtime.ros_feedback import wait_for_staged_joint_alignment
+from galaxea_a1_runtime.runtime.telemetry_ipc import (
+    TelemetrySnapshot,
+    joint_positions,
+    relay_status,
+)
 
-# Refresh interval for the hold target while waiting for the tracker to answer.
-HOLD_REFRESH_INTERVAL_S = 0.5
+
+@dataclass(frozen=True)
+class RelayStatus:
+    state: str
+    reason: str
+
+
+class MotionFeedback:
+    """Read relay state and staged joints from timestamped telemetry snapshots."""
+
+    def __init__(
+        self,
+        snapshot: Callable[[], TelemetrySnapshot | None],
+        joint_names: tuple[str, ...],
+        max_status_age_s: float,
+    ) -> None:
+        self.snapshot = snapshot
+        self.joint_names = joint_names
+        self.max_status_age_s = max_status_age_s
+
+    def status(self) -> RelayStatus | None:
+        status = relay_status(self.snapshot(), max_age_s=self.max_status_age_s)
+        if status is None:
+            return None
+        return RelayStatus(status["state"], status["reason"])
+
+    def is_active(self) -> bool:
+        status = self.status()
+        return status is not None and status.state == "ACTIVE"
+
+    def summary(self) -> str:
+        status = self.status()
+        if status is None:
+            return "stale or unavailable"
+        return f"{status.state}: {status.reason}"
+
+    def max_error(
+        self, target: Sequence[float], dof: int, *, max_age_s: float
+    ) -> float | None:
+        staged = joint_positions(
+            self.snapshot(),
+            self.joint_names,
+            max_age_s=max_age_s,
+            signal="staged_joints",
+        )
+        if staged is None or len(staged) != dof:
+            return None
+        return max(
+            abs(value - goal) for value, goal in zip(staged, target, strict=True)
+        )
+
+
+def wait_for_staged_joint_alignment(
+    monitor: MotionFeedback,
+    target: Sequence[float],
+    *,
+    dof: int,
+    timeout_s: float,
+    max_age_s: float,
+    tolerance_rad: float,
+    is_shutdown,
+    sleep=time.sleep,
+    monotonic=time.monotonic,
+    refresh=None,
+) -> float:
+    """Wait for a fresh staged joint target aligned with the hold."""
+
+    deadline = monotonic() + timeout_s
+    last_error: float | None = None
+    while not is_shutdown() and monotonic() < deadline:
+        if refresh is not None:
+            refresh()
+        last_error = monitor.max_error(target, dof, max_age_s=max_age_s)
+        if last_error is not None and last_error <= tolerance_rad:
+            return last_error
+        sleep(0.02)
+    detail = "no complete fresh staged command"
+    if last_error is not None:
+        detail = f"last max error={last_error:.6f}rad"
+    raise RuntimeError(
+        f"A1 runtime did not stage the initial hold within {timeout_s:.1f}s ({detail})"
+    )
 
 
 class StagedMotionGate:
@@ -64,31 +149,16 @@ class StagedMotionGate:
         self.motion_enabled = False
         self.motion_requested = False
 
-    def publish_active_target(self, _event: object = None) -> None:
-        """Refresh the staged target; safe for a ROS timer callback."""
+    def publish_active_target(self) -> None:
+        """Refresh the current staged target."""
 
         self.commander.publish_active_target()
 
     def stage_current_hold(self) -> None:
-        """Publish the current-joint hold until jointTracker stages it.
-
-        The relay stays locked, so this only wakes the tracker: jointTracker
-        publishes no staged command until it receives a target, and it
-        subscribes a few seconds after the runtime reports the services ready.
-        """
-
+        """Keep a fresh current-joint hold staged while the relay is locked."""
         if self.motion_enabled:
             return
         hold = self.commander.hold_current_target()
-        refresh_due = 0.0
-
-        def refresh_hold() -> None:
-            nonlocal refresh_due
-            now = self.monotonic()
-            if now >= refresh_due:
-                self.commander.publish_active_target()
-                refresh_due = now + HOLD_REFRESH_INTERVAL_S
-
         wait_for_staged_joint_alignment(
             self.staged_monitor,
             hold,
@@ -99,7 +169,7 @@ class StagedMotionGate:
             is_shutdown=self.is_shutdown,
             sleep=self.sleep,
             monotonic=self.monotonic,
-            refresh=refresh_hold,
+            refresh=self.commander.publish_active_target,
         )
 
     def activate_current_hold(self) -> None:
@@ -126,14 +196,15 @@ class StagedMotionGate:
             )
 
         self.motion_requested = True
-        self.commander.publish_motion_enable(True)
         deadline = self.monotonic() + self.relay_enable_timeout_s
         last_state = "no status"
         try:
+            self.commander.publish_motion_enable(True)
             while not self.is_shutdown() and self.monotonic() < deadline:
-                status, _ = self.relay.status()
-                last_state = self.relay.summary()
-                if self.relay.is_active():
+                status = self.relay.status()
+                if status is not None:
+                    last_state = f"{status.state}: {status.reason}"
+                if status is not None and status.state == "ACTIVE":
                     self.motion_enabled = True
                     success("Real arm command relay is ACTIVE.")
                     return

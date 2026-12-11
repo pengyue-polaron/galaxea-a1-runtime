@@ -1,8 +1,4 @@
-"""Time-optimal 7-segment S-curve joint motion and SE(3) blended Cartesian planner.
-
-Pure NumPy (no SciPy, no ROS) so it works identically in the host venv and the
-ROS1 controller container.
-"""
+"""Time-optimal S-curve joint motion and blended Cartesian planning in NumPy."""
 
 from __future__ import annotations
 

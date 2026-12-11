@@ -1,7 +1,6 @@
 """Convert calibrated GraspGenX candidates to A1 EEF targets and check offline IK.
 
-There is deliberately no ROS publisher or execute option. Saved scenes and
-predicted joint seeds cannot authorize live motion.
+Saved scenes and predicted joint seeds support offline feasibility checks.
 """
 
 from __future__ import annotations
@@ -9,7 +8,6 @@ from __future__ import annotations
 import argparse
 from dataclasses import asdict
 from pathlib import Path
-from types import SimpleNamespace
 
 import numpy as np
 
@@ -27,7 +25,7 @@ from galaxea_a1_runtime.apps.graspgenx.deployment_calibration import (
     load_robot_calibration,
 )
 from galaxea_a1_runtime.configuration.system import load_system_config
-from galaxea_a1_runtime.runtime.ros_feedback import ordered_joint_positions
+from galaxea_a1_runtime.schema import ordered_joint_positions
 
 TOOL_KEYS = {
     "schema_version",
@@ -196,13 +194,11 @@ def plan(args, system, report, poses, scores, free) -> dict:
     if not isinstance(seed["source"], str) or not seed["source"].strip():
         raise ValueError("Offline seed provenance is required")
     joints = ordered_joint_positions(
-        SimpleNamespace(**seed),
+        seed["name"],
+        seed["position"],
         system.joint_safety.names,
         label="offline IK seed",
-        allow_unnamed=False,
     )
-    if set(seed["name"]) != set(system.joint_safety.names):
-        raise ValueError("Offline seed must contain exactly the configured joints")
     if np.any(np.asarray(joints) < system.joint_safety.lower_limits) or np.any(
         np.asarray(joints) > system.joint_safety.upper_limits
     ):
@@ -256,23 +252,20 @@ def plan(args, system, report, poses, scores, free) -> dict:
         "offline_ik_passed": False,
     }
     solver = build_fast_ik_solver(system)
-    try:
-        for label, _, action in sequence:
-            row = {"phase": label, "action_xyz_xyzw_gripper": action.tolist()}
-            result["waypoints"].append(row)
-            try:
-                solution = solver.solve(joints, action[:3], action[3:7])
-                xyz, _ = solver.forward(solution.joint_positions)
-                solved_pose = np.eye(4)
-                solved_pose[:3, 3] = xyz
-                check_workspace(solved_pose, system)
-            except (A1EefIkTargetRejected, ValueError) as exc:
-                row["rejected"] = str(exc)
-                return result
-            row["ik"] = asdict(solution)
-            joints = solution.joint_positions
-    finally:
-        solver.close()
+    for label, _, action in sequence:
+        row = {"phase": label, "action_xyz_xyzw_gripper": action.tolist()}
+        result["waypoints"].append(row)
+        try:
+            solution = solver.solve(joints, action[:3], action[3:7])
+            xyz, _ = solver.forward(solution.joint_positions)
+            solved_pose = np.eye(4)
+            solved_pose[:3, 3] = xyz
+            check_workspace(solved_pose, system)
+        except (A1EefIkTargetRejected, ValueError) as exc:
+            row["rejected"] = str(exc)
+            return result
+        row["ik"] = asdict(solution)
+        joints = solution.joint_positions
     result["offline_ik_passed"] = True
     return result
 
@@ -318,11 +311,7 @@ def main() -> None:
                 "Named joint seed for offline review; fresh feedback for live motion",
             ],
             "limitations": OFFLINE_LIMITATIONS,
-            "existing_control_route": [
-                system.topics.joint_target,
-                system.topics.staged_command,
-                system.topics.host_command,
-            ],
+            "existing_control_route": ["a1-control.sock", "a1-runtime", "serial"],
         }
     else:
         result = plan(args, system, report, poses, scores, free)

@@ -1,4 +1,4 @@
-"""Validate a canonical A1 LeRobot dataset without opening ROS or hardware."""
+"""Validate a canonical A1 LeRobot dataset offline."""
 
 from __future__ import annotations
 

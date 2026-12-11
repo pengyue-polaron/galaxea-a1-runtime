@@ -1,4 +1,4 @@
-"""Pure-Python ROS-free kinematic DryRun backend for Galaxea A1."""
+"""Pure-Python kinematic DryRun backend for Galaxea A1."""
 
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ from .base import (
 
 
 class DryRunA1Backend:
-    """Deterministic ROS-free & hardware-free backend using A1's tracked URDF and limits."""
+    """Deterministic hardware-free backend using A1's tracked URDF and limits."""
 
     name = "dryrun"
 

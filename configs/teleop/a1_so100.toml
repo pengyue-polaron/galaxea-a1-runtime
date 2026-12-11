@@ -47,6 +47,6 @@ preroll_frames = 6
 
 [collection.raw_retention]
 enabled = true
-# Global cap for native raw episodes under data/recordings; discarded episodes are
+# Global cap for raw episodes under data/recordings; discarded episodes are
 # deleted and the oldest finalized bags rotate out past this size.
 max_bytes = 53687091200

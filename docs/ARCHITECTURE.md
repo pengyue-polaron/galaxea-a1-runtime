@@ -20,8 +20,8 @@ galaxea_a1_runtime.apps
         configuration / schema / safety / collection contracts
 ```
 
-- `scripts/runtime/` owns app-agnostic ROS, driver, staged tracker, relay, and
-  process lifecycle.
+- `scripts/runtime/` owns the C++17 driver, planner, relay, and process
+  lifecycle.
 - `scripts/apps/` contains thin operator entrypoints.
 - `galaxea_a1_runtime/apps/` implements Teleop, LingBot, and OpenPI
   orchestration. Shared EEF-policy state and transforms live directly under
@@ -29,21 +29,20 @@ galaxea_a1_runtime.apps
 - `models/` owns A1 model descriptors, contract parsing, registry values, and
   the thin composition of generic artifact and code-environment workflows.
   `inference/` owns the A1 inference transports.
-- `runtime/` and `hardware/` adapt pure decisions to ROS, RealSense, serial, and
-  process APIs.
+- `runtime/` and `hardware/` adapt pure decisions to local IPC, RealSense, serial,
+  and process APIs.
 - The PyPI `embodied-ops` package owns the standard CLI presentation,
   collection interaction, reset-point contract, streaming leading-stillness
   trimming, task selection, evaluation progress, strict Operator
   Panel catalog and Web presentation, contract digests, verified external
   artifact/code-environment workflows, sample timing, normalized camera health,
   transactional artifact primitives, and shared LeRobot v3 validation/v2.1
-  format conversion behind an optional extra. It defines no robot API and has
-  no ROS dependency.
+  format conversion behind an optional extra.
 - The pinned `external/lerobot-robot-galaxea-a1` and
   `external/lerobot-teleoperator-galaxea-a1-so-leader` packages own only their
   LeRobot adapters. The Robot plugin depends on the lightweight protocol/client
   distribution released from `packages/galaxea-a1-runtime-protocol`; this
-  Runtime owns the server, sessions, leases, watchdog, ROS, safety, and process
+  Runtime owns the server, sessions, leases, watchdog, safety, and process
   composition.
 - `configuration/`, schema, safety, and collection modules remain hardware-free.
 - `lerobot/` owns direct LeRobotDataset recording, atomic episode commits, and
@@ -52,21 +51,17 @@ galaxea_a1_runtime.apps
 - `third_party/` contains pinned vendor snapshots, not A1-specific behavior.
 
 Heavy dependencies are loaded only at hardware or model boundaries. Static
-configuration validation and pure tests do not require ROS, cameras, serial
+configuration validation and pure tests do not require cameras, serial
 devices, Torch, or a model checkout.
 
-`apps/lingbot/motion_recording.py` owns the per-rollout read-only motion journal
-for LingBot and Diffusion2One. ROS subscriptions preserve measured/target/staged/
-forwarded messages; the EEF command adapter's optional event sink adds the exact
-IK seed, requested pose, and solution or rejection before staging a target.
-The journal writes asynchronously, retains source clocks and URDF/config
-snapshots, and is finalized alongside the existing video/log artifacts.
-Recording errors are surfaced to the foreground bridge; telemetry never owns
-a command publisher or alters a solved target.
+`apps/lingbot/motion_recording.py` owns the per-rollout motion journal for
+LingBot and Diffusion2One. The journal records sampled runtime telemetry and EEF
+execution events including the requested pose, IK seed, and solution or
+rejection. It writes asynchronously, retains source timestamps and URDF and
+configuration snapshots, and finalizes alongside the camera and log artifacts.
 
-`hardware/trac_ik.py` is the sole IK adapter. The native worker uses TRAC-IK
-Distance, while `hardware/eef_ik.py` independently verifies URDF forward
-kinematics. No alternative numerical solver or previous-target seed exists.
+`hardware/fast_ik.py` implements in-process Levenberg-Marquardt endpoint IK.
+`hardware/eef_ik.py` owns the shared factory and independent URDF FK checks.
 
 ## Reusable workflow boundary
 
@@ -81,7 +76,7 @@ robot schema/provenance policy, or execute policies.
 
 This repository supplies the A1 semantics around those primitives: the
 canonical observation/action schema, LeRobotDataset policy and provenance,
-camera identities, reset behavior, task-catalog values, model contracts, ROS
+camera identities, reset behavior, task-catalog values, model contracts, device
 ownership, and safety gates. Hardware interoperability uses LeRobot's existing `Robot`
 and `Teleoperator` plugin contracts. The A1 wire schema and thin client are a
 lightweight distribution in this repository; the server is Runtime-only.
@@ -114,7 +109,7 @@ Ownership is exclusive:
 
 | Config | Owns |
 | --- | --- |
-| System | devices, ROS topics, cameras, physical limits, relay/startup safety, the A1 Robot service contract, and the Operator Panel and Web Workspace endpoints |
+| System | devices, cameras, physical limits, relay/startup safety, the A1 Robot service contract, and the Operator Panel and Web Workspace endpoints |
 | Teleop | leader identity/mapping and collection behavior |
 | Pose | reset targets and reset motion behavior |
 | Dataset | source/output packaging and conversion policy |
@@ -166,45 +161,37 @@ backend's directory in `configs/tasks/`.
 
 ## Runtime composition
 
+The Ubuntu 22.04 host runs the C++17 `a1-runtime`, which owns `/dev/a1` and
+controls the arm at 500 Hz over the reverse-engineered MIT serial protocol.
+Its planner, controller, and fail-closed relay run in the same process. Apps
+submit ordered joint targets and optional gripper stroke through `A1Client`
+on `a1-control.sock`. EEF-policy apps first solve their Cartesian endpoint
+with `FastLmIkSolver`.
+
 ```text
-LeRobot Robot plugin
-  -> galaxea-a1-runtime-protocol client
-  -> A1-specific gRPC over System-owned Unix socket
-  -> Runtime-owned server/session/lease/watchdog
-  -> ROS staged tracker -> locked relay -> host driver
+LeRobot Robot plugin -> local gRPC -> A1 Robot service
+A1 Robot service and motion apps -> a1-control.sock -> a1-runtime
+a1-runtime -> staged hold / planner / relay -> /dev/a1
+a1-runtime -> a1-telemetry.sock -> TelemetryIpcClient
 ```
 
-The service process is the only owner of A1 ROS resources. `Describe` is static;
-hardware attachment occurs only when a session opens. The first session attaches
-read-only feedback and relay-status subscribers; it does not create command publishers
-or require a `LOCKED` relay. One command session owns an opaque lease at a time. Only
-that lease may attach the staged-command subscriber, target publishers, motion gate,
-and hold timer, and it requires fresh feedback plus a fresh `LOCKED` relay before
-attachment. Read-only observation sessions may coexist throughout.
+The A1 Robot service adapts LeRobot features and session lifetimes to the
+runtime. Its observation sessions can coexist with one command session.
+Acquiring the command lease requires fresh healthy feedback and a `LOCKED`
+relay. The service stages measured joints and gripper stroke as the initial
+hold and waits for `ACTIVE`. The underlying runtime lease uses the Unix
+peer PID. See [Safety](SAFETY.md) for relay gates.
 
-Commands carry a contiguous sequence and monotonic timestamp. Successful commands
-refresh the command-inactivity deadline; heartbeats refresh only session liveness.
-Command failure, inactivity expiry, lease expiry, or command-session close disables
-and releases command resources. Observation resources remain attached while observers
-remain connected. Calibration and reset remain explicit Runtime workflows rather than
-remote Robot capabilities. A failed command-resource release is process-fatal, so a
-possibly stale publisher or timer can never coexist with a new owner. The socket is
-published inside a current-user-owned `0700` directory with mode `0600`; existing paths
-are never unlinked on startup. The relay's independent input-freshness and motor-status
-gates remain authoritative.
+Robot service commands carry a contiguous sequence and monotonic timestamp.
+Successful commands refresh the command-inactivity deadline. Heartbeats
+refresh session liveness. Command failure, inactivity expiry, lease expiry,
+or command-session close disables and releases motion. The gRPC socket is
+published inside a current-user-owned `0700` directory with mode `0600`.
+Existing paths block startup.
 
-Every managed motion path has four roles: an app publishes a named joint target,
-the isolated jointTracker produces a staged driver command, the relay validates
-it, and the A1 driver owns the hardware. EEF-policy apps first solve their
-Cartesian target through the bounded, System-configured URDF IK adapter.
-Exact topics and relay gates are defined in [Safety](SAFETY.md).
-
-The relay starts locked. An app enables it only after its own inputs and the
-shared runtime are ready. Repository-owned Docker containers, host process
-groups, and tmux sessions are marked so emergency cleanup can stop them without
-touching unrelated user processes. LingBot runs its bridge in the invoking
-terminal and uses a marked host process group only for its background policy
-server.
+Managed host process groups and tmux sessions are marked for scoped cleanup.
+LingBot runs its bridge in the invoking terminal with a marked background
+policy-server process group.
 
 Each physical resource has one owner. The marked host camera service opens the
 configured RealSense devices, reads their source timestamps, and matches front
@@ -225,24 +212,17 @@ preview at its configured lower rate. Slow browsers or JPEG encoding may drop
 preview frames but cannot queue work in, rewrite, or block the raw observation
 contract. Web JPEGs are never fed back into policy, recording, or collection.
 
-Collection, policy inference, and video recording read the complete atomic pair.
-The A1 vendor driver, trackers, safety relay, and robot service use ROS 1. A
-read-only Noetic adapter validates state, command mirrors, status, diagnostics,
-and TF. Its private `a1-telemetry.sock` exposes versioned host-local snapshots
-with original ROS header stamps and monotonic receive times.
-
-Teleop observability runs alongside the execution runtime:
+Collection, policy inference, and video recording read complete camera pairs.
+`a1-runtime` publishes measured state, staged and forwarded commands, relay
+status, diagnostics, and transforms as versioned telemetry snapshots.
 
 ```text
-Native A1 driver and relay -> a1-telemetry.sock
-ROS 1 state/status/command topics
-  -> validating Noetic telemetry adapter -> a1-telemetry.sock
-Host camera service -> a1-camera-bridge.sock + :8088 Camera Web Preview
-Camera Web Preview + telemetry snapshots + private Operator Session
-  -> host Unified Web Workspace (`embodied-ops[web]`)
-Camera Bridge + telemetry sockets -> native raw collection
+a1-runtime -> a1-telemetry.sock
+Host RealSense service -> a1-camera-bridge.sock + :8088 Camera Web Preview
+Camera Web Preview + telemetry snapshots + Operator Session -> Viser Workspace
+Camera Bridge + telemetry snapshots -> raw episode collection
 
-Teleop Viser collection button
+Workspace collection controls
   -> current-user Unix Operator Session with exact run id and input revision
   -> embodied-ops one-shot input gate -> supervised collection child stdin
 ```
@@ -251,10 +231,9 @@ The host Viser process reads display data and resolves the System URDF and its
 meshes from the repository. It checks joint feedback against the configured
 order and hides stale images and robot state. Camera tiles use the host camera
 service's HTTP preview.
-The workspace embeds the loopback Viser model through the same browser endpoint.
-The React and shadcn/ui frontend lives in `web/teleop`. Vite builds static assets
-served by the workspace's aiohttp server. The browser reads the existing camera
-and telemetry endpoints and submits workflow actions to the guarded HTTP API.
+The `embodied-ops` Workspace serves the browser UI and 3D arm model. The
+browser reads camera and telemetry endpoints and submits workflow actions
+to the guarded HTTP API.
 It tracks per-camera color metadata and named A1 feedback independently of the
 paired preview. The Teleop owner reports successful SO-Leader reads through the
 existing local process directory, off the control loop. The control view listens on the configured IPv4 address
@@ -263,19 +242,18 @@ gate shown in the browser. The Operator Session checks both before forwarding
 the declared action. Stop is scoped to that run.
 Reset enters the collector's tracked staged-reset path.
 
-The A1 Runtime reuses one ROS master and one Noetic telemetry adapter. Ordinary
-execution shutdown preserves cameras and observability across runtime
-transitions. The camera stop workflow closes the camera host process. Joint
-feedback appears when the owning runtime supplies it. The GraspGenX application
-owns its existing Viser viewers.
+Ordinary motion shutdown preserves the host camera and Workspace processes.
+`just cameras stop` closes the camera service. Joint feedback appears whenever
+the runtime supplies fresh data over its telemetry socket. GraspGenX owns its
+own Viser viewers.
 
 The managed host service owns a single Operator Session over a Unix socket.
-The password-protected workspace renders its controls on the same browser
-surface and passes validated workflow requests to that session. Its standalone
+The host Viser Workspace uses `NoAuth()` on the trusted LAN and passes validated
+workflow requests to that session. Its standalone
 A1 feedback workflow starts and owns a managed driver until stopped. It
-subscribes to the same display feedback as collection. Managed driver startup
-holds a host lock while checking for another running driver and creating its
-container. The
+reads the same telemetry socket as collection. Managed driver startup
+holds a host lock while checking for an existing driver and opening the serial
+port. The
 repository-independent `embodied_ops.operator_panel` package (installed from
 PyPI as `embodied-ops`) owns the versioned catalog schema,
 subprocess supervision, and a small child presentation protocol for input
@@ -291,14 +269,13 @@ and routes terminal input through the same guarded process/session API as Viser.
 Its minimal adapter owns only catalog values and workflow launch contracts;
 camera health and repository-maintenance providers are independent optional
 capabilities. Progress is display-only, retained by stable id as latest state,
-and excluded from durable logs. The generic core has no Galaxea, ROS, camera,
-model, topic, or tracked-config imports. The A1 adapter under
+and excluded from durable logs. The generic core has no A1 hardware, model, or tracked-config imports. The A1 adapter under
 `galaxea_a1_runtime/apps/operator_panel/` deliberately enables only camera
 health and validated runtime workflows. Repository configuration and Prompt
 maintenance use the unified A1 CLI instead of Web mutation endpoints.
 
 The A1-only reset entrypoint is self-contained: its thin app lifecycle wrapper
-validates the System and pose before starting the selected backend, runs the
+validates the System and pose before starting the runtime, runs the
 shared reset trajectory, and stops its owned services on every exit path.
 The Web panel and unified CLI use this same command.
 
@@ -341,7 +318,7 @@ writes capped commands back to its episode-relative KV state. Non-finite values,
 invalid orientation/gripper, IK failures and relay faults still reject execution.
 Offline raw-action metrics report original prediction workspace violations.
 
-The ROS-free LingBot run loop owns the deployment's bounded IK replan counter.
+The LingBot run loop owns the deployment's bounded IK replan counter.
 A typed rejection can call the executor's current-joint hold, reset the model,
 and reanchor the episode before a new first chunk. Partial rejected chunks
 never enter KV synchronization. The bridge retains its current run identity,
@@ -396,25 +373,24 @@ teleoperator-action and robot-action processor ordering. The first processed
 action is the exact current A1 joint pose and current normalized gripper state,
 even when configured bias or the leader gripper differs. Only the second frame
 begins relative mapping and rate checks. The Robot sends the hold through the
-lightweight protocol client. The A1 Runtime service alone attaches to ROS and
-requests the relay. The previous in-app joint mapping and ROS publishers are not
-retained as a second control path. Generic LeRobot 0.6 CLI entrypoints use
-identity processors and are not valid for this degree-to-radian hardware pair.
+lightweight protocol client. The Robot service submits the resulting hold and
+later targets to the runtime relay. Generic LeRobot 0.6 CLI entrypoints use
+identity processors and are unsuitable for this degree-to-radian pair.
 
 The Robot plugin intentionally exposes the control observation required by the
 pair (six measured joints and gripper), rather than making joint Teleop depend
 on EEF tracking or cameras. Formal collection is a Runtime composition because
 it also observes the command actually sent, EEF feedback, and the sole-owner
 Camera Bridge. Both paths consume the same canonical feature-name/schema
-module; neither duplicates a physical owner or command publisher.
+module and share the same runtime and camera owners.
 
 The default collection contract contains:
 
 - configured AgentView and wrist RGB observations, plus optional aligned depth;
 - EEF pose, six named A1 joints, and continuous gripper state;
 - six absolute joint targets and continuous gripper action;
-- original ROS source/receive timestamps and per-episode alignment provenance;
-- configuration, topic, camera, and control-path metadata.
+- original source and receive timestamps and per-episode alignment provenance;
+- configuration, camera, and control-path metadata.
 
 Application gripper state and action are continuous normalized `0..1`. The
 leader input maps to that interval, which maps exactly once to the System-owned
@@ -422,9 +398,8 @@ physical A1 stroke. LingBot's model contract owns a gripper-only latent
 projection: values inside the tracked training envelope are projected to the
 quantile interval before de-normalization, while non-finite or farther-out
 outputs are rejected. The System-owned normalized endpoint tolerance then
-absorbs only quantile arithmetic roundoff before the physical mapping;
-material protocol-level overshoot remains invalid. `/gripper_stroke_host` is
-the only gripper feedback source.
+absorbs quantile arithmetic roundoff before the physical mapping. Gripper
+feedback comes from the measured stroke in runtime telemetry.
 
 LingBot-family deployments own `[execution.gripper_binary]`. Disabled mode
 contains only `enabled = false`. Enabled mode requires a finite normalized
@@ -437,14 +412,14 @@ The first, unexecuted conditioning frame retains its original model values.
 Reset holds and IK subgoals retain their existing gripper behavior. The server
 contract includes this execution setting to reject mismatched sessions.
 
-Policy inputs and dataset export apply the configured camera crop. Native raw
+Policy inputs and dataset export apply the configured camera crop. Raw
 collection keeps complete images. The Web preview shows both full unoverlaid
 images. A valid observation requires fresh frames whose monotonic-time skew stays
 within the System limit.
 
 ## Episode and dataset commit
 
-Formal collection records `a1_native_raw_v1` episodes under
+Formal collection records `a1_raw_v1` episodes under
 `data/recordings/EXPERIMENT/BAG_ID/`. Background workers read the camera and
 telemetry sockets. Each part stores a binary image payload and a JSON Lines
 index with timestamps and numeric telemetry. The recorder fsyncs closed
@@ -457,8 +432,8 @@ hold an exclusive shared-data lock, and interrupted exports can resume from
 the manifest. A completed source timing sidecar makes retries idempotent
 even when publication precedes writing the export result.
 
-After Save, a host Python reader decodes the native part files.
-The ROS-free alignment layer constructs an integer-nanosecond grid at collection
+After Save, a host Python reader decodes the raw part files.
+The offline alignment layer constructs an integer-nanosecond grid at collection
 FPS, selects bounded synchronized camera pairs, interpolates state (SLERP for
 quaternions) and holds the most recent valid command. It never compresses missing
 frames out of the time axis. Repeated image selection is recorded explicitly.
@@ -470,7 +445,7 @@ use bounded samples at the edges. Only nonoverlapping intervals of the same raw
 bag can be included in a single dataset.
 
 The converter writes `galaxea_a1_lerobot_dataset_v3_v3` under
-`data/datasets/EXPERIMENT/` with capture contract `a1_native_raw_v1`.
+`data/datasets/EXPERIMENT/` with capture contract `a1_raw_v1`.
 The standard LeRobot feature contract remains usable by existing readers:
 
 ```text
@@ -484,7 +459,7 @@ task                              standard LeRobot per-frame task
 ```
 
 `meta/galaxea_a1.json` adds the tracked config identity, ordered task list,
-topic/control path,
+control path,
 camera sources and crop, feature semantics, freshness limits, and gripper
 mapping. It supplements rather than forks LeRobot's `info.json`, tasks, episode
 metadata, stats, Parquet, and image/video layout.
@@ -528,7 +503,7 @@ the same experiment and a new prompt appends that prompt and its episodes to the
 same atomic dataset; it does not require a new experiment identity.
 
 Canonical image storage is always video and is therefore not an operator
-configuration option. Before ROS or cameras start, dataset preflight validates
+configuration option. Before the runtime or cameras start, dataset preflight validates
 the task table, contiguous episode graph, Parquet row counts and schemas, and
 every referenced data/video payload. `just dataset-doctor EXPERIMENT` exposes
 the same hardware-free validation explicitly. Shared LeRobot graph traversal,
@@ -536,7 +511,7 @@ path safety, Parquet accounting, v2.1 episode layout, and video slicing come
 from `embodied-ops[lerobot-dataset]`; this Runtime supplies the A1 feature,
 task, provenance, derivation, and publication constraints.
 
-After services, bridge, ROS state, and cameras are ready, the collector invokes
+After the runtime and cameras provide fresh observations, the collector invokes
 the tracked A1 and leader reset lifecycle before the first episode gate. During
 each episode, fresh validated samples pass through the shared bounded streaming
 trimmer. A1-owned radian and normalized-gripper thresholds decide when sustained
@@ -610,26 +585,18 @@ local backend, and does not yet manage a remote inference host.
 
 LingBot and OpenPI pi0.5 predict EEF targets through a shared first-party IK
 adapter and the staged joint runtime.
-TRAC-IK Distance receives the intersection of System absolute joint limits and
-the displacement interval around fresh feedback. Runtime independently verifies
-FK and endpoint limits, then rechecks fresh feedback before staging the target.
-The bounds constrain numerical search, not trajectory speed or collision clearance.
-A rejected endpoint follows the deployment's bounded replan policy.
+`FastLmIkSolver` searches within the intersection of System absolute joint
+limits and the displacement interval around fresh feedback. Independent URDF
+FK verification checks the endpoint against the configured position and
+orientation tolerances. Bridges recheck fresh feedback before staging the
+target. Rejected endpoints follow the deployment's bounded retry policy.
+The numerical bounds are endpoint checks. Trajectory timing and collision
+clearance have their own planners and checks.
 
-The native C++ adapter is built against the runtime image's installed library.
-`just trac-ik-setup` records source/binary SHA-256, image identity and library
-version. Cache location and worker protocol parameters are implementation-owned.
-Each solver owns one network-disabled, read-only worker container with no robot
-or camera devices. Shutdown closes it; the managed-container fallback also owns
-it. No worker failure silently switches numerical implementations. Independent
-KDL/Runtime FK and Cartesian norm checks remain mandatory. Recordings include
-solve time and the build receipt. Static configuration parsing is independent
-of this local artifact; launch preflight and solver construction verify it.
-
-Both reuse the System camera, gripper, topic, and safety contracts and refuse
+Both reuse the System camera, gripper, and safety contracts and refuse
 startup until their deployment is explicitly marked ready. Execution remains
 independently owned in each deployment config. The reviewed fruit-placement
-deployments are live-enabled. Before any model, ROS, camera, or hardware process
+deployments are live-enabled. Before any model, camera, or hardware process
 starts, the operator must select one prompt from their shared tracked task
 catalog. The selected session then begins inference and executes the configured
 actions without additional prompts. Each checkpoint's episode-relative
@@ -658,8 +625,7 @@ replaced. The resulting deployments are selected through the inference target
 list, which resolves one tracked model and prompt set and hands off to the same
 guarded runtime.
 
-Managed model inference is a host-side GPU service separated from the ROS
-bridge. Configuration is composed from five exclusive owners:
+Managed model inference is a host-side GPU service separated from the policy bridge. Configuration is composed from five exclusive owners:
 
 ```text
 System + inference backend + immutable model + task catalog + deployment
@@ -671,8 +637,7 @@ the isolated backend interpreter; it never leaks the main virtual environment
 into a model environment. LingBot uses Python 3.12 and
 OpenPI uses its pinned Python 3.11 environment, so the shared runtime import
 surface remains Python 3.11-parseable even though the main runtime environment
-is formally Python 3.12. Repository-owned ROS containers likewise receive only
-the runtime source through their fixed container `PYTHONPATH`. The backend
+uses Python 3.12. The backend
 source path is one rendered lifecycle contract shared by the LingBot and OpenPI
 supervisors; model environments do not install or own a second version of
 `embodied-ops`.
@@ -706,14 +671,13 @@ At connection time both LingBot and pi0.5 bridges validate a canonical digest
 covering code, model, task catalog, camera, state/action, normalization, and
 engine contracts before accepting actions. Their shared pure EEF adapter owns episode-relative
 pose composition, gripper conversion, review, and explicit bounds validation.
-Their shared ROS-free execution coordinator enforces a staged current-joint hold
-before relay enable, gripper publication only after `ACTIVE`, and fail-closed
+Their shared execution coordinator enforces a staged current-joint hold
+before relay enable, policy gripper commands only after `ACTIVE`, and fail-closed
 cleanup; model bridges only supply rollout
 behavior. The IK adapter reads the same URDF as the runtime, uses named System
 joint limits, and rejects non-convergence or excessive joint deltas. Model
 services reuse the app-agnostic tmux health/exit supervisor. Each live bridge
-can publish only staged named-joint/gripper targets; the isolated jointTracker
-and locked relay remain the sole path toward host motor commands.
+submits staged joint and gripper targets through the runtime relay.
 
 ## Artifact roots
 
@@ -733,7 +697,7 @@ There is no local training-output root. First-party code must not create
 ## Deliberate limits
 
 - No standard MoveIt `move_group` path is provided.
-- Historical MCAP recordings are excluded from native export and retention. Historical v3 timing sidecars remain readable.
+- Historical MCAP recordings are excluded from raw export and retention. Historical v3 timing sidecars remain readable.
 - No deployment is enabled until its checkpoint contract is registered and
   reviewed.
 
@@ -782,11 +746,6 @@ They retain the same policy target and cache, with a fresh hold after the first
 rejection. Only exhausted typed rejections enter subgoal/model recovery; runtime
 and feedback faults propagate directly to teardown.
 
-The TRAC-IK adapter records native candidate/norm-rejection counts. Consecutive
-same-target norm-only failures diversify the per-axis search envelope inside the
-existing per-attempt timeout; the first attempt, successes, and changed targets
-use the full envelope. Independent norm/limit/FK acceptance remains unchanged.
-
 ## Conversational geometric picking
 
 `apps/graspgenx/pick_service.py` owns the local single-worker queue;
@@ -795,8 +754,8 @@ request. `pick_worker.py` composes existing camera capture, target preparation,
 GraspGenX inference and guarded execution. `pick_geometry.py` owns frame
 composition, sampled geometry screening and IK candidate selection;
 `pick_motion.py` adapts measured joints to the existing reset/relay control path.
-The resident queue creates no ROS publishers. Only its active worker owns motion,
-and each job stops its runtime on completion or failure. `pick_config.py` is the
+The resident queue delegates motion to one active worker. A successful job
+may keep the runtime ready with the relay locked if configured to do so. `pick_config.py` is the
 strict `grasp-pick` repository document kind. The read-only point-cloud viewer
 may display the latest job and candidate; that status file grants no commands.
 

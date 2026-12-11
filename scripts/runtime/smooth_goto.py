@@ -4,7 +4,7 @@
 
 Supports dry-run trajectory previews (relay stays LOCKED), live one-shot moves
 (--execute), and an interactive live pilot REPL (--interactive --execute),
-delegating all ROS/relay safety plumbing to A1MotionClient.
+delegating relay activation and motion to A1MotionClient.
 """
 
 from __future__ import annotations
@@ -188,7 +188,6 @@ def main() -> None:
         config_path=args.config,
         profile=args.profile,
         tcp_z_m=args.tcp_z,
-        node_name="a1_smooth_goto",
     ).connect()
 
     q_start = client.current_joints()
@@ -241,23 +240,17 @@ def main() -> None:
             tcp_to_flange_xyz(pt, ref_quat, args.tcp_z) if args.tcp else pt
             for pt in pts_in
         ]
-        try:
-            traj, stats = planner.plan_cartesian_waypoints(
-                q_start,
-                [(pt, target_quat) for pt in pts_flange],
-                limits=limits,
-                blend_radius_m=args.blend,
-            )
-            info(
-                f"Planned G2 blended SE(3) ({len(pts_in)} wps, profile={args.profile}): "
-                f"dist={stats['pos_dist_m'] * 1000:.1f}mm dur={traj.duration:.2f}s "
-                f"max_ik_err={stats['max_pos_err_mm']:.2f}mm min_z={stats['min_link_z_m']:.3f}m"
-            )
-        except ValueError as exc:
-            info(
-                f"SE(3) straight-line preview unavailable ({exc}); "
-                "500 Hz controller will evaluate multi-seed IK joint-transit fallback."
-            )
+        traj, stats = planner.plan_cartesian_waypoints(
+            q_start,
+            [(pt, target_quat) for pt in pts_flange],
+            limits=limits,
+            blend_radius_m=args.blend,
+        )
+        info(
+            f"Planned G2 blended SE(3) ({len(pts_in)} wps, profile={args.profile}): "
+            f"dist={stats['pos_dist_m'] * 1000:.1f}mm dur={traj.duration:.2f}s "
+            f"max_ik_err={stats['max_pos_err_mm']:.2f}mm min_z={stats['min_link_z_m']:.3f}m"
+        )
     else:
         p_target = (
             np.asarray(args.xyz, dtype=np.float64)
@@ -267,24 +260,14 @@ def main() -> None:
         p_goal_flange = (
             tcp_to_flange_xyz(p_target, ref_quat, args.tcp_z) if args.tcp else p_target
         )
-        try:
-            traj, stats = planner.plan_cartesian_move(
-                q_start, p_goal_flange, target_quat, limits=limits
-            )
-            info(
-                f"Planned TOPP SE(3) line (profile={args.profile}): "
-                f"dist={stats['pos_dist_m'] * 1000:.1f}mm dur={traj.duration:.2f}s "
-                f"max_ik_err={stats['max_pos_err_mm']:.2f}mm min_z={stats['min_link_z_m']:.3f}m"
-            )
-        except ValueError as exc:
-            ik_fb = planner.solve_ik(
-                p_goal_flange, ref_quat, seed_q=Q_HOVER, position_priority=True
-            )
-            info(
-                f"SE(3) line blocked from current posture ({exc}); "
-                f"multi-seed IK transit preview: pos_err={ik_fb.pos_error_m * 1000:.2f}mm "
-                f"(500 Hz controller handles automatic smooth joint-transit fallback)."
-            )
+        traj, stats = planner.plan_cartesian_move(
+            q_start, p_goal_flange, target_quat, limits=limits
+        )
+        info(
+            f"Planned TOPP SE(3) line (profile={args.profile}): "
+            f"dist={stats['pos_dist_m'] * 1000:.1f}mm dur={traj.duration:.2f}s "
+            f"max_ik_err={stats['max_pos_err_mm']:.2f}mm min_z={stats['min_link_z_m']:.3f}m"
+        )
 
     if not args.execute:
         info("Dry run complete (relay remained LOCKED). Re-run with --execute to move.")
@@ -293,31 +276,7 @@ def main() -> None:
     step("Arming relay and executing on 500 Hz smooth controller...")
     client.arm()
     try:
-        if args.joints is not None:
-            client.goto_joints(args.joints, profile=args.profile, wait=True)
-        elif args.waypoints is not None:
-            client.goto_waypoints(
-                _parse_waypoints(args.waypoints),
-                quat=target_quat,
-                profile=args.profile,
-                tcp=args.tcp,
-                wait=True,
-            )
-        else:
-            p_target = (
-                np.asarray(args.xyz, dtype=np.float64)
-                if args.xyz is not None
-                else p_disp + np.asarray(args.dxyz, dtype=np.float64)
-            )
-            client.goto_xyz(
-                float(p_target[0]),
-                float(p_target[1]),
-                float(p_target[2]),
-                quat=target_quat,
-                profile=args.profile,
-                tcp=args.tcp,
-                wait=True,
-            )
+        client.follow_trajectory(traj)
         time.sleep(max(0.0, args.hold_s))
         p_final, _ = client.current_pose(tcp=args.tcp)
         success(

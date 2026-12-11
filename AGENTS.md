@@ -24,11 +24,12 @@ Read the relevant document; tracked configuration and executable code are author
   own the recording actions. Use `just collect-cli` when the terminal should
   accept the episode keys instead.
   `just cameras start` starts cameras and observation services only.
-- One process owns each driver, tracker, camera, serial bus, and command publisher.
+- One process owns each driver, camera, and serial bus. `a1-runtime` owns the
+  serial control loop and grants one command lease at a time.
   After a partial startup failure, run `just stop` before retrying.
-- Publish configured staged targets through the fail-closed relay. Preserve its
-  freshness, finite-value, status, alignment, limit, and ownership gates.
-  Direct host-topic debugging requires an explicit request and `just stop`.
+- Stage configured targets with `A1Client` through `a1-control.sock`. Preserve
+  the runtime relay's freshness, finite-value, status, alignment, limit, and
+  ownership gates. Use `TelemetryIpcClient` on `a1-telemetry.sock` for observations.
 - Never delete datasets, checkpoints, weights, or user files without explicit
   authorization; raw recordings are removed only by the tracked
   `[collection.raw_retention]` policy.
@@ -57,11 +58,11 @@ Default Hugging Face joint releases to per-frame relative targets on `main`, wit
   Entrypoints are thin; state lives in `galaxea_a1_runtime/apps/`. Shared operations
   belong in the PyPI `embodied-ops` package; A1 adapters and hardware stay here.
   Do not patch `third_party/lerobot` for A1 behavior.
-- Use `configure_ros1_python` before ROS1 imports. Shared runtime modules remain
-  Python 3.11-parseable; heavy optional imports stay lazy.
+- Keep shared runtime modules Python 3.11-parseable and load heavy optional
+  imports lazily.
 - Joint vectors must be named, finite, complete, duplicate-free, and reordered.
   Gripper values are normalized `0..1` and map once to System physical stroke.
-  Keep safety/config/mapping decisions pure and ROS-free.
+  Keep safety, configuration, and mapping decisions hardware-independent.
 - Collection commits canonical LeRobot v3 episodes atomically. Keep datasets in
   `data/`, results in `outputs/`, external code in `external/`, and weights in
   `models/`; never add Git LFS.

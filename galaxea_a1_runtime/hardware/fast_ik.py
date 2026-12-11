@@ -1,9 +1,4 @@
-"""Fast in-process analytical Trust-Region LM IK solver for Galaxea A1.
-
-Drop-in replacement for TracIkSolver (same A1EefKinematics base class, solve()
-signature, IkSolution return type, A1EefIkTargetRejected exception, and
-independent URDF FK verification) with zero Docker/RPC overhead.
-"""
+"""In-process analytical trust-region LM IK for Galaxea A1."""
 
 from __future__ import annotations
 
@@ -40,9 +35,6 @@ class FastLmIkSolver(A1EefKinematics):
             lower_limits=self.lower_limits,
             upper_limits=self.upper_limits,
         )
-
-    def close(self) -> None:
-        """No-op for interface parity with subprocess-backed TracIkSolver."""
 
     def _lm_from_seed(
         self,
@@ -185,7 +177,7 @@ class FastLmIkSolver(A1EefKinematics):
         q = np.clip(q, lo, hi)
         max_delta = float(np.max(np.abs(q - start)))
 
-        # Independent URDF FK verification via A1EefKinematics (same check as TracIkSolver)
+        # Independent URDF FK verification via A1EefKinematics
         transform = self._kinematics(q)
         position_error = float(np.linalg.norm(xyz - transform[:3, 3]))
         orientation_error = float(

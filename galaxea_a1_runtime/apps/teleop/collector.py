@@ -278,7 +278,7 @@ def _collect(
 def _require_collection_feedback(
     config: TeleopConfig, cameras: TeleopCameraSession
 ) -> None:
-    step("Verifying native recording stream delivery")
+    step("Verifying raw recording stream delivery")
     require_source_topics_delivered(
         config.system,
         readers=cameras.camera_bridge,

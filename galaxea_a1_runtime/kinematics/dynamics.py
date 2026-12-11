@@ -2,7 +2,7 @@
 
 Provides exact forward kinematics, 6x6 base-frame geometric Jacobian, and
 Recursive Newton-Euler Algorithm (RNEA) inverse dynamics for the 6-DOF
-Galaxea A1 serial chain. Pure NumPy; no ROS imports or hardware IO.
+Galaxea A1 serial chain. Pure NumPy with no hardware IO.
 """
 
 from __future__ import annotations

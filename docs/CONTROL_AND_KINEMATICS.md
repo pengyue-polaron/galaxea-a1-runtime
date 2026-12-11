@@ -1,36 +1,36 @@
 # A1 OptControl
 
-`scripts/runtime/a1_joint_runtime.sh` defaults to **A1 OptControl**, a modular C++17 kinematics and control stack that replaces the closed-source official `mobiman/jointTracker_demo_node`. The CAN driver, ROS 1 control topics, and fail-closed `safe_arm_command_relay.py` remain unchanged. Set `A1_TRACKER_BACKEND=vendor` to switch back to the official tracker at any time.
+The C++17 `a1-runtime` runs **A1 OptControl** and owns `/dev/a1`. Its 500 Hz loop uses the reverse-engineered MIT serial protocol on the Ubuntu 22.04 host. The runtime stages targets through its fail-closed relay and serves separate control and telemetry sockets.
 
 ## Architecture
 
 | Component | Path | Responsibility |
 | --- | --- | --- |
 | Parameter source | `galaxea_a1_runtime/kinematics/control_params.py` | Single source of truth for URDF inertials, MIT gains, friction terms, and motion profiles |
-| Kinematics & dynamics | `scripts/runtime/native/a1_model.hpp` | Forward kinematics, geometric Jacobian, and recursive Newton-Euler inverse dynamics |
-| Trajectory generator | `scripts/runtime/native/a1_trajectories.hpp` | 7-segment S-curves, TOPP path timing, and C2 quintic VLA chunk blending |
-| Cartesian planner | `scripts/runtime/native/a1_planner.hpp` | G2 corner blending, far-reach position-priority IK, capsule self-collision, and table clearance |
-| Controller node | `scripts/runtime/native/a1_controller_node.hpp` | Lockstep 500 Hz MIT control, disturbance observer, and passive third-order VLA stream tracker |
-| Command relay | `scripts/runtime/safe_arm_command_relay.py` | Event-driven command pass-through behind fail-closed lease and safety gates |
+| Kinematics & dynamics | `scripts/runtime/cpp/a1_model.hpp` | Forward kinematics, geometric Jacobian, and recursive Newton-Euler inverse dynamics |
+| Trajectory generator | `scripts/runtime/cpp/a1_trajectories.hpp` | 7-segment S-curves, TOPP path timing, and C2 quintic VLA chunk blending |
+| Cartesian planner | `scripts/runtime/cpp/a1_planner.hpp` | G2 corner blending, far-reach position-priority IK, capsule self-collision, and table clearance |
+| Controller and relay | `scripts/runtime/cpp/a1_runtime.cpp` | 500 Hz MIT control, disturbance observer, stream tracking, and fail-closed lease and safety gates |
+| Serial transport | `scripts/runtime/cpp/a1_serial_transport.hpp` | Serial frame decoding, feedback merge, and control writes |
 | Python motion client | `galaxea_a1_runtime/kinematics/client.py` | Safe context-managed arming, waypoint flight, streaming, and timed joint chunk execution |
-| Fast grasp IK | `galaxea_a1_runtime/hardware/fast_ik.py` | Sub-millisecond in-process Levenberg-Marquardt IK replacing Docker TRAC-IK calls |
+| Cartesian endpoint IK | `galaxea_a1_runtime/hardware/fast_ik.py` | In-process Levenberg-Marquardt IK with independent URDF FK acceptance checks |
 
-## Key Improvements over the Official Controller
+## Control behavior
 
-- **Lockstep execution**: The native C++17 node steps 1:1 on incoming `/hdas/feedback_arm` frames at 500 Hz and forwards through an event-driven relay, removing rate bottlenecks and control-loop jitter.
+- **Serial feedback loop**: The runtime merges serial feedback and evaluates the relay before writing arm commands at 500 Hz.
 - **Calibrated inverse dynamics and disturbance observer**: Recursive Newton-Euler gravity and inertial feedforward pair with Coulomb friction, viscous damping, rotor inertia, and a bounded disturbance observer that compensates unmodeled payload sag online.
 - **Continuous multi-waypoint motion**: Waypoints are corner-blended with G2 quintic fillets and retimed with TOPP so the arm flows through pick, lift, and place sequences without stop-and-go pauses.
 - **Far-reach workspace accuracy**: Position-priority damped least squares with multi-seed transit fallback resolves targets out to extended reach without branch flips or steady-state droop.
 - **Quiet contact and vibration-free VLA streaming**: High-damping MIT gains with capped inertia scaling prevent wrist resonance during grasps. High-frequency policy streams pass through a critically damped third-order tracker that eliminates velocity-derivative noise spikes, while timed action chunks splice with C2 continuity.
-- **Fast GraspGenX planning**: `FastLmIkSolver` and cached link-local arm clouds in `CachedArmSurface` cut grasp planning latency from multi-second container round trips to sub-second batch execution.
+- **GraspGenX planning**: `FastLmIkSolver` and cached link-local arm clouds in `CachedArmSurface` support batched grasp planning.
 
 ## Parameter Export and Auto-Rebuild
 
-`scripts/runtime/build_smooth_controller.sh` hashes all native headers, C++ sources, and `control_params.py`. When any source changes, `a1_joint_runtime.sh` automatically regenerates `.cache/smooth_controller/a1_model.txt` and recompiles the binary with `-O3 -march=native`.
+`just build-runtime` exports the System configuration, URDF, and `control_params.py` values into a generated C++ header, builds `.cache/a1_runtime`, and runs the binary's hardware-free self-test. The service launcher rebuilds the binary when its inputs change.
 
 ## Real-Hardware Benchmarks
 
-All tests ran on the same physical Galaxea A1 arm under identical safety gates, comparing the official controller against A1 OptControl.
+These historical tests compared the official controller and A1 OptControl on the same physical arm with the same safety gates.
 
 <p align="center">
   <img src="assets/a1_control/fig1_vendor_vs_smooth_ab.png" width="100%" alt="Official Controller vs A1 OptControl across fast box, far reach, fine path tracking, and command smoothness">
@@ -53,20 +53,21 @@ All tests ran on the same physical Galaxea A1 arm under identical safety gates, 
 
 ## Quick Usage
 
-Start the stack with A1 OptControl, move to a pose, or run the built-in benchmark:
+The motion and benchmark commands start and stop their own driver. Run them
+with a clear workspace and the relay under their exclusive ownership.
 
 ```bash
-scripts/runtime/a1_joint_runtime.sh services
-scripts/runtime/a1_joint_runtime.sh goto --home
-scripts/runtime/a1_joint_runtime.sh bench --profile fast
+just stop
+scripts/runtime/a1_joint_runtime.sh goto --xyz 0.45 0.0 0.32 --execute
+scripts/runtime/a1_joint_runtime.sh bench --profiles fast --execute
 ```
 
-Use `A1MotionClient` from Python for scripted manipulation or VLA chunk execution:
+Use `scripts/runtime/a1_runtime.sh start` to start a runtime for scripted Python
+motion. `A1MotionClient` holds the command lease for the context lifetime.
 
 ```python
 from galaxea_a1_runtime.kinematics import A1MotionClient
 
 with A1MotionClient() as arm:
     arm.goto_xyz(0.45, 0.0, 0.32, profile="normal")
-    arm.execute_joint_chunk(timestamps_s, joint_positions)
 ```

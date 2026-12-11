@@ -1,4 +1,4 @@
-"""Host-native capture from the read-only camera and telemetry sockets."""
+"""Capture from the read-only camera and telemetry sockets."""
 
 from __future__ import annotations
 
@@ -340,7 +340,7 @@ class RawBagRecorder:
         try:
             self._queue.put_nowait(records)
         except Full as exc:
-            raise RuntimeError("native raw writer fell behind capture") from exc
+            raise RuntimeError("raw writer fell behind capture") from exc
 
     def _collect_cameras(self):
         reader = self.readers

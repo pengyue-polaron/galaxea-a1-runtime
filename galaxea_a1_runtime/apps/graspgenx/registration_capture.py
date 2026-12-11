@@ -1,10 +1,8 @@
-"""Read a stationary RGB-D/joint sample from the existing camera and ROS owners."""
+"""Read stationary RGB-D and joint samples from the camera and telemetry services."""
 
 from __future__ import annotations
 
 import argparse
-import json
-import threading
 import time
 from pathlib import Path
 
@@ -16,9 +14,12 @@ from galaxea_a1_runtime.apps.graspgenx.calibration import (
     sha256,
     write_record,
 )
-from galaxea_a1_runtime.configuration.base import discover_repo_root
 from galaxea_a1_runtime.configuration.system import load_system_config
-from galaxea_a1_runtime.runtime.ros_feedback import ordered_joint_positions
+from galaxea_a1_runtime.runtime.telemetry_ipc import (
+    TelemetryIpcClient,
+    joint_positions,
+    relay_status,
+)
 
 
 def main() -> None:
@@ -57,64 +58,44 @@ def main() -> None:
 
     import cv2
     from galaxea_a1_runtime.hardware.camera_bridge import CameraBridgeReaders
-    from galaxea_a1_runtime.runtime.ros1_env import configure_ros1_python
 
-    configure_ros1_python(discover_repo_root(system.path))
-    import rospy
-    from sensor_msgs.msg import JointState
-    from std_msgs.msg import String
-
-    joints, relay, errors = [], [], []
-    lock = threading.Lock()
-
-    def joint_cb(msg):
-        try:
-            values = ordered_joint_positions(
-                msg,
-                system.joint_safety.names,
-                label="registration",
-                allow_unnamed=False,
-            )
-            if np.any(np.asarray(values) < system.joint_safety.lower_limits) or np.any(
-                np.asarray(values) > system.joint_safety.upper_limits
-            ):
-                raise ValueError("Joint feedback outside System limits")
-            with lock:
-                joints.append((msg.header.stamp.to_nsec(), time.monotonic(), values))
-        except Exception as exc:
-            with lock:
-                errors.append(str(exc))
-
-    def relay_cb(msg):
-        try:
-            status = json.loads(msg.data)
-            if status["state"] != "LOCKED" or status["enabled_requested"]:
-                raise RuntimeError("Stationary registration requires the relay LOCKED")
-            with lock:
-                relay.append((time.monotonic(), status))
-        except Exception as exc:
-            with lock:
-                errors.append(str(exc))
-
-    rospy.init_node(
-        "graspgenx_registration_capture", anonymous=True, disable_signals=True
-    )
-    subscribers = [
-        rospy.Subscriber(
-            system.topics.joint_states, JointState, joint_cb, queue_size=100
-        ),
-        rospy.Subscriber(system.topics.relay_status, String, relay_cb, queue_size=10),
-    ]
+    telemetry = TelemetryIpcClient()
     cameras = CameraBridgeReaders(system.cameras)
+    captured_joints = []
+    locked_status = None
+    relay_received = 0.0
     sample = None
     try:
-        cameras.start(timeout_s=system.startup.topic_timeout_s)
+        cameras.start(timeout_s=system.startup.feedback_timeout_s)
         begin = time.monotonic()
         while time.monotonic() - begin < args.duration_s:
-            if rospy.is_shutdown():
-                raise RuntimeError("ROS shutdown during acquisition")
             if cameras.exception() is not None:
                 raise RuntimeError("Camera bridge failed") from cameras.exception()
+            snapshot = telemetry.poll()
+            status = relay_status(snapshot, max_age_s=system.relay.max_status_age_s)
+            if status is not None:
+                if status["state"] != "LOCKED" or status["enabled_requested"]:
+                    raise RuntimeError(
+                        "Stationary registration requires the relay LOCKED"
+                    )
+                locked_status = status
+                relay_received = snapshot["relay_status"]["received_at_s"]
+            values = joint_positions(
+                snapshot,
+                system.joint_safety.names,
+                max_age_s=system.joint_safety.max_feedback_age_s,
+            )
+            if values is not None:
+                if np.any(
+                    np.asarray(values) < system.joint_safety.lower_limits
+                ) or np.any(np.asarray(values) > system.joint_safety.upper_limits):
+                    raise ValueError("Joint feedback outside System limits")
+                joint_sample = snapshot["signals"]["measured_joints"]
+                received_at_s = joint_sample["received_at_s"]
+                if not captured_joints or received_at_s > captured_joints[-1][1]:
+                    captured_joints.append(
+                        (joint_sample["source_stamp_ns"], received_at_s, values)
+                    )
             if sample is None and time.monotonic() - begin >= args.duration_s / 2:
                 pair = cameras.latest_pair()
                 if pair is not None:
@@ -125,20 +106,12 @@ def main() -> None:
                     ):
                         sample = candidate
             time.sleep(0.01)
-        with lock:
-            captured_joints, captured_relay, captured_errors = (
-                list(joints),
-                list(relay),
-                list(errors),
-            )
-        if captured_errors:
-            raise RuntimeError(str(captured_errors))
-        if sample is None or len(captured_joints) < 2 or not captured_relay:
+        if sample is None or len(captured_joints) < 2 or locked_status is None:
             raise RuntimeError("Missing fresh RGB-D, joint or relay observations")
         now = time.monotonic()
         if (
             now - captured_joints[-1][1] > system.joint_safety.max_feedback_age_s
-            or now - captured_relay[-1][0] > system.relay.max_status_age_s
+            or now - relay_received > system.relay.max_status_age_s
         ):
             raise RuntimeError("Robot feedback became stale")
         q = np.asarray([item[2] for item in captured_joints])
@@ -148,11 +121,13 @@ def main() -> None:
                 f"Arm was not stationary: joint ranges {ranges.tolist()}"
             )
         closest = min(
-            captured_joints, key=lambda item: abs(item[0] - sample.source_stamp_ns)
+            captured_joints, key=lambda item: abs(item[1] - sample.monotonic_s)
         )
-        skew_s = abs(closest[0] - sample.source_stamp_ns) / 1e9
+        skew_s = abs(closest[1] - sample.monotonic_s)
         if skew_s > args.max_time_skew_s:
-            raise RuntimeError(f"Camera/joint source clocks do not match: {skew_s:g} s")
+            raise RuntimeError(
+                f"Camera/joint acquisition skew exceeds the limit: {skew_s:g} s"
+            )
         depth = sample.value.depth_mm
         if depth is None:
             raise RuntimeError("No aligned depth in camera sample")
@@ -178,11 +153,13 @@ def main() -> None:
                 "camera_seq": sample.seq,
                 "camera_stamp_ns": sample.source_stamp_ns,
                 "joint_stamp_ns": closest[0],
-                "source_skew_s": skew_s,
+                "camera_monotonic_s": sample.monotonic_s,
+                "joint_monotonic_s": closest[1],
+                "monotonic_skew_s": skew_s,
                 "joint_names": list(system.joint_safety.names),
                 "joint_positions": list(closest[2]),
                 "joint_ranges_rad": ranges.tolist(),
-                "relay": captured_relay[-1][1],
+                "relay": locked_status,
                 "system_sha256": sha256(system.path),
                 "urdf_sha256": sha256(system.eef_ik.urdf),
                 "capture_arguments": {
@@ -191,7 +168,7 @@ def main() -> None:
                 },
                 "robot_commands_published": False,
                 "point_count": len(points),
-                "depth_units": "ROS aligned 16UC1 millimeters",
+                "depth_units": "Color-aligned uint16 millimeters",
                 "coordinate_frame": info["frame_id"],
             },
         )
@@ -200,9 +177,6 @@ def main() -> None:
         )
     finally:
         cameras.close()
-        for sub in subscribers:
-            sub.unregister()
-        rospy.signal_shutdown("read-only capture finished")
 
 
 if __name__ == "__main__":

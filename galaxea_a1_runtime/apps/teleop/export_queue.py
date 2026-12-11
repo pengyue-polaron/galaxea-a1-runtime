@@ -21,7 +21,7 @@ from embodied_ops.export_queue import (
     run_export_job,
 )
 
-from galaxea_a1_runtime.apps.teleop.bag_contract import is_native_recording
+from galaxea_a1_runtime.apps.teleop.bag_contract import is_raw_recording
 from galaxea_a1_runtime.console import info, warning
 from galaxea_a1_runtime.teleop.config import default_config_path, load_teleop_config
 
@@ -30,7 +30,7 @@ _EXPORT_NICE_INCREMENT = 5
 
 
 class _NonNativeRecording(ValueError):
-    """A recording outside the native queue's capture contract."""
+    """A recording outside the export queue's capture contract."""
 
 
 def _data_root(config) -> Path:
@@ -42,12 +42,8 @@ def enqueue_saved_recording(config, bag: Path) -> None:
     recording = bag.resolve(strict=True)
     if recording.parent.parent != recordings_root(
         root
-    ).resolve() or not is_native_recording(
-        recording, load_recording_manifest(recording)
-    ):
-        raise _NonNativeRecording(
-            "only native recordings in the raw root can be queued"
-        )
+    ).resolve() or not is_raw_recording(recording, load_recording_manifest(recording)):
+        raise _NonNativeRecording("only raw recordings in the raw root can be queued")
     _enqueue_saved_recording(root, recording)
 
 
@@ -55,7 +51,7 @@ def _queue(config) -> list[tuple[Path, dict, Path]]:
     root = _data_root(config)
     items = []
     for recording, manifest in automatic_recordings(root):
-        if is_native_recording(recording, manifest):
+        if is_raw_recording(recording, manifest):
             try:
                 saved_at_ns = (recording / MANIFEST_NAME).stat().st_mtime_ns
             except OSError:
@@ -135,9 +131,7 @@ def run_job(config, bag: Path) -> None:
     root = _data_root(config)
     if recording.parent.parent != recordings_root(
         root
-    ).resolve() or not is_native_recording(
-        recording, load_recording_manifest(recording)
-    ):
+    ).resolve() or not is_raw_recording(recording, load_recording_manifest(recording)):
         return
     from galaxea_a1_runtime.apps.teleop.bag_export import (
         DatasetExportBusy,
@@ -146,7 +140,7 @@ def run_job(config, bag: Path) -> None:
     )
 
     def _export(recording: Path, manifest: dict) -> dict:
-        if not is_native_recording(recording, manifest):
+        if not is_raw_recording(recording, manifest):
             raise _NonNativeRecording
         result = export_bag(recording, config=config, automatic=True)
         return {

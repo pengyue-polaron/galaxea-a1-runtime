@@ -1,6 +1,6 @@
 """Pure safety helpers for the Galaxea A1 runtime.
 
-This module must stay free of ROS imports and hardware side effects.
+This module must stay free of hardware side effects.
 """
 
 from __future__ import annotations

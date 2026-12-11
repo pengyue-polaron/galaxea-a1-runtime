@@ -13,16 +13,7 @@ ROOT_DIR = Path(__file__).resolve().parents[3]
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
-from galaxea_a1_runtime.runtime.ros1_env import configure_ros1_python
-
-configure_ros1_python(ROOT_DIR)
-
 import numpy as np
-import rospy
-from geometry_msgs.msg import PoseStamped
-from sensor_msgs.msg import JointState
-from signal_arm.msg import arm_control, gripper_position_control
-from std_msgs.msg import Bool, String
 
 from galaxea_a1_runtime.hardware.eef_bridge import EefIkCommandPublisher
 from galaxea_a1_runtime.policies.eef_actions import (
@@ -31,6 +22,7 @@ from galaxea_a1_runtime.policies.eef_actions import (
 )
 from galaxea_a1_runtime.apps.eef_policy_executor import (
     EefPolicyExecutor,
+    PolicyRuntime,
     close_policy_resources,
 )
 from galaxea_a1_runtime.apps.eef_policy_review import EefActionReviewer
@@ -42,11 +34,9 @@ from galaxea_a1_runtime.apps.policy_camera import PolicyCameraSession
 from embodied_ops import TaskPrompt
 from galaxea_a1_runtime.console import info, step, success
 from galaxea_a1_runtime.hardware.eef_ik import build_eef_ik_solver
-from galaxea_a1_runtime.runtime.relay import RelayMonitor
-from galaxea_a1_runtime.runtime.ros_feedback import (
-    A1JointStateCache,
-    StagedCommandMonitor,
-)
+from galaxea_a1_runtime.runtime.a1_client import A1Client
+from galaxea_a1_runtime.runtime.staged_motion import MotionFeedback
+from galaxea_a1_runtime.runtime.telemetry_ipc import joint_positions
 
 
 class A1Pi05EEBridge:
@@ -55,19 +45,22 @@ class A1Pi05EEBridge:
         self.task = task
         self.system = config.system
         self.execution = config.execution
-        self.target_keepalive_timer = None
+        self.runtime = PolicyRuntime()
         self.cameras = None
         self.client = None
         self.action_config = build_action_transform_config(system=config.system)
         self.state = EefPolicyState(
+            snapshot=self.runtime.snapshot,
             action_config=self.action_config,
             pose_mode=config.model_contract.pose_mode,
             max_feedback_age_s=config.system.eef.max_feedback_age_s,
         )
-        self.joints = A1JointStateCache(config.system.joint_safety.names)
-        self.staged = StagedCommandMonitor()
         self.ik_solver = build_eef_ik_solver(config.system)
-        self.relay = RelayMonitor(config.system.relay.max_status_age_s)
+        self.feedback = MotionFeedback(
+            self.runtime.snapshot,
+            self.system.joint_safety.names,
+            self.system.relay.max_status_age_s,
+        )
         self.reviewer = EefActionReviewer(
             state=self.state,
             action_config=self.action_config,
@@ -76,24 +69,10 @@ class A1Pi05EEBridge:
             policy_label="OpenPI pi0.5",
         )
 
-        topics = config.system.topics
-        rospy.init_node("openpi_pi05_ee_bridge", anonymous=False)
         self.commander = EefIkCommandPublisher(
-            rospy=rospy,
-            target_pub=rospy.Publisher(topics.joint_target, JointState, queue_size=10),
-            gripper_pub=rospy.Publisher(
-                topics.gripper_target, gripper_position_control, queue_size=10
-            ),
-            motion_enable_pub=rospy.Publisher(
-                topics.motion_enable, Bool, queue_size=1, latch=True
-            ),
-            joint_state_msg_type=JointState,
-            bool_msg_type=Bool,
-            gripper_msg_type=gripper_position_control,
-            joint_names=config.system.joint_safety.names,
-            current_joint_positions=lambda: self.joints.positions(
-                max_age_s=self.system.joint_safety.max_feedback_age_s
-            ),
+            client=A1Client(),
+            joint_names=self.system.joint_safety.names,
+            current_joint_positions=self._joint_positions,
             solver=self.ik_solver,
             gripper_to_stroke=lambda value: gripper_stroke_from_norm(
                 value, self.action_config
@@ -101,38 +80,20 @@ class A1Pi05EEBridge:
             execute=config.execution.execute,
         )
         self.executor = EefPolicyExecutor(
-            relay=self.relay,
+            relay=self.feedback,
             commander=self.commander,
-            staged_monitor=self.staged,
+            staged_monitor=self.feedback,
             relay_enable_timeout_s=self.system.relay.enable_timeout_s,
-            staged_wait_timeout_s=self.system.startup.topic_timeout_s,
+            staged_wait_timeout_s=self.system.startup.feedback_timeout_s,
             staged_max_age_s=self.system.relay.max_input_age_s,
             staged_alignment_tolerance_rad=(
                 self.system.joint_safety.initial_alignment_tolerance_rad
             ),
-            is_shutdown=rospy.is_shutdown,
+            is_shutdown=self.runtime.is_shutdown,
             policy_label="OpenPI pi0.5",
         )
-        rospy.Subscriber(
-            topics.eef_pose, PoseStamped, self.state.pose_callback, queue_size=1
-        )
-        rospy.Subscriber(
-            topics.joint_states, JointState, self.joints.callback, queue_size=1
-        )
-        rospy.Subscriber(
-            topics.staged_command, arm_control, self.staged.callback, queue_size=1
-        )
-        rospy.Subscriber(
-            topics.gripper_feedback,
-            JointState,
-            self.state.gripper_callback,
-            queue_size=1,
-        )
-        rospy.Subscriber(topics.relay_status, String, self.relay.callback, queue_size=1)
         try:
-            self.target_keepalive_timer = rospy.Timer(
-                rospy.Duration(0.05), self.executor.publish_active_target
-            )
+            self.runtime.start(self.executor.publish_active_target)
             self.cameras = PolicyCameraSession(
                 config.system,
                 front_key=config.observations.front_key,
@@ -155,12 +116,18 @@ class A1Pi05EEBridge:
                 ) from None
             raise
 
+    def _joint_positions(self) -> tuple[float, ...] | None:
+        safety = self.system.joint_safety
+        return joint_positions(
+            self.runtime.snapshot(), safety.names, max_age_s=safety.max_feedback_age_s
+        )
+
     def run(self) -> None:
         if self.client is None or self.cameras is None:
             raise RuntimeError("pi0.5 bridge is closed")
         self._prepare_execution()
         call_index = 0
-        while not rospy.is_shutdown():
+        while not self.runtime.is_shutdown():
             if (
                 self.execution.max_model_calls
                 and call_index >= self.execution.max_model_calls
@@ -218,9 +185,7 @@ class A1Pi05EEBridge:
                 f"pose_mode={self.config.model_contract.pose_mode}"
             )
         current = self.state.current_absolute_action()
-        joints = self.joints.positions(
-            max_age_s=self.system.joint_safety.max_feedback_age_s
-        )
+        joints = self._joint_positions()
         if current is None or joints is None:
             raise RuntimeError("Fresh EEF, joint, and gripper state is required")
         state = np.asarray((*current[:7], *joints, current[7]), dtype=np.float32)
@@ -228,7 +193,7 @@ class A1Pi05EEBridge:
             raise RuntimeError(f"Unexpected pi0.5 state shape: {state.shape}")
         images = self.cameras.wait_pair(
             timeout_s=self.system.joint_safety.state_timeout_s,
-            is_shutdown=rospy.is_shutdown,
+            is_shutdown=self.runtime.is_shutdown,
         )
         front_bgr, wrist_bgr = images
         return {
@@ -244,10 +209,8 @@ class A1Pi05EEBridge:
             self.system.joint_safety.state_timeout_s,
         )
         deadline = time.monotonic() + timeout_s
-        while not rospy.is_shutdown() and time.monotonic() < deadline:
-            joints = self.joints.positions(
-                max_age_s=self.system.joint_safety.max_feedback_age_s
-            )
+        while not self.runtime.is_shutdown() and time.monotonic() < deadline:
+            joints = self._joint_positions()
             if (
                 joints is not None
                 and self.state.pose_is_fresh()
@@ -291,14 +254,12 @@ class A1Pi05EEBridge:
         self.executor.publish(policy_action)
 
     def close(self) -> None:
-        timer, self.target_keepalive_timer = self.target_keepalive_timer, None
         cameras, self.cameras = self.cameras, None
         client, self.client = self.client, None
         close_policy_resources(
             policy_label="pi0.5",
             executor=self.executor,
-            ik_solver=self.ik_solver,
-            timer=timer,
+            runtime=self.runtime,
             cameras=cameras,
             client=client,
         )

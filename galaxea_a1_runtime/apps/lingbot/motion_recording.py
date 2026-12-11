@@ -10,20 +10,24 @@ import threading
 import time
 from collections import Counter
 from pathlib import Path
-from typing import Any
 
 
-def message_fields(value: Any) -> Any:
-    """Retain ROS fields, including source header stamps and original ordering."""
-    if hasattr(value, "__slots__"):
-        return {name: message_fields(getattr(value, name)) for name in value.__slots__}
-    if isinstance(value, (list, tuple)):
-        return [message_fields(item) for item in value]
-    return value
+from galaxea_a1_runtime.runtime.telemetry_ipc import TelemetrySnapshot
+
+_SCHEMA_VERSION = 2
+_SIGNAL_EVENTS = {
+    "measured_joints": "measured_joints",
+    "requested_joints": "joint_target",
+    "staged_joints": "staged_command",
+    "forwarded_joints": "forwarded_command",
+    "measured_gripper": "measured_gripper",
+    "requested_gripper": "gripper_target",
+    "forwarded_gripper": "forwarded_gripper",
+}
 
 
 class MotionRecording:
-    """Drain bounded callback events off the ROS/control threads without sampling."""
+    """Write policy events and sampled driver telemetry in arrival order."""
 
     def __init__(self, directory: Path, *, run_id: str, joint_names: tuple[str, ...]):
         directory.mkdir()
@@ -38,8 +42,7 @@ class MotionRecording:
         self._sequence = 0
         self._counts: Counter[str] = Counter()
         self._received: Counter[str] = Counter()
-        self._source_sequences: dict[str, dict[str, int]] = {}
-        self._subscribers: list[Any] = []
+        self._sample_stamps: dict[str, float] = {}
         self._stream = (directory / "events.jsonl").open("x", buffering=1)
         self._thread = threading.Thread(target=self._write, name="motion-recording")
         self._thread.start()
@@ -63,7 +66,7 @@ class MotionRecording:
             if self._closed:
                 raise RuntimeError("Motion recording is already closed")
             event = {
-                "schema_version": 1,
+                "schema_version": _SCHEMA_VERSION,
                 "sequence": self._sequence,
                 "monotonic_ns": time.monotonic_ns(),
                 "wall_time_ns": time.time_ns(),
@@ -80,17 +83,27 @@ class MotionRecording:
             self._sequence += 1
             self._received[kind] += 1
 
-    def subscribe(self, rospy: Any, topic: str, message_type: Any, kind: str) -> None:
-        def receive(message: Any) -> None:
-            try:
-                self.record(kind, {"topic": topic, "message": message_fields(message)})
-            except Exception as exc:
-                # rospy otherwise only logs callback exceptions. The rollout must
-                # see a recorder failure at its next health check and stop.
-                if not self._closed and self._error is None:
-                    self._error = exc
-
-        self._subscribers.append(rospy.Subscriber(topic, message_type, receive))
+    def capture_snapshot(self, snapshot: TelemetrySnapshot) -> None:
+        signals = snapshot["signals"]
+        samples = {kind: signals.get(name) for name, kind in _SIGNAL_EVENTS.items()}
+        samples["measured_eef"] = snapshot["eef_pose"]
+        samples["relay_status"] = snapshot["relay_status"]
+        for kind, sample in samples.items():
+            if sample is None:
+                continue
+            stamp = sample["received_at_s"]
+            if self._sample_stamps.get(kind) == stamp:
+                continue
+            data = dict(sample)
+            if kind in {
+                "measured_joints",
+                "joint_target",
+                "staged_command",
+                "forwarded_command",
+            }:
+                data["joint_names"] = snapshot["joint_names"]
+            self.record(kind, data)
+            self._sample_stamps[kind] = stamp
 
     def check(self) -> None:
         if self._error is not None:
@@ -116,22 +129,6 @@ class MotionRecording:
                     json.dumps(event, allow_nan=False, separators=(",", ":")) + "\n"
                 )
                 self._counts[event["kind"]] += 1
-                header = event["data"].get("message", {}).get("header", {})
-                source_sequence = header.get("seq")
-                if isinstance(source_sequence, int):
-                    stats = self._source_sequences.setdefault(
-                        event["kind"],
-                        {
-                            "last": source_sequence - 1,
-                            "discontinuities": 0,
-                            "missing": 0,
-                        },
-                    )
-                    delta = source_sequence - stats["last"]
-                    if delta != 1:
-                        stats["discontinuities"] += 1
-                        stats["missing"] += max(0, delta - 1)
-                    stats["last"] = source_sequence
             self._stream.flush()
             os.fsync(self._stream.fileno())
         except Exception as exc:
@@ -142,18 +139,12 @@ class MotionRecording:
     def close(self) -> None:
         if self._closed:
             return
-        for subscriber in self._subscribers:
-            try:
-                subscriber.unregister()
-            except Exception as exc:
-                if self._error is None:
-                    self._error = exc
         with self._lock:
             self._closed = True
         self._stop.set()
         self._thread.join()
         metadata = {
-            "schema_version": 1,
+            "schema_version": _SCHEMA_VERSION,
             "run_id": self.run_id,
             "joint_names": self.joint_names,
             "complete": self._error is None
@@ -161,11 +152,10 @@ class MotionRecording:
             "error": None if self._error is None else str(self._error),
             "received_events": self._sequence,
             "written_counts": dict(self._counts),
-            "source_sequence_stats": self._source_sequences,
-            "completion_meaning": "All received events were written; inspect source_sequence_stats for upstream/ROS receive losses or publisher restarts",
-            "scope": "bridge startup after batch reset through relay disable at rollout shutdown",
-            "clock": "monotonic_ns / 1e9 shares the camera_timeline source monotonic clock; ROS source stamps remain in message headers",
-            "command_order": "arm_control p_des/v_des follow joint_names; JointState retains its own name array",
+            "completion_meaning": "All queued events were written",
+            "scope": "bridge startup after batch reset through rollout shutdown",
+            "clock": "monotonic_ns / 1e9 and telemetry received_at_s share the camera timeline clock",
+            "telemetry": "Sampled A1 runtime snapshots, recording each observed timestamp once per signal",
         }
         (self.directory / "metadata.json").write_text(
             json.dumps(metadata, indent=2) + "\n"

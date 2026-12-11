@@ -1,4 +1,4 @@
-"""Recover the contiguous closed prefix of a native raw episode."""
+"""Recover the contiguous closed prefix of a raw episode."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from embodied_ops.artifacts import atomic_output_directory
 
 from galaxea_a1_runtime.apps.teleop.bag_contract import (
     CAPTURE_CLOCK,
-    CAPTURE_CONTRACT,
+    RAW_CAPTURE_CONTRACTS,
     MANIFEST_NAME,
     capture_lock,
     config_fingerprint,
@@ -42,7 +42,7 @@ def _recover_closed_prefix(episode, config):
     bag_id = manifest.get("bag_id")
     start = manifest.get("start_ns")
     if (
-        manifest.get("capture_contract") != CAPTURE_CONTRACT
+        manifest.get("capture_contract") not in RAW_CAPTURE_CONTRACTS
         or not isinstance(bag_id, str)
         or re.fullmatch(r"[0-9a-f]{32}", bag_id) is None
         or type(start) is not int
@@ -52,7 +52,7 @@ def _recover_closed_prefix(episode, config):
         or manifest.get("config_sha256") != config_fingerprint(config)
     ):
         raise ValueError(
-            "Recovery requires a started native take and its recorded configuration."
+            "Recovery requires a started raw take and its recorded configuration."
         )
     if manifest.get("status") == "finalized" and manifest.get("disposition") == "save":
         raise ValueError("This saved episode is already finalized; use bag-export.")
@@ -124,12 +124,12 @@ def _copy_prefix(episode, staging, manifest, start):
 
     if not parts:
         raise ValueError(
-            f"No closed native part could be recovered{': ' + failure if failure else '.'}"
+            f"No closed raw part could be recovered{': ' + failure if failure else '.'}"
         )
     required = set(manifest["topics"])
     if required - last.keys() or max(first.values()) > start:
         raise ValueError(
-            "Closed native parts lack required streams at the recording start."
+            "Closed raw parts lack required streams at the recording start."
         )
     end = min(last.values())
     if type(manifest.get("end_ns")) is int:

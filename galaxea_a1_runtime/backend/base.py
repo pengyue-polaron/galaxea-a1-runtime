@@ -1,4 +1,4 @@
-"""ROS-free execution backend contracts for Galaxea A1 over embodied-ops v0.11."""
+"""execution backend contracts for Galaxea A1 over embodied-ops v0.11."""
 
 from __future__ import annotations
 
@@ -98,7 +98,7 @@ class A1ExecutionResult:
 
 
 class A1Backend(StateReader, Protocol):
-    """Swappable ROS-free execution backend protocol for Galaxea A1 (DryRun / Real)."""
+    """Swappable execution backend protocol for Galaxea A1 (DryRun / Real)."""
 
     name: str
     system: SystemConfig

@@ -35,7 +35,7 @@ def main():
         or os.getppid() != parent
     ):
         raise RuntimeError("Cannot bind reset worker to its owner")
-    with pick_runtime(c, s, job):
+    with pick_runtime(c, job):
         try:
             status(job, "resetting", target="复位")
             motion = PickMotion(c, s, None)

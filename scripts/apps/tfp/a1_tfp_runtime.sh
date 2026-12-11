@@ -3,7 +3,7 @@ set -eo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 source "${ROOT}/scripts/runtime/a1_config.sh"
-BASE_RUNTIME="${ROOT}/scripts/runtime/a1_joint_runtime.sh"
+BASE_RUNTIME="${ROOT}/scripts/runtime/a1_runtime.sh"
 ROBOT_SERVICE="${ROOT}/scripts/runtime/a1_robot_service.sh"
 CAMERA_RUNTIME="${ROOT}/scripts/apps/cameras/a1_camera_web_runtime.sh"
 CONFIG_PATH=""

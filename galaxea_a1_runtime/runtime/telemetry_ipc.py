@@ -8,6 +8,7 @@ Poses and transforms use metres and XYZW quaternions.
 
 from __future__ import annotations
 
+import json
 import socket
 import socketserver
 from collections.abc import Callable
@@ -25,6 +26,7 @@ from galaxea_a1_runtime.runtime.local_ipc import (
     receive_packet,
     send_packet,
 )
+from galaxea_a1_runtime.schema import ordered_joint_positions
 
 TELEMETRY_PROTOCOL_VERSION = 1
 _SOCKET_NAME = "a1-telemetry.sock"
@@ -68,6 +70,71 @@ class TelemetrySnapshot(TypedDict):
     relay_status: dict | None
     motor_status: dict | None
     diagnostics: list[dict]
+
+
+def sample_is_fresh(sample: object, max_age_s: float) -> bool:
+    if not isinstance(sample, dict):
+        return False
+    stamp = sample.get("received_at_s")
+    return (
+        type(stamp) in (int, float)
+        and stamp > 0
+        and 0 <= monotonic() - stamp <= max_age_s
+    )
+
+
+def vector_values(
+    sample: object, count: int, max_age_s: float
+) -> tuple[float, ...] | None:
+    if not isinstance(sample, dict) or not sample_is_fresh(sample, max_age_s):
+        return None
+    values = sample.get("values")
+    if not isinstance(values, (list, tuple)) or len(values) != count:
+        return None
+    if not all(type(value) in (float, int) and isfinite(value) for value in values):
+        return None
+    return tuple(float(value) for value in values)
+
+
+def joint_positions(
+    snapshot: TelemetrySnapshot | None,
+    joint_names: tuple[str, ...],
+    *,
+    max_age_s: float,
+    signal: str = "measured_joints",
+) -> tuple[float, ...] | None:
+    if snapshot is None:
+        return None
+    values = vector_values(snapshot["signals"].get(signal), len(joint_names), max_age_s)
+    if values is None:
+        return None
+    try:
+        return ordered_joint_positions(
+            snapshot["joint_names"], values, joint_names, label=signal
+        )
+    except (TypeError, ValueError):
+        return None
+
+
+def relay_status(
+    snapshot: TelemetrySnapshot | None, *, max_age_s: float
+) -> dict | None:
+    if snapshot is None:
+        return None
+    sample = snapshot["relay_status"]
+    if not isinstance(sample, dict) or not sample_is_fresh(sample, max_age_s):
+        return None
+    try:
+        status = json.loads(sample.get("payload"))
+    except (ValueError, TypeError):
+        return None
+    if (
+        isinstance(status, dict)
+        and status.get("state") in ("LOCKED", "ARMING", "ACTIVE", "FAULT")
+        and isinstance(status.get("reason"), str)
+    ):
+        return status
+    return None
 
 
 class TelemetryIpcClient:

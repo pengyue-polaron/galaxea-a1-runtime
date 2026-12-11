@@ -27,7 +27,7 @@ just diffusion2one-teacher server-logs
 just diffusion2one-teacher server-stop  # stops only the shared policy-server owner
 ```
 
-These commands do not open cameras, ROS, or robot hardware. The default command
+These commands do not open cameras or robot hardware. The default command
 starts only the model server. `smoke` leaves that server available afterward;
 use `server-stop` when finished. The teacher and student retain the existing
 exclusive LingBot-family server owner and cannot run together.
@@ -35,8 +35,8 @@ exclusive LingBot-family server owner and cannot run together.
 The teacher deployment is
 `configs/deployments/diffusion2one/fruit_blocks_teacher_eef.toml`, with
 `execution.execute = true` and `execute_frames = 2` (8 actions per replan).
-The `run` and `batch` actions execute on the real arm through the staged tracker
-and relay. Select a registered task for a single attempt:
+The `run` and `batch` actions move the real arm through the runtime relay.
+Select a registered task for a single attempt.
 
 ```bash
 just diffusion2one-teacher run --task banana_to_red_plate  # MOVES HARDWARE
@@ -64,12 +64,12 @@ camera-input testing without action execution.
 just diffusion2one-env-setup # install/verify Python and CUDA imports; no model download
 just diffusion2one-setup   # isolated environment and verified model components
 just diffusion2one-verify # environment, artifact hashes, and release semantics
-just diffusion2one-smoke  # synthetic images, GPU inference; no robot/cameras/ROS
+just diffusion2one-smoke  # synthetic images, GPU inference; no robot or cameras
 ```
 
 The backend locks the official PyPI PyTorch 2.9.0 distribution and its CUDA
 12.8 dependencies in a separate Python 3.12 environment. Environment-only setup
-does not require the student checkpoint and does not start ROS or cameras.
+does not require the student checkpoint and does not start arm or camera services.
 
 Setup reuses content-verified local foundation files where available. Downloads
 are staged under `models/artifacts/` and published only after hash validation.
@@ -102,7 +102,7 @@ temporal cache receives the capped action. Non-finite values, invalid joint
 feedback, and relay faults still stop the run.
 
 Diffusion2One sets `[execution] ik_solve_max_attempts = 3`: each normal target
-gets at most three numerical searches, each with the System search budget.
+gets at most three numerical searches.
 After a typed rejection it holds fresh current joints before retrying the same
 action, retaining the episode origin and cache. A successful retry continues the
 chunk. There is no fixed retry delay. Infrastructure and feedback failures are
@@ -133,7 +133,7 @@ System numerical tolerance so the initial candidate does not always accept a hol
 Each enabled subgoal table requires `arrival_position_tolerance_m` and
 `arrival_orientation_tolerance_rad` for measured arrival. Diffusion2One
 deployments use 20 mm / 0.05 rad. Both values must be
-positive. System numerical IK uses 10 mm / 0.05 rad and a 100 ms search budget.
+positive. System numerical IK uses a 10 mm position and 0.05 rad orientation tolerance.
 Numerical acceptance and measured arrival remain separate checks.
 
 Each enabled subgoal table also requires `min_translation_progress_m` and
@@ -227,7 +227,7 @@ runtime reads that file rather than the measurement report.
 .venv/bin/python -m galaxea_a1_runtime.cli safety-report
 ```
 
-TRAC-IK searches within absolute joint limits intersected with the System-owned
+FastLmIkSolver searches within absolute joint limits intersected with the System-owned
 joint displacement bound around fresh feedback. Runtime independently checks
 joint limits, FK position/orientation error, and displacement before staging the
 endpoint. This displacement bound does not implement a time-based velocity or
@@ -251,32 +251,27 @@ Install the tracked serial and RealSense rules once per machine with `just
 udev`, then start a new login shell and verify that `/dev/a1` exists and the
 current user belongs to `dialout`.
 
-### Native A1 runtime
+### A1 runtime
 
-`scripts/runtime/build_native_runtime.sh` builds `.cache/native/a1_native_runtime`
-and runs its hardware-free self-test. The build uses Eigen headers and the
-existing Python model exporter. Use `EIGEN_INCLUDE_DIR` or `A1_BUILD_PYTHON` if
-those dependencies live outside their usual paths. The runtime uses the
-exported model directly. Rebuild after editing the System configuration or
-URDF. To select a different URDF, pass `--urdf PATH` to the build and runtime.
+On Ubuntu 22.04, install `g++` and `libeigen3-dev`. Run `just build-runtime`
+to build the C++17 executable at `.cache/a1_runtime` and run its offline
+self-test. The build exports the System configuration and URDF into a C++
+header. The host launcher rebuilds when inputs change. For nonstandard
+dependency paths, set `EIGEN_INCLUDE_DIR` or `A1_BUILD_PYTHON`.
 
-Teleop, collection, A1 reset, and Workspace default to `A1_DRIVER_BACKEND=native`
-and run as host processes. The launcher builds the native runtime when its
-binary or build inputs change. Teleop starts the driver `LOCKED` with the
-`teleop` profile. `A1_SMOOTH_PROFILE` selects another native profile.
-`A1_NATIVE_READONLY=1` opens the serial device without TX and disables arming.
-Workspace can start read-only telemetry on its own when the serial device is
-present. It runs independently when the device is absent.
+`a1-runtime` owns `/dev/a1` and controls it at 500 Hz over the reverse-engineered
+MIT serial protocol. Teleop starts with the relay `LOCKED` using the `teleop`
+profile. `A1_SMOOTH_PROFILE` selects a different motion profile. `A1_READONLY=1`
+opens the serial device for feedback and disables arming.
 
-Run `just stop` before switching backends. Set `A1_DRIVER_BACKEND=ros1` for the
-Docker/Noetic fallback. Native control and telemetry use
-`a1-native-control.sock` and `a1-telemetry.sock` in the Runtime process
-directory. Both sockets are mode `0600` and their parent is owner-only.
+The runtime uses `a1-control.sock` and `a1-telemetry.sock` in the per-user
+process-state directory. Both sockets are mode `0600` under an owner-only
+parent. `A1Client` submits commands and `TelemetryIpcClient` reads snapshots.
 
 For writable sessions, submit an aligned `command` from one client process
 before requesting `arm` from that process. The lease is tied to the client's
 Unix peer PID. The Robot service owns that lease for teleop and reset.
-Keep commands within the System relay input age during motion. A native relay
+Keep commands within the System relay input age during motion. A relay
 fault ends the Robot service command session. Run `just stop` before restarting
 services after a latched fault. An
 explicit `function` requires the active lease and returns the relay to
@@ -334,7 +329,7 @@ it.
 ### Persistent observation and Teleop Viser
 
 The Viser workspace listens on `0.0.0.0:8767`. Open
-`http://<runtime-host>:8767` from the trusted LAN and sign in.
+`http://<runtime-host>:8767` from the trusted LAN.
 **Collection** keeps the front and wrist streams beside the collection controls.
 Camera status appears beside each preview and uses fresh driver timestamps.
 The short SO-Leader and A1 follower row uses successful Teleop reads and
@@ -355,14 +350,10 @@ on `:8088`. The tracked pair tolerance is 20 ms and source freshness is 500 ms.
 Clock steps fail closed and require a camera restart. After changing camera
 configuration, stop and start `just cameras` to reload the contract.
 
-The native runtime serves versioned snapshots over `a1-telemetry.sock`. The
-Noetic adapter serves the same socket with the ROS 1 backend. Workspace runs in
-the host `.venv`. Both sockets are private to the runtime user.
-
-`just viser start` reuses a running native driver or starts read-only telemetry
-when the serial device is present. `just viser status`, `just viser logs`,
-`just viser restart`, and `just viser stop` manage the viewer. Use the runtime
-host's LAN address from another device.
+`just viser start` reuses a running driver or starts read-only telemetry
+when the serial device is present. The host Workspace remains available when
+serial feedback is unavailable. Use `just viser status`, `just viser logs`,
+`just viser restart`, and `just viser stop` to manage the viewer.
 
 To open the session and select its prompt:
 
@@ -427,7 +418,7 @@ persistent Camera Bridge. Joint, relay, motor, and TF data become available when
 the telemetry socket serves fresh feedback.
 
 Workspace and the camera bridge survive `just stop`. That command stops the
-native driver and its telemetry socket. Use `just cameras stop` to close the
+arm runtime and its telemetry socket. Use `just cameras stop` to close the
 camera owner and `just viser stop` to close Workspace. Restart the affected camera and observation
 processes when changing their shared System configuration. Custom System files
 require the `observability.viser_bind` and `observability.viser_port` keys and
@@ -435,17 +426,13 @@ should remove the former `operator_panel.services` table.
 
 ### Persistent web workspace
 
-Install Node.js 22.12+ (or Node.js 20.19+ on
-the 20.x line) and npm. Then build the workspace and install the per-user service:
+Install the per-user service for the Workspace bundled with `embodied-ops`.
 
 ```bash
 just web-setup
 ```
 
-Run `just web-build` after frontend changes. It installs locked dependencies,
-checks TypeScript, and builds the React and shadcn/ui assets. The Viser workspace
-serves the build from the checkout over the existing HTTP endpoint. Restart
-`a1-workspace.service` when the host Operator Session or workflow code changes.
+Restart `a1-workspace.service` when the host Operator Session or workflow code changes.
 
 The user service starts at host boot and owns the private Operator Session.
 It starts observation processes without launching an arm, leader, or collection
@@ -454,19 +441,8 @@ workflow. Check it with `systemctl --user status a1-workspace.service` and
 tab provides camera start and stop, hardware checks, reset, evaluation, batch,
 and dataset tools.
 
-First setup stores the initial password in
-`~/.config/galaxea-a1-runtime/web/initial-password` outside the repository.
-To add a second password from the host, run
-`.venv/bin/python -m galaxea_a1_runtime.runtime.web_access add-password`, enter
-a different password at the hidden prompt, and run `just viser restart`.
-Both passwords follow the same 12-character minimum. Existing browser sessions
-need to sign in again when the second password is added.
-The **Password** menu changes the password supplied in its current-password
-field and signs out other sessions. Re-running setup preserves both passwords. Normal sign-in lasts for the browser session,
-with an eight-hour server limit. **Remember this browser** keeps that browser signed in for
-seven days across browser and workspace restarts, using a login cookie. Signing
-out revokes that cookie. Changing the password invalidates all remembered logins.
-The workspace uses HTTP on the trusted LAN, so network traffic remains unencrypted.
+The host Viser Workspace runs with `NoAuth()` and uses unencrypted HTTP on
+the trusted LAN.
 
 On **Collection**, each arm shows **USB detected** when the host sees its
 configured serial device and **Live feedback** when it receives fresh readings.
@@ -498,15 +474,14 @@ another take, or **End session** to close the collection runtime. Use
 startup failures.
 
 Buttons that start Collect, Evaluation, Batch, or Reset **MOVE HARDWARE**. They
-launch the existing repository entrypoints and never publish ROS messages from
-the Web server. Only one workflow may run at a time. Input buttons appear only
+launch existing repository entrypoints through the workflow supervisor. Only one workflow may run at a time. Input buttons appear only
 when the child is at the corresponding prompt; one click locks them until the
 next prompt, so decisions cannot queue through a later step. **Stop operation** sends
 `SIGINT` so the owning script can lock the relay and clean up. If cleanup does
 not finish, the panel stays available and requires `just stop` before retrying.
 The Reset view is A1-only: it validates the selected System and pose first,
-starts ROS, the driver, joint tracker, and locked relay, performs the staged
-reset, and always stops those owned services afterward.
+starts `a1-runtime` with the relay locked, performs the staged reset, and stops
+its owned services afterward.
 
 Reset and LingBot inference progress appears above the session terminal and
 updates in place. The terminal keeps durable lifecycle output in its own scroll
@@ -567,24 +542,11 @@ just eef-test
 ```
 
 This step-gated check sends each accepted Cartesian nudge through the same
-bounded URDF IK, named joint target, isolated jointTracker, and fail-closed relay
-used by both policy bridges. A target outside the tracked workspace stops the
+bounded URDF IK and runtime relay used by both policy bridges. A target outside the tracked workspace stops the
 rollout before that target is published and reports the offending axes and bounds.
 
 Run it only with a clear workspace. After any partial startup failure, use
 `just stop` before retrying.
-
-Optional read-only ROS bag capture while a ROS 1 A1 runtime is already running:
-
-```bash
-just rosbag start SESSION_NAME
-just rosbag status
-just rosbag stop
-```
-
-The diagnostic recorder subscribes to Noetic state, target, staged, host,
-relay, motor, gripper, and TF topics and writes under `outputs/rosbags/`.
-Stop it with `just rosbag stop` to finalize the diagnostic bag.
 
 ## 3. Reset and Teleop acceptance
 
@@ -614,7 +576,7 @@ frame. Leader degree feedback is unwrapped across the encoder zero; a
 remaining processed joint jump above the tracked per-frame threshold stops the
 session before publication. The Robot reaches the Runtime-owned backend through
 the lightweight `galaxea-a1-runtime-protocol` package and tracked local Unix
-socket; it does not load ROS or Runtime Python code. Do not substitute the
+socket without loading Runtime Python code. Do not substitute the
 generic `lerobot-teleoperate` command: in
 LeRobot 0.6 it uses identity processors and cannot safely pair leader degrees
 with A1 radians. Use `just logs` for failures and `just stop` when finished.
@@ -624,11 +586,6 @@ the A1 command acknowledgement. The startup hold is excluded from those
 latencies. Acknowledgement confirms target submission to the runtime. Use the
 recorded staged command, forwarded command, and measured joint feedback to
 estimate the remaining tracking delay.
-
-Use `just teleop-test high` for a standalone comparison with the A1 SDK's
-higher-response joint tracker. It uses the same staged relay and moves the A1
-with different tracking dynamics. Use small movements for the comparison and
-finish with `just stop`. Collection, reset, and policy runs use standard tracking.
 
 ## 4. Record episodes
 
@@ -658,7 +615,7 @@ task metadata keeps the prompts distinct. The web collection dialog offers
 collection task sets, registered prompts and a one-time prompt.
 
 Collection records timestamped camera pairs and robot telemetry into the host
-format `a1_native_raw_v1`. Background capture encodes full-size color frames as
+format `a1_raw_v1`. Background capture encodes full-size color frames as
 quality-90 JPEGs and compresses aligned front `uint16` depth losslessly with
 zlib. Numeric telemetry retains its values, original source stamps, and host
 receive times. Raw parts include requested, staged, and forwarded joint targets
@@ -690,8 +647,8 @@ or quit recording is removable under the enabled policy. When usage exceeds
 `max_bytes`, oldest saved originals with a committed whole-take export are
 eligible for rotation. A slice or recovered prefix does not authorize
 rotation of its original. Pending, failed, interrupted, and in-use recordings
-are protected. Only native recordings count toward the retention cap. The
-queue and retention skip historical MCAP recordings. When protected native
+are protected. Raw part recordings count toward the retention cap. The queue
+and retention skip historical MCAP recordings. When protected raw
 data fills the allowance, archive recordings before starting another take.
 Do not use validation-only bags as training demonstrations.
 
@@ -713,17 +670,17 @@ Camera reuse is explicit; source frames are never relabeled as new exposures. A
 stationary prefix is trimmed with configured preroll, and an entirely stationary
 recording creates no training episode. Timing and raw-source records commit
 atomically with images and numeric rows. The export streams selected images
-from the native reader into the dataset writer and releases each decoded image
+from the raw episode reader into the dataset writer and releases each decoded image
 after its last use. Each export reports source FPS, maximum gaps, clock offsets,
 and frame reuse. Automatic export requests review when a camera gap exceeds
-three native frame periods, an image offset exceeds three output frame periods,
+three source frame periods, an image offset exceeds three output frame periods,
 or three consecutive output rows reuse a camera frame. Reviewed intervals can
 be exported explicitly. An export error preserves the raw recording and its
 report. Interrupted staging directories are moved into
 `data/datasets/.interrupted-exports/` during repair. Reset after save or discard
 retains its guarded policy.
 
-Retry a finalized, saved raw episode without ROS discovery or hardware access:
+Retry a finalized, saved raw episode without opening hardware:
 
 ```bash
 just bag-export data/recordings/EXPERIMENT/BAG_ID
@@ -734,7 +691,7 @@ just bag-export data/recordings/EXPERIMENT/BAG_ID --experiment EXPERIMENT_SLICES
   --slice 12.5 34 --slice 34 51
 ```
 
-After an interruption, recover the closed native prefix before exporting:
+After an interruption, recover the closed raw parts before exporting:
 
 ```bash
 just bag-recover data/recordings/EXPERIMENT/BAG_ID
@@ -750,7 +707,7 @@ The exporter requires the recorded Teleop/System configuration hashes to match.
 Retain those configurations when collecting; restore the exact tracked versions
 before retrying an older bag. It rejects incomplete/discarded bags, duplicate bag
 IDs in a dataset, unknown clocks, missing required streams, excessive gaps,
-clock reversal and action discontinuities. Conversion reads native files in host
+clock reversal and action discontinuities. Conversion reads raw files in host
 Python.
 Delivery-latency checks cover the operator recording interval plus each stream's
 configured freshness window on both sides, preserving boundary samples needed
@@ -898,8 +855,8 @@ Then diagnose the narrow layer:
 | configuration or test failure | `just check` |
 | derivation rejected a dataset | inspect its metadata and files; do not weaken validation |
 
-Never run two apps that own the same driver, tracker, camera, serial port, or
-publisher. A1 status interpretation and direct-debug procedures are maintained
+Never run two apps that own the same driver, camera, serial port, or
+command lease. A1 status interpretation and hardware diagnostics are maintained
 only in [Safety](SAFETY.md).
 
 The A1 Robot service deliberately refuses to unlink a pre-existing socket at startup. This
@@ -911,48 +868,15 @@ stopped.
 
 ### EEF IK
 
-TRAC-IK Distance is the sole numerical IK implementation.
-`configs/system/a1.toml` keeps the URDF, base/tip links, solve timeout,
-Cartesian acceptance tolerances and joint displacement bound under `[eef_ik]`.
-The operator-requested 2026-11-05 settings use 10 mm position, 0.05 rad
-orientation, and 100 ms search time. The joint displacement bound remains
-1.70 rad. These numerical settings apply to all consumers of this System;
-measured subgoal arrival and minimum progress remain deployment-owned.
-A larger IK tolerance can admit a stationary solution for a nearby target;
-recovery independently rejects such holds. Offline replay validates endpoint
-solves, not live tracking or task completion.
-TRAC-IK uses per-axis search envelopes while acceptance uses Cartesian vector
-norms. If all native candidates fail those norm checks, a repeated request for
-the same pose/joint-delta bound searches 90%, then 80% axis envelopes. The first
-attempt always uses the full envelope, and every attempt retains the same
-System norm tolerances, absolute joint limits, displacement limit, and search
-time budget. Success, a changed target, or a rejection without norm candidates
-returns to the full envelope. This is numerical search diversification, not a
-relaxation of acceptance. Rejection diagnostics include the native return code,
-candidate count, norm-rejected count, and search scale.
-The adapter owns its cache path, numerical epsilon and worker protocol deadlines.
-Model chunk size, recovery, reset, tracker and relay remain separate concerns.
+`FastLmIkSolver` runs in process. It searches the configured joint bounds
+around fresh measured joints and verifies the endpoint with independent URDF
+forward kinematics. The System `[eef_ik]` table owns the URDF, base and tip
+links, Cartesian acceptance tolerances, and maximum joint displacement.
+Measured arrival and minimum progress are configured per deployment.
 
-Build and check the numerical adapter without hardware:
-
-```bash
-just trac-ik-setup
-just trac-ik-check
-just check
-```
-
-The build uses the System runtime image's installed `ros-noetic-trac-ik-lib`.
-The cache receipt records the immutable image and source/binary hashes. Rebuild
-after changing the native adapter or runtime image. Static config parsing and
-`just check` do not require this local build. EEF run/batch launchers check it
-before opening cameras or robot services; the solver also verifies it before
-starting its private worker. Missing or stale builds stop execution.
-
-The solver uses fresh feedback and independently checks FK, absolute joint limits
-and displacement. Bridges recheck feedback after solving. Worker errors stop the
-application. Recordings include the fixed `trac_ik_distance` identity and solve
-time. The solver returns endpoints, not velocity-limited or collision-checked
-trajectories. The retired numerical backends are not fallback options.
+Bridges recheck feedback after solving. Recordings include the solver identity
+and solve time. Use offline replay to verify endpoint results. Live tracking,
+trajectory timing, and collision clearance require their own acceptance checks.
 
 ### One-shot model release registration
 
@@ -1006,14 +930,14 @@ just inference diffusion2one/a1_nyush_relation_left_eef --task place_teapot_left
 A catalog with one prompt starts directly; a multi-prompt catalog asks for the
 tracked task id, and `--task` makes that choice explicit. `--action server` and
 `--action smoke` stay hardware-free; `run` (the default) **MOVES HARDWARE**
-through the staged tracker and relay. `--dry-run` prints the exact runtime
+through the runtime relay. `--dry-run` prints the exact runtime
 command and starts nothing. The equivalent explicit form is
 `just lingbot --config <deployment> --task <task>`.
 
 ### Model setup
 
 Set up either pinned EEF-policy backend and its immutable Hugging Face artifact,
-then exercise the complete model-service protocol without ROS, cameras, or arm
+then exercise the complete model-service protocol without cameras or arm
 I/O:
 
 ```bash
@@ -1065,7 +989,7 @@ just offline-eval REVIEW_ID
 ```
 
 This command starts only one managed GPU model service at a time. It does not
-initialize ROS, cameras, serial devices, or robot publishers. It validates all
+open cameras or serial devices. It validates all
 130 episode tables, checkpoint provenance, trim/RGB alignment and normalization,
 then runs LingBot first-frame inference plus teacher-forced cache replay and
 Pi0.5 first/middle/late-frame inference. Results and contact sheets are written
@@ -1108,11 +1032,9 @@ just tfp
 `just lingbot` first asks for an optional scene note (press Enter to leave it
 blank; `q` cancels), then starts a fresh marked
 policy-server process and the A1 services and runs the bridge directly in the
-invoking terminal. Before the first policy call the bridge stages a current-joint
-hold and waits for the staged tracker to answer it, because `jointTracker`
-publishes no staged command until it receives a target; the relay stays LOCKED
-until that hold is confirmed, so a single run needs no separate reset to produce
-staged commands. Its single `[RUN]` line
+invoking terminal. Before the first policy call the bridge stages a measured joint hold, confirms
+staged alignment through telemetry, and requests relay activation. Its single
+`[RUN]` line
 updates in place with inference, execution, EEF, and paired-camera recording
 progress. `Ctrl+C` stops the foreground bridge, locks the relay, and tears down
 the policy server and A1 services. LingBot has no tmux attach/detach lifecycle.
@@ -1124,7 +1046,7 @@ uses the pinned seed after model construction, matching the upstream deployment
 smoke. It then reads the same raw
 Camera Bridge pair and sends the checkpoint's seven absolute joint/gripper
 values through the local A1 Robot service. The service reuses the shared current
-hold, exclusive lease, finite/absolute-limit checks, staged tracker, and
+hold, exclusive lease, and finite-value and absolute-limit checks in the
 fail-closed relay. TFP targets are not clipped or projected at action-chunk
 boundaries; the operator has accepted the reviewed checkpoint's discontinuity
 at its first replanning boundary. The tracked `max_actions=0` means unlimited
@@ -1161,28 +1083,14 @@ deployment/System/model configuration, model and Git revisions, timestamps,
 exit status, and artifact names to that run. The final absolute run directory
 and video frame count are printed after finalization.
 
-LingBot and Diffusion2One rollouts also always save a read-only `motion/` journal,
-independently of the camera-video switch. It starts when the policy bridge opens
-(after the batch reset) and closes after motion is disabled. `events.jsonl`
-retains measured joint position/velocity/effort and names, EEF and gripper
-feedback, named joint targets, tracker staged commands, relay forwarded commands
-and status, model targets, exact IK input joints, solutions/rejections, and
-recovery origins. It records delivered messages without periodic sampling. Each event has a
-contiguous journal sequence, host monotonic/wall timestamps, and original ROS
-header stamps. Divide `monotonic_ns` by 1e9 to align receipt times with the
-camera timeline's source monotonic clock; source capture and callback receipt
-times are distinct. `robot.urdf`, `system.toml`, and `deployment.toml` snapshot
-the reconstruction inputs with SHA-256 receipts. Journal metadata reports
-written stream counts and completion; `source_sequence_stats` separately flags
-source sequence discontinuities (upstream/ROS receive loss or publisher restarts).
-Completion means received events were drained to disk, not guaranteed delivery
-of every source publication. Same-process ROS subscribers share the control
-subscriber's existing receive policy. Callbacks use a bounded asynchronous
-writer, and overflow/write failures stop the rollout at the next recording
-health check. An absent completion manifest indicates an interrupted recorder,
-not a complete trajectory. This journal does not include the preceding reset.
-While running it is in `.<run_id>.motion/`; finalization moves it into the run
-directory. It creates no ROS command publishers and changes no IK limits.
+LingBot and Diffusion2One rollouts save a `motion/` journal independently of
+camera video. It starts when the bridge opens after batch reset and closes
+after motion is disabled. `events.jsonl` records sampled runtime telemetry and
+execution events including model targets, exact IK input joints, solutions
+and rejections, and recovery origins. The journal uses host monotonic time for
+alignment with the camera timeline. It writes asynchronously and reports
+recording failures to the foreground bridge. The run directory includes the
+journal and its URDF and configuration snapshots.
 
 For an Enter-gated sequence of multiple prompts and repeated trials:
 
@@ -1209,7 +1117,7 @@ solution-delta bound safely locks the arm without publishing the rejected target
 attempt with `status=safety_stopped`, and asks for an evaluation decision.
 `Enter` counts it and advances, `d` records it as discarded and returns the same
 slot to the Enter/reset gate, and `q` stops with that slot pending. The decision
-is stored in `metadata.json`. Reset, model, ROS, camera, serial, and other
+is stored in `metadata.json`. Reset, model, camera, serial, and other
 infrastructure failures still abort the batch and remain pending.
 
 The plug-insertion checkpoint was trained only on `charger_socket_1`. Its
@@ -1269,7 +1177,7 @@ Run one live app at a time and use `just stop` when switching.
 Both commands first display the approved prompts from
 `configs/tasks/model_contracts/fruit_placement/prompts/`: five training prompts and the explicitly
 marked OOD `lemon_bowl` evaluation prompt. Select by number, tracked task id, or
-the exact prompt; `q` cancels before the model server, ROS, cameras, or hardware
+the exact prompt; `q` cancels before the model server, cameras, or hardware
 are opened. The selected task id, train/OOD provenance, and exact prompt are
 printed again by the bridge.
 
@@ -1279,7 +1187,7 @@ observations are available. Each deployment reads its operator-selected rollout
 cadence directly from its tracked `[execution]` table; edit that owning config
 when changing how much model output is consumed before replanning. Both solve
 EEF targets with the tracked first-party IK and publish named joint targets
-through jointTracker. Neither deployment waits for inference or action
+through the runtime relay. Neither deployment waits for inference or action
 confirmation. Their tracked finite call budgets cover the longest 526-step
 training episode. Use `Ctrl+C` in the foreground LingBot terminal when its
 rollout should end, or `just stop` from another terminal; normal completion and
@@ -1340,7 +1248,7 @@ option is the later raw checkpoint.
 These collections predict EEF targets. Each run captures its initial
 measured EEF pose once. Every chunk reuses that pose for base-frame
 translation offsets and relative XYZW quaternions. Before executing an
-action, the workspace check and TRAC-IK validate the reconstructed target.
+action, the workspace check and `FastLmIkSolver` validate the reconstructed target.
 The joint command and gripper target go through the A1 Robot command lease.
 For recorded EEF inference, supply an "episode_origin" array in the input NPZ,
 with the episode's initial measured XYZ and XYZW for each observation.

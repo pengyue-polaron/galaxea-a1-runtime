@@ -416,7 +416,7 @@ def _base_report(
         "limitations": [
             "the selected episode is part of the training set",
             "ground-truth replay prevents observation-distribution drift",
-            "no ROS, cameras, serial devices, or robot hardware were opened",
+            "no cameras, serial devices, or robot hardware were opened",
         ],
     }
 

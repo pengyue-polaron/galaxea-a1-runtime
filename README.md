@@ -7,7 +7,7 @@
 <p align="center">
   <img alt="A1 OptControl" src="https://img.shields.io/badge/Control-A1_OptControl-0F766E">
   <a href="https://huggingface.co/docs/lerobot/v0.6.0/en/integrate_hardware"><img alt="LeRobot 0.6" src="https://img.shields.io/badge/LeRobot-0.6-2C5E8A"></a>
-  <img alt="ROS 1 Noetic" src="https://img.shields.io/badge/ROS_1-Noetic-4A5568?logo=ros&amp;logoColor=white">
+  <img alt="Ubuntu 22.04" src="https://img.shields.io/badge/Ubuntu-22.04-E95420?logo=ubuntu&amp;logoColor=white">
   <a href="https://arxiv.org/abs/2607.08283"><img alt="arXiv 2607.08283" src="https://img.shields.io/badge/arXiv-2607.08283-B31B1B?logo=arxiv&amp;logoColor=white"></a>
 </p>
 
@@ -15,25 +15,25 @@
   <img src="assets/images/a1-teleoperation-setup.png" width="88%" alt="Galaxea A1 follower and modified SO-101 leader">
 </p>
 
-This repository is the composition root for the Galaxea A1 platform. It owns **A1 OptControl**, kinematics, the fail-closed safety relay, ROS boundaries, data collection, GraspGenX picking, and VLA policy deployment.
+The Galaxea A1 stack runs on an Ubuntu 22.04 host. The C++17 `a1-runtime` controls `/dev/a1` at 500 Hz over the reverse-engineered MIT serial protocol. A separate host service owns both RealSense cameras and feeds the host Viser Workspace, collection, and policy inference. `FastLmIkSolver` solves Cartesian endpoints in process.
 
-- **A1 OptControl**: Native C++17 motion controller replacing the closed-source official tracker by default behind the same fail-closed command relay.
-- **Teleoperation and LeRobot recording**: Pair the A1 with a modified SO-101 leader. `just collect` records native raw episodes and exports canonical LeRobotDataset v3.0.
-- **Unified Skills & MCP (ROS-free)**: Expose guarded A1 manipulation skills over the shared `embodied-ops` HTTP (`/api/skills/*`, `/api/camera/{role}.jpg`) and MCP stdio contracts (`just skill-server`, `just skill-mcp`) with zero ROS imports.
+- **A1 OptControl** controls the arm through a fail-closed relay. Apps use `A1Client` on `a1-control.sock` and read observations through `a1-telemetry.sock`.
+- **Teleoperation and LeRobot recording** pair the A1 with a modified SO-101 leader. `just collect` records raw episodes and exports canonical LeRobotDataset v3.0.
+- **Unified Skills & MCP** expose guarded A1 manipulation through the shared `embodied-ops` HTTP and MCP stdio contracts with `just skill-server` and `just skill-mcp`.
 - **Policy and grasp deployment**: Run LingBot, OpenPI pi0.5, and continuous GraspGenX pick-and-place through unified streaming and timed-chunk interfaces.
 - **Live observability**: Monitor cameras, 3D joint feedback, skills, diagnostics, and logs in the unified Web Workspace (`:8767`).
 
 ---
 
-## A1 OptControl vs. Official Controller
+## A1 OptControl
 
-The default runtime replaces the official `mobiman/jointTracker_demo_node` with **A1 OptControl**, a native C++17 lockstep MIT controller with calibrated dynamics and online disturbance rejection. Set `A1_TRACKER_BACKEND=vendor` to switch back to the official tracker at any time.
+**A1 OptControl** uses calibrated dynamics and online disturbance rejection. The table and figures show historical hardware measurements against the official controller.
 
-- **Faster and tighter tracking**: High-rate lockstep control and event-driven relay forwarding eliminate rate bottlenecks, overshoot, and corner lag.
+- **Faster and tighter tracking**: A 500 Hz control loop reduces overshoot and corner lag.
 - **Online payload compensation**: Full inverse dynamics, calibrated friction, and a bounded disturbance observer cancel gravity droop and unmodeled load sag during lifts.
 - **Continuous motion and far-reach IK**: G2 corner blending, time-optimal path timing, and position-priority IK let multi-waypoint tasks flow without pauses or workspace stalls.
 - **Smooth tracking without vibration**: High-damping contact gains remove wrist whine, a passive stream tracker suppresses noisy policy micro-deltas, and timed action chunks splice cleanly.
-- **Fast GraspGenX planning**: In-process analytical IK and cached arm collision geometry replace slow container IK round trips.
+- **Fast GraspGenX planning**: In-process analytical IK and cached arm collision geometry support candidate screening and waypoint planning.
 
 | Benchmark | Official Controller | A1 OptControl |
 | --- | --- | --- |
@@ -75,38 +75,37 @@ See [A1 OptControl](docs/CONTROL_AND_KINEMATICS.md) for the controller architect
 
 ## Quick Start
 
-Requires **Python 3.12** (`uv`), **Docker** for the ROS 1 Noetic hardware and telemetry services, and the two Git submodules under `external/`. On CPU-only dev machines, pass `UV_TORCH_BACKEND=cpu just setup` to avoid downloading CUDA wheels.
+Install `g++`, `libeigen3-dev`, `just`, and `uv` on Ubuntu 22.04. `just setup` provisions Python 3.12 and the main environment. On CPU-only dev machines, use `UV_TORCH_BACKEND=cpu just setup`.
 
 ```bash
 git submodule update --init --recursive
 just setup                         # Or `UV_TORCH_BACKEND=cpu just setup` on headless/CPU hosts
-docker compose -f docker-compose.a1-noetic.yml build a1-noetic
 just check
+just build-runtime
 ```
 
-Start the runtime with A1 OptControl, command a move, or run the built-in benchmark:
+Start the runtime and inspect its status.
 
 ```bash
-scripts/runtime/a1_joint_runtime.sh services
-scripts/runtime/a1_joint_runtime.sh goto --home
-scripts/runtime/a1_joint_runtime.sh bench --profile fast
+scripts/runtime/a1_runtime.sh start
+scripts/runtime/a1_runtime.sh status
 ```
 
-Drive the arm directly from Python with safe context-managed arming:
+After the workspace and acceptance checks in the [Runbook](docs/RUNBOOK.md),
+use the Python motion client to arm, move, and disarm.
 
 ```python
 from galaxea_a1_runtime.kinematics import A1MotionClient
 
 with A1MotionClient() as arm:
     arm.goto_xyz(0.45, 0.0, 0.32, profile="normal")
-    arm.execute_joint_chunk(timestamps_s, joint_positions)
 ```
 
-`just check` runs without hardware. Before moving the arm, follow the workspace and acceptance checks in the [Runbook](docs/RUNBOOK.md).
+The motion and benchmark commands are documented in [A1 OptControl](docs/CONTROL_AND_KINEMATICS.md).
 
-### Unified Skills & MCP (ROS-Free)
+### Unified Skills & MCP
 
-Run the same `embodied-ops` HTTP/MCP skill surface used on OpenArm (6-DOF single-arm payloads; no ROS required for `dryrun` or client-side `real`):
+The `embodied-ops` HTTP/MCP skill surface accepts six-joint A1 payloads in dry-run and live modes.
 
 ```bash
 # Hardware-free dry-run skill server (:8780) using URDF + FastLmIkSolver
@@ -120,7 +119,7 @@ just skill-server real
 # Optional overrides: `just skill-server real --port 8780 --camera-preview-url http://127.0.0.1:8088`
 ```
 
-See [ROS-Light & Unified Architecture](docs/DEROS_ARCHITECTURE.md) for the exact ROS boundary, staged components, and OpenArm parity details.
+The shared skill contracts and robot-specific adapters are described in [Unified Runtime Architecture](docs/DEROS_ARCHITECTURE.md).
 
 ---
 
@@ -132,7 +131,7 @@ Enable the unified Web Workspace (`embodied-ops[web]`) with `just web-setup` and
 just collect <experiment> "<exact prompt>"
 ```
 
-Use **Start collection** in the Web Workspace (`:8767`) or `just collect-cli <experiment> "<exact prompt>"` for terminal keys. Collection writes native raw episodes from the host camera and telemetry sockets and exports canonical LeRobotDataset v3.0 in the background via `embodied_ops.export_queue` (`IdleExportWorker`). Run `just cameras start` to start the persistent camera service and read-only preview on `:8088`.
+Use **Start collection** in the Web Workspace (`:8767`) or `just collect-cli <experiment> "<exact prompt>"` for terminal keys. Collection writes raw episodes from the host camera and telemetry sockets and exports canonical LeRobotDataset v3.0 in the background via `embodied_ops.export_queue`. Run `just cameras start` to start the persistent camera service and read-only preview on `:8088`.
 
 ---
 
@@ -140,17 +139,17 @@ Use **Start collection** in the Web Workspace (`:8767`) or `just collect-cli <ex
 
 | Component | Baseline |
 | --- | --- |
-| Motion controller | A1 OptControl native C++17 controller with `vendor` fallback |
-| Host runtime | Python 3.12 (`uv`), PyPI `embodied-ops[lerobot-dataset,web]>=0.14.4`, with isolated Python 3.11 OpenPI / GraspGenX backends |
+| Motion controller | C++17 `a1-runtime` with A1 OptControl and a direct serial driver |
+| Host runtime | Ubuntu 22.04, Python 3.12, `uv`, and `embodied-ops[lerobot-dataset,web]>=0.14.4` with separate model environments |
 | Robot framework | Vendored LeRobot 0.6 (`third_party/lerobot`) with LeRobotDataset v3.0 canonical recording |
-| Hardware boundary | ROS 1 Noetic control and read-only telemetry adapter, with host-native camera service, recording, and export |
+| Hardware interfaces | `/dev/a1`, private control and telemetry sockets, and the host Camera Bridge |
 
 | Package | Source | Responsibility |
 | --- | --- | --- |
 | [embodied-ops](https://github.com/pengyue-polaron/embodied-ops) (`>=0.14.4`) | PyPI | Shared runtime snapshots, `ThreadedCameraPreviewServer` / `HttpCameraReader`, guarded HTTP/MCP skills, inference leases, unified Web Workspace (`WorkflowProvider`) & operator panel, `IdleExportWorker`, `AtomicLeRobotEpisode`, and LeRobot v3/v2.1 mechanics |
 | [lerobot-robot-galaxea-a1](https://github.com/pengyue-polaron/lerobot-robot-galaxea-a1) | Git submodule (`external/`) | Auto-discovered LeRobot `Robot` client talking over `galaxea-a1-runtime-protocol` |
 | [lerobot-teleoperator-galaxea-a1-so-leader](https://github.com/pengyue-polaron/lerobot-teleoperator-galaxea-a1-so-leader) | Git submodule (`external/`) | Auto-discovered LeRobot `Teleoperator` for the modified SO-101 leader |
-| `A1_SDK` & `lerobot` | Vendored (`third_party/`) | Pinned vendor Galaxea A1 SDK and unpatched LeRobot 0.6.0 baseline |
+| `A1_SDK` & `lerobot` | Vendored (`third_party/`) | A1 URDF and meshes, and the unpatched LeRobot 0.6.0 baseline |
 
 ---
 
@@ -171,18 +170,17 @@ The reference workstation pairs a Galaxea A1 follower with a modified SO-101 lea
 
 | Path | Purpose |
 | --- | --- |
-| `scripts/runtime/native/` | Modular C++17 A1 OptControl dynamics, trajectories, planner, and controller node |
+| `scripts/runtime/cpp/` | C++17 A1 driver, relay, dynamics, trajectories, and Cartesian planner |
 | `galaxea_a1_runtime/kinematics/` | Shared control parameters, URDF dynamics, motion utilities, and `A1MotionClient` |
 | `galaxea_a1_runtime/hardware/` | Hardware drivers and sub-millisecond `FastLmIkSolver` |
 | `galaxea_a1_runtime/apps/` | Teleop, GraspGenX, LingBot, pi0.5, camera, reset, and operator panel apps |
 | `scripts/` | Thin runtime, build, benchmark, and application entrypoints |
 | `configs/` | Tracked system, camera, grasp, pose, and deployment contracts |
-| `docker/` | ROS 1 Noetic runtime image |
 | `external/`, `third_party/` | Pinned SDK and LeRobot submodules and vendor snapshots |
 
 | Document | Covers |
 | --- | --- |
-| [ROS-Light & Unified Architecture](docs/DEROS_ARCHITECTURE.md) | `embodied-ops` v0.14 unification, ROS boundary, ROS-free Skills/MCP, and OpenArm parity |
+| [Unified Runtime Architecture](docs/DEROS_ARCHITECTURE.md) | Host services, shared Skills/MCP contracts, and OpenArm parity |
 | [A1 OptControl](docs/CONTROL_AND_KINEMATICS.md) | Controller architecture, dynamics, VLA streaming, and hardware A/B benchmarks |
 | [Runbook](docs/RUNBOOK.md) | Setup, operation, expected results, and recovery |
 | [Safety](docs/SAFETY.md) | Control paths, fail-closed relay invariants, and debug constraints |

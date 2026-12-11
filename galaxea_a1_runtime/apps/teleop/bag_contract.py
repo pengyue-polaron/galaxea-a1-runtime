@@ -1,4 +1,4 @@
-"""Identity, clocks, and durable file layout for native collection takes."""
+"""Identity, clocks, and durable file layout for raw collection takes."""
 
 from __future__ import annotations
 
@@ -16,11 +16,10 @@ from embodied_ops.export_queue import (
     lock_recording,
     sync_path,
 )
-from galaxea_a1_runtime.lerobot.timing import LEGACY_DATASET_CAPTURE_CONTRACT
+from galaxea_a1_runtime.lerobot.timing import RAW_CAPTURE_CONTRACTS
 from galaxea_a1_runtime.schema import BAG_CAPTURE_CLOCK, BAG_CAPTURE_CONTRACT
 
 CAPTURE_CONTRACT = BAG_CAPTURE_CONTRACT
-LEGACY_CAPTURE_CONTRACTS = ("rosbag2_mcap_v1", LEGACY_DATASET_CAPTURE_CONTRACT)
 CAPTURE_CLOCK = BAG_CAPTURE_CLOCK
 COLOR_ROLES = ("front", "wrist")
 IMAGE_ROLES = (*COLOR_ROLES, "depth")
@@ -47,10 +46,10 @@ def source_topics(system) -> dict[str, str]:
     }
 
 
-def is_native_recording(path: Path, manifest: dict | None) -> bool:
+def is_raw_recording(path: Path, manifest: dict | None) -> bool:
     return (
         manifest is not None
-        and manifest.get("capture_contract") == CAPTURE_CONTRACT
+        and manifest.get("capture_contract") in RAW_CAPTURE_CONTRACTS
         and manifest.get("bag_id") == path.name
         and RECORDING_ID_RE.fullmatch(path.name) is not None
     )
@@ -67,7 +66,7 @@ def part_paths(episode: Path, manifest: dict) -> tuple[Path, ...]:
         or not parts
         or any(part != part_stem(index) for index, part in enumerate(parts))
     ):
-        raise ValueError("raw manifest requires consecutive native parts")
+        raise ValueError("raw manifest requires consecutive raw parts")
     return tuple(
         episode / f"{part}.{extension}"
         for part in parts
@@ -107,8 +106,8 @@ __all__ = [
     "CAPTURE_CONTRACT",
     "COLOR_ROLES",
     "IMAGE_ROLES",
-    "LEGACY_CAPTURE_CONTRACTS",
     "MANIFEST_NAME",
+    "RAW_CAPTURE_CONTRACTS",
     "STATE_ROLES",
     "TELEMETRY_SIGNALS",
     "CollectionExportBusy",
@@ -116,7 +115,7 @@ __all__ = [
     "collection_export_lock",
     "config_fingerprint",
     "file_digest",
-    "is_native_recording",
+    "is_raw_recording",
     "lock_recording",
     "part_paths",
     "part_stem",

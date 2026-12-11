@@ -1,25 +1,25 @@
-# Galaxea A1 ROS-Light & Unified Runtime Architecture
+# Galaxea A1 Unified Runtime Architecture
 
-This document explains how `galaxea-a1-runtime` shares the same operational and
-agent-control paradigm as `openarm-runtime` through
-[`embodied-ops`](https://github.com/pengyue-polaron/embodied-ops) (`>=0.14.4`, installed from PyPI) while
-keeping ROS 1 at the execution and read-only telemetry boundary.
+The A1 and OpenArm runtimes share the `embodied-ops` HTTP and MCP skill contracts.
 
-## Architecture & Current ROS Boundary
+## Host services
 
-`third_party/A1_SDK/install/lib/libsignal_arm_lib.so` links `libroscpp.so`, so
-`signal_arm/iarm_node` cannot run without ROS 1 and stays isolated inside the
-`a1-noetic` container. All unified agent, skill, MCP, dry-run, and camera
-preview layers above that boundary are ROS-free.
+The C++17 `a1-runtime` controls `/dev/a1` at 500 Hz over the reverse-engineered
+MIT serial protocol on Ubuntu 22.04. `A1Client` submits targets through the relay
+on `a1-control.sock`. `TelemetryIpcClient` reads snapshots from
+`a1-telemetry.sock`. A separate host service owns both RealSense cameras. The
+host Viser Workspace reads camera previews and telemetry and submits workflow
+requests to the local supervisor.
 
 ```mermaid
 flowchart TD
     Agent["LLM / VLM Agent · Evaluation Harness"]
     MCP["apps/skills/mcp_bridge.py<br/>(A1McpServer over embodied_ops.skills.SkillMcpBridge)<br/>stdio (direct in-process registry or --skill-url HTTP)"]
     HTTP["apps/skills/service.py &amp; registry.py<br/>(A1SkillService + SkillExecutionGate + SkillHttpServer + run_skill_http_server)"]
-    Backend["backend/ (ROS-free StateReader)<br/>DryRunA1Backend (URDF + FastLmIkSolver)<br/>RealA1Backend (UDS gRPC -> A1RuntimeService)"]
-    CamRead["CameraReader (ROS-free)<br/>FreshCameraReader(HttpCameraReader -> :8088)<br/>or opt-in DirectCameraService"]
-    LiveServer["Live Hardware Server (production)<br/>apps/robot_service/device.py + a1-noetic<br/>(iarm_node + A1 OptControl + safe_arm_command_relay)"]
+    Backend["backend/<br/>DryRunA1Backend (URDF + FastLmIkSolver)<br/>RealA1Backend (UDS gRPC -> A1RuntimeService)"]
+    CamRead["CameraReader<br/>FreshCameraReader(HttpCameraReader -> :8088)<br/>or opt-in DirectCameraService"]
+    LiveServer["A1 Robot service<br/>apps/robot_service/device.py"]
+    Runtime["a1-runtime<br/>A1 OptControl + relay + /dev/a1"]
 
     Agent --> MCP
     MCP -->|"--skill-url"| HTTP
@@ -28,22 +28,22 @@ flowchart TD
     HTTP --> Backend
     HTTP --> CamRead
     Backend -->|"Real: UDS gRPC"| LiveServer
+    LiveServer -->|a1-control.sock| Runtime
 ```
 
-## Module Matrix
+## Module matrix
 
-| Layer | Module | ROS Dependency | Shared Base (`embodied-ops`) | Role |
-| --- | --- | --- | --- | --- |
-| Execution backends | `galaxea_a1_runtime/backend/` (`DryRunA1Backend`, `RealA1Backend`) | **ROS-free** | `embodied_ops.runtime` (`ArmSpec`, `ArmSample`, `RobotSnapshot`, `validate_finite_vector`) | `DryRunA1Backend` runs URDF + `FastLmIkSolver`; `RealA1Backend` speaks UDS gRPC to `A1RuntimeService` |
-| Guarded skills & MCP | `galaxea_a1_runtime/apps/skills/` (`service.py`, `registry.py`, `mcp_bridge.py`) | **ROS-free** | `embodied_ops.skills` (`SkillExecutionGate`, `SkillRegistry`, `SkillHttpServer`, `run_skill_http_server`, `SkillMcpBridge`) | Unified HTTP + MCP stdio control (`just skill-server`, `just skill-mcp`) |
-| Live camera web preview & HTTP reader | `hardware/web_preview.py`, `hardware/direct_cameras.py` (`make_a1_http_camera_reader`) | **ROS-free HTTP** | `embodied_ops.runtime` (`CameraFrame`, `CameraReader`, `FreshCameraReader`, `ThreadedCameraPreviewServer`, `CameraPreviewHttpServer`, strict `HttpCameraReader`) | `A1SkillService` reads `system.web_preview` (`:8088`, `front`→`agent` alias) with `FreshCameraReader` without reopening camera devices |
-| Camera acquisition | `apps/cameras/service.py`, `hardware/camera_bridge.py`, `hardware/direct_cameras.py` | **ROS-free** (RealSense + V4L2/OpenCV) | `embodied_ops.runtime` (`CameraReader`, `CameraPreviewHttpServer`) | Persistent host camera owner serves raw pairs over local IPC and preview on `:8088`. `--direct-cameras` requests exclusive device ownership for the skills service. |
-| Live robot server and telemetry adapter | `apps/robot_service/device.py`, `apps/observability/legacy.py` | **ROS 1** (`a1-noetic`) | `embodied_ops.runtime` | Robot execution and read-only telemetry snapshots |
-| Web Workspace, raw capture, and export | `apps/teleop/{viser_workspace,workflow_portal,bag_capture,export_queue}.py`, `lerobot/direct_recording.py` | **ROS-free** (host IPC and files) | `embodied_ops.operator_panel`, `embodied_ops.workspace` (`WorkflowProvider`), `embodied_ops.export_queue`, `embodied_ops.datasets` (`AtomicLeRobotEpisode`, `lerobot`) | Host workspace on `:8767` and native raw-to-LeRobot pipeline |
+| Layer | Module | Role |
+| --- | --- | --- |
+| Execution backends | `backend/` | `DryRunA1Backend` uses URDF FK and `FastLmIkSolver`. `RealA1Backend` connects to the A1 Robot service over local gRPC. |
+| Guarded skills and MCP | `apps/skills/` | Shared `embodied_ops.skills` HTTP and MCP stdio interfaces. |
+| Camera acquisition | `apps/cameras/service.py`, `hardware/camera_bridge.py` | Synchronized camera pairs over local IPC and read-only preview on `:8088`. `FreshCameraReader` consumes preview frames for live skills. |
+| Robot control and telemetry | `scripts/runtime/cpp/a1_runtime.cpp`, `apps/robot_service/device.py` | Guarded serial control, LeRobot command sessions, and read-only telemetry snapshots. |
+| Web Workspace and collection | `apps/teleop/`, `lerobot/direct_recording.py` | Viser Workspace on `:8767`, raw episode capture, and atomic LeRobot export. |
 
 ## Quick Start (Unified Skills & MCP)
 
-### 1. Hardware-free DryRun (zero ROS, zero hardware)
+### 1. Hardware-free dry run
 
 ```bash
 # Start HTTP Skill Server (:8780) with DryRunA1Backend (URDF + FastLmIkSolver)
@@ -58,9 +58,9 @@ just skill-mcp --backend dryrun
 
 ### 2. Live A1 Hardware (`real` backend + read-only camera preview)
 
-Requires the existing A1 runtime (`A1RuntimeService` UDS socket + tracker +
-fail-closed relay) and the camera web preview (`system.web_preview`, default
-`http://127.0.0.1:8088`, or override via `--camera-preview-url`):
+The live backend requires the running A1 Robot service, `a1-runtime`, and the
+camera preview configured under `system.web_preview`. Use `--camera-preview-url`
+to override the default `http://127.0.0.1:8088`.
 
 ```bash
 # Connects to live UDS robot service & reads snapshots from :8088 without touching camera devices:
@@ -84,6 +84,6 @@ just skill-mcp --skill-url http://127.0.0.1:8780
 | --- | --- | --- | --- |
 | Discovery & control routes | `/healthz`, `/api/skills/catalog`, `/api/skills/invoke`, `/api/skills/stop`, `/api/camera/{role}.jpg` | Single-arm 6-DOF + continuous gripper (`arm`) | Bimanual 7-DOF × 2 + grippers (`side`: `"left"` / `"right"`) |
 | Skill module layout | `SkillRegistry`, `SkillHttpServer`, `run_skill_http_server`, `SkillMcpBridge` | `apps/skills/{service,registry,mcp_bridge}.py` | `control/{skill_server,skills_registry,grasp_pipeline,mcp_bridge}.py` |
-| IK solver | Kept robot-local | `FastLmIkSolver` for Skills & GraspGenX (`TRAC-IK` remains scoped to the EEF policy bridge) | `mink` QP-IK (7-DOF / 14-DOF) |
+| IK solver | Kept robot-local | In-process `FastLmIkSolver` | `mink` QP-IK (7-DOF / 14-DOF) |
 | Joint-limit policy | `validate_finite_vector` (finite + length) | Rejects out-of-range targets without silent clamping (`validate_joint_limits`) | Planner clamps targets within calibrated joint bounds |
 | Camera preview | `CameraPreviewHttpServer` + strict `HttpCameraReader` + `FreshCameraReader` | `CameraWebPreview` (`/` dashboard + `agent`/`wrist`, `front`→`agent` alias, `:8088`) | `CameraPreviewServer` (`:8088`, reading in parallel from the single V4L2/RealSense camera owner alongside raw UDS IPC) |

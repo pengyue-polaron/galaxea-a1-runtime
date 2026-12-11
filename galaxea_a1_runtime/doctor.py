@@ -1,7 +1,7 @@
 """Static repository doctor checks.
 
 The static doctor is intentionally hardware-free. It may inspect files and
-import pure modules, but it must not start ROS, Docker, cameras, or serial IO.
+import pure modules, but it must not start cameras or serial IO.
 """
 
 from __future__ import annotations

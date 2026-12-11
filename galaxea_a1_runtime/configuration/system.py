@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 import sys
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -39,20 +38,13 @@ from galaxea_a1_runtime.configuration.cli import run_config_renderer
 from galaxea_a1_runtime.configuration.paths import SYSTEM_CONFIG
 from galaxea_a1_runtime.configuration.observability import (
     ObservabilityConfig,
-    ObservabilityTopicsConfig,
     parse_observability_config,
 )
 from galaxea_a1_runtime.configuration.web_preview import (
     WebPreviewConfig,
     parse_web_preview_config,
 )
-from galaxea_a1_runtime.constants import (
-    ARM_JOINT_COUNT,
-    EE_TRACKER_NODE,
-    EE_TRACKER_NODE_NAME,
-    JOINT_TRACKER_NODE,
-    JOINT_TRACKER_NODE_NAME,
-)
+from galaxea_a1_runtime.constants import ARM_JOINT_COUNT
 
 __all__ = [
     "SYSTEM_CONFIG",
@@ -68,42 +60,19 @@ __all__ = [
     "SystemJointSafetyConfig",
     "SystemOperatorPanelConfig",
     "ObservabilityConfig",
-    "ObservabilityTopicsConfig",
     "SystemRealSenseCameraConfig",
     "SystemRelayConfig",
     "SystemStartupConfig",
-    "SystemTopicsConfig",
     "SystemV4l2CameraConfig",
     "bash_config",
     "load_system_config",
     "render_shell_values",
 ]
 
-ROS_ABSOLUTE_NAME = re.compile(
-    r"^/(?:[A-Za-z_][A-Za-z0-9_]*)(?:/[A-Za-z_][A-Za-z0-9_]*)*$"
-)
-
 
 @dataclass(frozen=True)
 class SystemHostConfig:
-    image: str
     a1_serial: str
-
-
-@dataclass(frozen=True)
-class SystemTopicsConfig:
-    joint_states: str
-    joint_target: str
-    staged_command: str
-    host_command: str
-    motor_status: str
-    motion_enable: str
-    relay_status: str
-    gripper_target: str
-    gripper_command: str
-    gripper_feedback: str
-    eef_pose: str
-    eef_target: str
 
 
 @dataclass(frozen=True)
@@ -121,7 +90,7 @@ class SystemRelayConfig:
 @dataclass(frozen=True)
 class SystemStartupConfig:
     joint_feedback_timeout_s: float
-    topic_timeout_s: float
+    feedback_timeout_s: float
     tmux_process_grace_s: int
 
 
@@ -167,7 +136,6 @@ class SystemEefIkConfig:
     urdf: Path
     base_link: str
     tip_link: str
-    timeout_s: float
     position_tolerance_m: float
     orientation_tolerance_rad: float
     max_solution_delta_rad: float
@@ -183,7 +151,6 @@ class SystemGripperConfig:
 class SystemConfig:
     path: Path
     host: SystemHostConfig
-    topics: SystemTopicsConfig
     relay: SystemRelayConfig
     startup: SystemStartupConfig
     robot_service: SystemRobotServiceConfig
@@ -204,7 +171,6 @@ def load_system_config(path: Path, *, repo_root: Path | None = None) -> SystemCo
         data,
         required={
             "host",
-            "topics",
             "relay",
             "startup",
             "robot_service",
@@ -221,7 +187,6 @@ def load_system_config(path: Path, *, repo_root: Path | None = None) -> SystemCo
         label="system config",
     )
     host = required_table(data, "host")
-    topics = required_table(data, "topics")
     relay = required_table(data, "relay")
     startup = required_table(data, "startup")
     robot_service = required_table(data, "robot_service")
@@ -231,10 +196,7 @@ def load_system_config(path: Path, *, repo_root: Path | None = None) -> SystemCo
     gripper = required_table(data, "gripper")
     cameras = required_table(data, "cameras")
     operator_panel = required_table(data, "operator_panel")
-    require_exact_keys(host, required={"image", "a1_serial"}, label="host")
-    require_exact_keys(
-        topics, required=set(SystemTopicsConfig.__annotations__), label="topics"
-    )
+    require_exact_keys(host, required={"a1_serial"}, label="host")
     require_exact_keys(
         relay, required=set(SystemRelayConfig.__annotations__), label="relay"
     )
@@ -265,23 +227,7 @@ def load_system_config(path: Path, *, repo_root: Path | None = None) -> SystemCo
     )
     config = SystemConfig(
         path=path,
-        host=SystemHostConfig(
-            image=string(host, "image"), a1_serial=string(host, "a1_serial")
-        ),
-        topics=SystemTopicsConfig(
-            joint_states=string(topics, "joint_states"),
-            joint_target=string(topics, "joint_target"),
-            staged_command=string(topics, "staged_command"),
-            host_command=string(topics, "host_command"),
-            motor_status=string(topics, "motor_status"),
-            motion_enable=string(topics, "motion_enable"),
-            relay_status=string(topics, "relay_status"),
-            gripper_target=string(topics, "gripper_target"),
-            gripper_command=string(topics, "gripper_command"),
-            gripper_feedback=string(topics, "gripper_feedback"),
-            eef_pose=string(topics, "eef_pose"),
-            eef_target=string(topics, "eef_target"),
-        ),
+        host=SystemHostConfig(a1_serial=string(host, "a1_serial")),
         relay=SystemRelayConfig(
             rate_hz=floating(relay, "rate_hz"),
             status_rate_hz=floating(relay, "status_rate_hz"),
@@ -294,7 +240,7 @@ def load_system_config(path: Path, *, repo_root: Path | None = None) -> SystemCo
         ),
         startup=SystemStartupConfig(
             joint_feedback_timeout_s=floating(startup, "joint_feedback_timeout_s"),
-            topic_timeout_s=floating(startup, "topic_timeout_s"),
+            feedback_timeout_s=floating(startup, "feedback_timeout_s"),
             tmux_process_grace_s=integer(startup, "tmux_process_grace_s"),
         ),
         robot_service=SystemRobotServiceConfig(
@@ -333,7 +279,6 @@ def load_system_config(path: Path, *, repo_root: Path | None = None) -> SystemCo
             urdf=repo_path(repo_root, string(eef_ik, "urdf")),
             base_link=string(eef_ik, "base_link"),
             tip_link=string(eef_ik, "tip_link"),
-            timeout_s=floating(eef_ik, "timeout_s"),
             position_tolerance_m=floating(eef_ik, "position_tolerance_m"),
             orientation_tolerance_rad=floating(eef_ik, "orientation_tolerance_rad"),
             max_solution_delta_rad=floating(eef_ik, "max_solution_delta_rad"),
@@ -387,26 +332,6 @@ def validate_system_config(config: SystemConfig) -> None:
         character.isspace() for character in config.host.a1_serial
     ):
         raise ValueError("host.a1_serial must be a whitespace-free path under /dev")
-    for name, value in config.topics.__dict__.items():
-        if ROS_ABSOLUTE_NAME.fullmatch(value) is None:
-            raise ValueError(
-                f"topics.{name} must be a valid absolute ROS name: {value!r}"
-            )
-    for name, value in config.observability.topics.__dict__.items():
-        if ROS_ABSOLUTE_NAME.fullmatch(value) is None:
-            raise ValueError(
-                "observability.topics."
-                f"{name} must be a valid absolute ROS name: {value!r}"
-            )
-    primary_topics = set(config.topics.__dict__.values())
-    observability_topics = tuple(config.observability.topics.__dict__.values())
-    if len(set(observability_topics)) != len(observability_topics):
-        raise ValueError("observability.topics must not contain duplicates")
-    overlap = sorted(primary_topics & set(observability_topics))
-    if overlap:
-        raise ValueError(
-            f"observability topics must differ from primary topics: {overlap}"
-        )
     ports = {
         "observability.port": config.observability.port,
         "observability.viser_port": config.observability.viser_port,
@@ -415,12 +340,6 @@ def validate_system_config(config: SystemConfig) -> None:
     }
     if len(set(ports.values())) != len(ports):
         raise ValueError(f"Web endpoint ports must be distinct: {ports}")
-    if config.topics.staged_command == config.topics.host_command:
-        raise ValueError("topics.staged_command must differ from topics.host_command")
-    if config.topics.gripper_target == config.topics.gripper_command:
-        raise ValueError(
-            "topics.gripper_target must differ from topics.gripper_command"
-        )
     if any(
         lo >= hi
         for lo, hi in zip(
@@ -459,7 +378,6 @@ def validate_system_config(config: SystemConfig) -> None:
         raise ValueError(f"eef_ik.urdf is missing: {config.eef_ik.urdf}")
     if (
         min(
-            config.eef_ik.timeout_s,
             config.eef_ik.position_tolerance_m,
             config.eef_ik.orientation_tolerance_rad,
             config.eef_ik.max_solution_delta_rad,
@@ -492,7 +410,7 @@ def validate_system_config(config: SystemConfig) -> None:
     if (
         min(
             config.startup.joint_feedback_timeout_s,
-            config.startup.topic_timeout_s,
+            config.startup.feedback_timeout_s,
             config.startup.tmux_process_grace_s,
         )
         < 1
@@ -529,25 +447,8 @@ def shell_values(config: SystemConfig) -> dict[str, str]:
 
     return {
         "SYSTEM_CONFIG_PATH": str(config.path),
-        "IMAGE": config.host.image,
         "SERIAL": config.host.a1_serial,
         "A1_URDF": str(config.eef_ik.urdf),
-        "JOINT_STATES_TOPIC": config.topics.joint_states,
-        "JOINT_TARGET_TOPIC": config.topics.joint_target,
-        "STAGED_TOPIC": config.topics.staged_command,
-        "HOST_COMMAND_TOPIC": config.topics.host_command,
-        "MOTOR_STATUS_TOPIC": config.topics.motor_status,
-        "MOTION_ENABLE_TOPIC": config.topics.motion_enable,
-        "RELAY_STATUS_TOPIC": config.topics.relay_status,
-        "GRIPPER_TARGET_TOPIC": config.topics.gripper_target,
-        "GRIPPER_COMMAND_TOPIC": config.topics.gripper_command,
-        "GRIPPER_FEEDBACK_TOPIC": config.topics.gripper_feedback,
-        "EEF_POSE_TOPIC": config.topics.eef_pose,
-        "EEF_TARGET_TOPIC": config.topics.eef_target,
-        "EE_TRACKER_NODE": EE_TRACKER_NODE,
-        "EE_TRACKER_NODE_NAME": EE_TRACKER_NODE_NAME,
-        "JOINT_TRACKER_NODE": JOINT_TRACKER_NODE,
-        "JOINT_TRACKER_NODE_NAME": JOINT_TRACKER_NODE_NAME,
         "WRIST_BACKEND": config.cameras.wrist.backend,
         "WRIST_CAMERA": (
             config.cameras.wrist.device
@@ -572,7 +473,7 @@ def shell_values(config: SystemConfig) -> dict[str, str]:
         "JOINT_FEEDBACK_STARTUP_TIMEOUT_S": number(
             config.startup.joint_feedback_timeout_s
         ),
-        "TOPIC_STARTUP_TIMEOUT_S": number(config.startup.topic_timeout_s),
+        "FEEDBACK_STARTUP_TIMEOUT_S": number(config.startup.feedback_timeout_s),
         "TMUX_STARTUP_GRACE_S": str(config.startup.tmux_process_grace_s),
         "A1_ROBOT_SERVICE_ENDPOINT": config.robot_service.endpoint,
         "A1_ROBOT_SERVICE_SERVER_STARTUP_TIMEOUT_S": number(
@@ -600,25 +501,8 @@ def bash_config(config: SystemConfig) -> str:
         config,
         (
             "SYSTEM_CONFIG_PATH",
-            "IMAGE",
             "SERIAL",
             "A1_URDF",
-            "JOINT_STATES_TOPIC",
-            "JOINT_TARGET_TOPIC",
-            "STAGED_TOPIC",
-            "HOST_COMMAND_TOPIC",
-            "MOTOR_STATUS_TOPIC",
-            "MOTION_ENABLE_TOPIC",
-            "RELAY_STATUS_TOPIC",
-            "GRIPPER_TARGET_TOPIC",
-            "GRIPPER_COMMAND_TOPIC",
-            "GRIPPER_FEEDBACK_TOPIC",
-            "EEF_POSE_TOPIC",
-            "EEF_TARGET_TOPIC",
-            "EE_TRACKER_NODE",
-            "EE_TRACKER_NODE_NAME",
-            "JOINT_TRACKER_NODE",
-            "JOINT_TRACKER_NODE_NAME",
             "WEB_PREVIEW_BIND",
             "WEB_PREVIEW_PORT",
             "WEB_PREVIEW_STARTUP_TIMEOUT_S",
@@ -629,7 +513,7 @@ def bash_config(config: SystemConfig) -> str:
             "OBSERVABILITY_STARTUP_TIMEOUT_S",
             "OBSERVABILITY_SHUTDOWN_TIMEOUT_S",
             "JOINT_FEEDBACK_STARTUP_TIMEOUT_S",
-            "TOPIC_STARTUP_TIMEOUT_S",
+            "FEEDBACK_STARTUP_TIMEOUT_S",
             "TMUX_STARTUP_GRACE_S",
             "A1_ROBOT_SERVICE_ENDPOINT",
             "A1_ROBOT_SERVICE_SERVER_STARTUP_TIMEOUT_S",

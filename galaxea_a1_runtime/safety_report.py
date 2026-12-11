@@ -76,7 +76,6 @@ def build_safety_settings(
                 f"{owner} config references {referenced_system.path}, "
                 f"but the report system is {system.path}"
             )
-    topics = system.topics
     controller = "scripts/runtime/cpp/a1_runtime.cpp"
 
     return (
@@ -147,7 +146,7 @@ def build_safety_settings(
                 "to the A1 runtime."
             ),
             visibility="Teleop bridge log and A1 telemetry.",
-            operator_note="Neither out-of-tree plugin imports ROS or publishes host commands directly.",
+            operator_note="Both out-of-tree plugins use the guarded Robot service.",
         ),
         SafetySetting(
             name="teleop_relative_mapping",
@@ -185,15 +184,15 @@ def build_safety_settings(
         ),
         SafetySetting(
             name="eef_policy_ik",
-            path=f"{SYSTEM_CONFIG} [eef_ik] -> {topics.joint_target}",
+            path=f"{SYSTEM_CONFIG} [eef_ik] -> a1-control.sock",
             default=(
-                "backend=trac_ik_distance, "
+                "backend=smooth_lm_ik, "
                 f"position_tolerance={system.eef_ik.position_tolerance_m:g}m, "
                 f"orientation_tolerance={system.eef_ik.orientation_tolerance_rad:g}rad, "
                 f"max_joint_delta={system.eef_ik.max_solution_delta_rad:g}rad"
             ),
             behavior=(
-                "TRAC-IK Distance rejects non-convergence, non-finite values, "
+                "Fast LM IK rejects non-convergence, non-finite values, "
                 "joint-limit violations, and solutions beyond the configured joint delta."
             ),
             visibility=(
@@ -216,7 +215,7 @@ def build_safety_settings(
             default=f"{len(lingbot.task_catalog.tasks)} tracked prompts",
             behavior=(
                 "Live policy startup requires one tracked task selection before "
-                "model, ROS, camera, or hardware processes start."
+                "model, camera, or robot processes start."
             ),
             visibility=(
                 "The selector and bridge print the selected task id, train/OOD "
@@ -307,9 +306,7 @@ def build_safety_settings(
                 "The relay removes only the configured gripper status bits before "
                 "deciding whether gripper forwarding is healthy."
             ),
-            visibility=(
-                f"Raw motor_error_codes remain visible on {topics.relay_status}."
-            ),
+            visibility=("Motor error codes remain visible in A1 telemetry."),
             operator_note=(
                 "The tracked mask is 8 for Position Jump compatibility; every "
                 "other non-idle gripper bit remains fatal."
@@ -317,7 +314,7 @@ def build_safety_settings(
         ),
         SafetySetting(
             name="gripper_path",
-            path=f"{topics.gripper_target} -> relay -> {topics.gripper_command}",
+            path="a1-control.sock -> relay -> A1 gripper",
             default="staged and fail-closed",
             behavior="Normal apps publish staged targets; only the ACTIVE relay may publish hardware commands.",
             visibility="Bridge publish log prints gripper_mm.",
@@ -343,8 +340,8 @@ def build_safety_settings(
 
 def build_architecture_findings() -> tuple[str, ...]:
     return (
-        "Managed Teleop, LingBot, pi0.5, and TFP apps own every supported live ROS path; no generic package adapter publishes implicitly.",
-        "Teleop joint-space control is implemented as an app runtime that stages jointTracker output through the relay.",
+        "Managed Teleop, LingBot, pi0.5, and TFP apps use the guarded A1 runtime.",
+        "Teleop joint-space control stages absolute joint targets through the relay.",
         "The relay no longer applies joint tracking-error or velocity clamps; staged tracker output is forwarded unchanged once validation passes.",
         "LingBot and pi0.5 episode-relative targets are composed onto the startup pose, solved by bounded first-party IK, and sent through the staged joint route.",
         "TFP absolute joint targets use the local Runtime service and the same System-owned limits, staged tracker, and fail-closed relay.",

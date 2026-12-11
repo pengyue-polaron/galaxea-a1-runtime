@@ -44,6 +44,47 @@ start_services() {
   a1_success "A1 runtime is ready."
 }
 
+driver_identity() {
+  a1_process_is_running "${A1_RUNTIME_PROCESS}" || return 1
+  local pid stat
+  local fields
+  pid="$(_a1_process_read_pid "${A1_RUNTIME_PROCESS}")" || return 1
+  stat="$(<"/proc/${pid}/stat")" || return 1
+  read -ra fields <<<"${stat##*) }"
+  printf '%s %s\n' "${pid}" "${fields[19]}"
+}
+
+start_exclusive_driver() {
+  if a1_process_is_running "${A1_RUNTIME_PROCESS}"; then
+    local status readonly_mode relay_state
+    status="$(a1_runtime_status_fields)" || return
+    read -r readonly_mode relay_state _ <<<"${status}"
+    if [[ "${readonly_mode}" != 1 || "${relay_state}" != LOCKED ]]; then
+      a1_fail "A writable A1 runtime is already running."
+      return 2
+    fi
+  elif a1_telemetry_socket_ready; then
+    a1_fail "An A1 runtime is already running."
+    return 2
+  fi
+  A1_READONLY=0 _a1_ensure_runtime "${A1_SMOOTH_PROFILE:-normal}" >&2 || return
+  driver_identity
+}
+
+stop_owned_driver() {
+  local current
+  if [[ "$#" != 2 ]]; then
+    a1_usage "$0 stop-owned-driver PID START_TICKS"
+    return 2
+  fi
+  current="$(driver_identity)" || return 0
+  if [[ "${current}" != "$1 $2" ]]; then
+    a1_fail "The A1 runtime belongs to another owner."
+    return 2
+  fi
+  _a1_stop_runtime "${OBSERVABILITY_SHUTDOWN_TIMEOUT_S}"
+}
+
 _start_observation() {
   if a1_process_is_running "${A1_RUNTIME_PROCESS}" || a1_telemetry_socket_ready; then
     return 0
@@ -82,6 +123,18 @@ case "${1:-help}" in
   start|services)
     load_system
     start_services
+    ;;
+  start-exclusive-driver)
+    load_system
+    a1_with_driver_lock start_exclusive_driver
+    ;;
+  driver-identity)
+    driver_identity
+    ;;
+  stop-owned-driver)
+    shift
+    load_system
+    a1_with_driver_lock stop_owned_driver "$@"
     ;;
   observe-driver)
     load_system

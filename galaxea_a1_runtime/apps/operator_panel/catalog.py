@@ -339,7 +339,7 @@ def _workflow_forms(
             "label": "Skill Server",
             "eyebrow": "CONTROL",
             "title": "Start A1 Skill Server",
-            "description": "Start the ROS-free HTTP Skill Server for 3D View execution and Skills.",
+            "description": "Start the HTTP Skill Server for 3D View execution and Skills.",
             "submit_label": "Start Skill Server",
             "fields": [
                 select_field(

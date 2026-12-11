@@ -1,4 +1,4 @@
-"""ROS-facing EEF command and feedback adapters."""
+"""EEF IK command staging for the A1 runtime."""
 
 from __future__ import annotations
 
@@ -6,41 +6,42 @@ import threading
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, field, replace
-from typing import Any
 
 import numpy as np
 
 from galaxea_a1_runtime.console import info
-from galaxea_a1_runtime.hardware.trac_ik import TracIkSolver
 from galaxea_a1_runtime.hardware.eef_ik import (
     A1EefIkTargetRejected,
     IkSolution,
 )
+from galaxea_a1_runtime.hardware.fast_ik import FastLmIkSolver
+from galaxea_a1_runtime.runtime.a1_client import A1Client
+from galaxea_a1_runtime.runtime.telemetry_ipc import PoseSample
 
 __all__ = [
     "EefIkCommandPublisher",
-    "pose_msg_to_xyz_quat",
+    "pose_sample_to_xyz_quat",
 ]
 
 
-def pose_msg_to_xyz_quat(
-    msg: Any, *, min_quat_norm: float = 1e-9
+def pose_sample_to_xyz_quat(
+    sample: PoseSample | None, *, min_quat_norm: float = 1e-9
 ) -> tuple[np.ndarray, np.ndarray] | None:
     if not np.isfinite(min_quat_norm) or min_quat_norm <= 0:
         raise ValueError("min_quat_norm must be finite and positive")
-    if msg is None:
+    if not isinstance(sample, dict):
         return None
     try:
-        position = msg.pose.position
-        orientation = msg.pose.orientation
-        xyz = np.array([position.x, position.y, position.z], dtype=np.float64)
-        quat = np.array(
-            [orientation.x, orientation.y, orientation.z, orientation.w],
-            dtype=np.float64,
-        )
-    except (AttributeError, TypeError, ValueError, OverflowError):
+        xyz = np.asarray(sample["position"], dtype=np.float64)
+        quat = np.asarray(sample["quaternion"], dtype=np.float64)
+    except (KeyError, TypeError, ValueError, OverflowError):
         return None
-    if not np.all(np.isfinite(xyz)) or not np.all(np.isfinite(quat)):
+    if (
+        xyz.shape != (3,)
+        or quat.shape != (4,)
+        or not np.isfinite(xyz).all()
+        or not np.isfinite(quat).all()
+    ):
         return None
     norm = float(np.linalg.norm(quat))
     if not np.isfinite(norm) or norm < min_quat_norm:
@@ -49,7 +50,7 @@ def pose_msg_to_xyz_quat(
 
 
 def check_ik_feedback(
-    solver: TracIkSolver,
+    solver: FastLmIkSolver,
     solution: IkSolution,
     latest: Sequence[float] | None,
     *,
@@ -84,27 +85,38 @@ def check_ik_feedback(
 class EefIkCommandPublisher:
     """Solve absolute EEF targets and publish named joint targets."""
 
-    rospy: Any
-    target_pub: Any
-    gripper_pub: Any
-    motion_enable_pub: Any
-    joint_state_msg_type: Any
-    bool_msg_type: Any
-    gripper_msg_type: Any
+    client: A1Client
     joint_names: tuple[str, ...]
     current_joint_positions: Callable[[], Sequence[float] | None]
-    solver: TracIkSolver
+    solver: FastLmIkSolver
     gripper_to_stroke: Callable[[float], float]
     execute: bool
     log_solutions: bool = True
     event_sink: Callable[[str, dict], None] | None = None
-    active_joint_target: Any | None = None
-    active_target_lock: threading.Lock = field(default_factory=threading.Lock)
+    active_joint_target: tuple[float, ...] | None = field(default=None, init=False)
+    _active_gripper_mm: float | None = field(default=None, init=False)
+    _arm_requested: bool = field(default=False, init=False)
+    active_target_lock: threading.Lock = field(
+        default_factory=threading.Lock, init=False
+    )
 
     def publish_motion_enable(self, enabled: bool) -> None:
         if not self.execute:
             return
-        self.motion_enable_pub.publish(self.bool_msg_type(data=bool(enabled)))
+        with self.active_target_lock:
+            if enabled:
+                if self.active_joint_target is None:
+                    raise RuntimeError("Cannot arm without a staged joint hold")
+                # Acquire and refresh the lease before requesting activation.
+                self._send_active_target()
+                self._arm_requested = True
+                self.client.arm(True)
+            else:
+                self.active_joint_target = None
+                self._active_gripper_mm = None
+                if self._arm_requested:
+                    self.client.arm(False)
+                    self._arm_requested = False
 
     def hold_current_target(self) -> tuple[float, ...]:
         current = self.current_joint_positions()
@@ -118,6 +130,7 @@ class EefIkCommandPublisher:
         *,
         max_joint_delta_rad: float | None = None,
         validate_solution: Callable[[IkSolution], None] | None = None,
+        gripper_mm: float | None = None,
     ) -> IkSolution:
         action = np.asarray(action8, dtype=np.float64).reshape(8)
         if not np.all(np.isfinite(action)):
@@ -129,7 +142,7 @@ class EefIkCommandPublisher:
             previous = (
                 None
                 if self.active_joint_target is None
-                else list(self.active_joint_target.position)
+                else list(self.active_joint_target)
             )
         request = {
             "started_monotonic_ns": time.monotonic_ns(),
@@ -164,7 +177,7 @@ class EefIkCommandPublisher:
             raise
         if self.event_sink is not None:
             self.event_sink("ik_solution", request | {"solution": asdict(solution)})
-        self._set_active_joint_target(solution.joint_positions)
+        self._set_active_joint_target(solution.joint_positions, gripper_mm=gripper_mm)
         if self.log_solutions:
             info(
                 "EEF IK solved: "
@@ -181,39 +194,29 @@ class EefIkCommandPublisher:
         if not self.execute:
             return
         with self.active_target_lock:
-            if self.active_joint_target is None:
-                return
-            target = self.joint_state_msg_type()
-            target.name = list(self.active_joint_target.name)
-            target.position = list(self.active_joint_target.position)
-        target.header.stamp = self.rospy.Time.now()
-        self.target_pub.publish(target)
+            self._send_active_target()
+
+    def _send_active_target(self) -> None:
+        if self.active_joint_target is not None:
+            self.client.command(self.active_joint_target, self._active_gripper_mm)
 
     def publish_action(
         self, action8: Sequence[float], *, publish_gripper: bool
     ) -> None:
         action = np.asarray(action8, dtype=np.float64).reshape(8)
-        self.set_active_action(action)
+        stroke = self.gripper_to_stroke(float(action[7])) if publish_gripper else None
+        self.set_active_action(action, gripper_mm=stroke)
         self.publish_active_target()
-        if publish_gripper:
-            self.publish_gripper(float(action[7]))
 
-    def publish_gripper(self, gripper_norm: float) -> None:
-        if not self.execute:
-            return
-        grip = self.gripper_msg_type()
-        grip.header.stamp = self.rospy.Time.now()
-        grip.gripper_stroke = self.gripper_to_stroke(gripper_norm)
-        self.gripper_pub.publish(grip)
-
-    def _set_active_joint_target(self, positions: Sequence[float]) -> tuple[float, ...]:
+    def _set_active_joint_target(
+        self, positions: Sequence[float], *, gripper_mm: float | None = None
+    ) -> tuple[float, ...]:
         values = np.asarray(positions, dtype=np.float64).reshape(-1)
         if values.shape != (len(self.joint_names),) or not np.all(np.isfinite(values)):
             raise ValueError("IK joint target has invalid shape or values")
         ordered = tuple(float(value) for value in values)
-        target = self.joint_state_msg_type()
-        target.name = list(self.joint_names)
-        target.position = list(ordered)
         with self.active_target_lock:
-            self.active_joint_target = target
+            self.active_joint_target = ordered
+            if gripper_mm is not None:
+                self._active_gripper_mm = gripper_mm
         return ordered

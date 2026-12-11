@@ -1,4 +1,4 @@
-"""Unified ROS-free Skill Server and MCP Bridge for Galaxea A1."""
+"""Unified Skill Server and MCP Bridge for Galaxea A1."""
 
 from .mcp_bridge import A1McpServer, MCP_PROTOCOL_VERSION, serve_a1_mcp_stdio
 from .service import (

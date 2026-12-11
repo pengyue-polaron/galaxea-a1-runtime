@@ -1,17 +1,14 @@
-"""Pure telemetry and scoped-operator mappings for the ROS observability adapter."""
+"""Pure telemetry and scoped-operator mappings for the Workspace."""
 
 from __future__ import annotations
 
 import json
-import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from math import isfinite
-from pathlib import Path
 from typing import Any
 
 from embodied_ops.operator_panel import TELEMETRY_WORKFLOW_STATUS_SCHEMA_VERSION
 
-from galaxea_a1_runtime.configuration.system import SystemConfig
 from galaxea_a1_runtime.constants import IDLE_TIMEOUT_CODE
 
 
@@ -40,25 +37,6 @@ def freshness_age_s(observed_at_s: float, *, now_s: float) -> float:
     ):
         raise ValueError("freshness timestamps must be finite and non-negative")
     return max(0.0, now_s - observed_at_s)
-
-
-def observation_asset_uris(system: SystemConfig) -> tuple[str, ...]:
-    """Return the exact configured URDF and mesh package URIs."""
-
-    urdf_path = system.eef_ik.urdf.resolve()
-    uris = {_package_uri(urdf_path)}
-    try:
-        root = ET.parse(urdf_path).getroot()
-    except ET.ParseError as exc:
-        raise ValueError(f"configured URDF is not valid XML: {urdf_path}") from exc
-    for element in root.iter():
-        filename = element.attrib.get("filename")
-        if filename is None:
-            continue
-        if not filename.startswith("package://") or ".." in filename:
-            raise ValueError(f"URDF asset must be a safe package URI: {filename!r}")
-        uris.add(filename)
-    return tuple(sorted(uris))
 
 
 def relay_diagnostic(
@@ -238,19 +216,6 @@ def operator_panel_diagnostic(
         message=state,
         values=values,
     )
-
-
-def _package_uri(path: Path) -> str:
-    parts = path.parts
-    share_indexes = [index for index, part in enumerate(parts) if part == "share"]
-    if not share_indexes:
-        raise ValueError(f"configured URDF is not below a ROS share directory: {path}")
-    index = share_indexes[-1]
-    if len(parts) <= index + 2:
-        raise ValueError(f"configured URDF has no ROS package-relative path: {path}")
-    package = parts[index + 1]
-    relative = "/".join(parts[index + 2 :])
-    return f"package://{package}/{relative}"
 
 
 def _diagnostic_value(value: Any) -> str:

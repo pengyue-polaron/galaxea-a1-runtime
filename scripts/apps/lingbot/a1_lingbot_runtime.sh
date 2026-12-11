@@ -3,7 +3,7 @@ set -eo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 source "${ROOT}/scripts/runtime/a1_config.sh"
-BASE_RUNTIME="${ROOT}/scripts/runtime/a1_joint_runtime.sh"
+BASE_RUNTIME="${ROOT}/scripts/runtime/a1_runtime.sh"
 CAMERA_RUNTIME="${ROOT}/scripts/apps/cameras/a1_camera_web_runtime.sh"
 CONFIG_PATH=""
 MODEL_SELECTOR=""
@@ -186,7 +186,7 @@ check_bridge_environment() {
     a1_fail "tee is required for per-run foreground logging."
     return 2
   fi
-  if ! PYTHONPATH="${ROOT}/third_party/A1_SDK/install/lib/python3/dist-packages:${ROOT}/.cache/ros1_python_overlay:${PYTHONPATH:-}" \
+  if ! PYTHONPATH="${ROOT}:${PYTHONPATH:-}" \
     "${PYTHON_BIN}" "${BRIDGE_SCRIPT}" --help >/dev/null; then
     a1_fail "LingBot bridge Python environment is incomplete. Run: just setup"
     return 2
@@ -321,13 +321,7 @@ attention_audit() {
     --model "${MODEL_ID}"
 }
 
-check_ik_environment() {
-  PYTHONPATH="${ROOT}:${PYTHONPATH:-}" "${PYTHON_BIN}" \
-    -m galaxea_a1_runtime.apps.trac_ik_setup --check --config "${SYSTEM_CONFIG_PATH}" >/dev/null
-}
-
 start_services() {
-  check_ik_environment
   a1_info "Config: ${CONFIG_PATH}"
   "${BASE_RUNTIME}" services
 }
@@ -383,7 +377,7 @@ run_bridge_foreground() {
   a1_success "LingBot runtime started in the current terminal."
   a1_info "AgentView dashboard: http://${WEB_PREVIEW_BIND}:${WEB_PREVIEW_PORT}"
   local rc=0
-  PYTHONPATH="${ROOT}/third_party/A1_SDK/install/lib/python3/dist-packages:${ROOT}/.cache/ros1_python_overlay:${PYTHONPATH:-}" \
+  PYTHONPATH="${ROOT}:${PYTHONPATH:-}" \
     "${bridge_command[@]}" || rc=$?
   echo "BRIDGE_EXIT=${rc}"
   return "${rc}"
@@ -504,7 +498,6 @@ finalize_run_artifacts_on_exit() {
 }
 
 run_pipeline() {
-  check_ik_environment || return $?
   ensure_camera_monitor || return $?
   check_bridge_environment || return $?
   a1_info "LingBot model: ${MODEL_ID}"
@@ -654,7 +647,6 @@ run_batch() {
   local batch_config="${1:-${ROOT}/configs/runs/lingbot/fruit_placement.toml}"
   local resume="${2:-false}"
   load_batch_config "${batch_config}"
-  check_ik_environment
   ensure_camera_monitor
   check_bridge_environment
   read_scene_note
@@ -821,7 +813,7 @@ case "${1:-help}" in
   run       Run the complete deployment in the current terminal
   batch     Run a tracked plan; add --resume to skip finished matching slots
   server    Start only the marked background policy server (offline workflows)
-  smoke     Start the server and run one synthetic inference (no ROS/cameras)
+  smoke     Start the server and run one synthetic inference (no hardware)
   attention Start the server and save real-episode front/wrist WAM overlays
   server-stop  Stop only the managed policy server
   server-logs  Show recent policy server output

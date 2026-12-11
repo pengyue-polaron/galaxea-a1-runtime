@@ -1,20 +1,5 @@
 [host]
-image = "galaxea-a1-runtime/a1-noetic-arm64:local"
 a1_serial = "/dev/a1"
-
-[topics]
-joint_states = "/joint_states_host"
-joint_target = "/arm_joint_target_position"
-staged_command = "/arm_joint_command_a1_staged"
-host_command = "/arm_joint_command_host"
-motor_status = "/arm_status_host"
-motion_enable = "/a1_arm_motion_enable"
-relay_status = "/a1_arm_relay_status"
-gripper_target = "/a1_gripper_target"
-gripper_command = "/gripper_position_control_host"
-gripper_feedback = "/gripper_stroke_host"
-eef_pose = "/end_effector_pose"
-eef_target = "/a1_ee_target"
 
 [relay]
 rate_hz = 250.0
@@ -30,7 +15,7 @@ allowed_control_modes = [0]
 
 [startup]
 joint_feedback_timeout_s = 20.0
-topic_timeout_s = 15.0
+feedback_timeout_s = 15.0
 tmux_process_grace_s = 4
 
 [robot_service]
@@ -59,11 +44,9 @@ max_feedback_age_s = 0.5
 feedback_wait_timeout_s = 5.0
 
 [eef_ik]
-# TRAC-IK Distance is the sole IK implementation.
 urdf = "third_party/A1_SDK/install/share/mobiman/urdf/A1/urdf/A1_URDF_0607_0028.urdf"
 base_link = "base_link"
 tip_link = "arm_seg6"
-timeout_s = 0.1
 # Operator-requested 2026-11-05: maximum IK position error is 10 mm.
 position_tolerance_m = 0.01
 orientation_tolerance_rad = 0.05
@@ -145,17 +128,6 @@ camera_connect_timeout_s = 1.0
 camera_retry_s = 2.0
 startup_timeout_s = 15.0
 shutdown_timeout_s = 5.0
-
-[observability.topics]
-front_image = "/a1/telemetry/cameras/front/image/compressed"
-wrist_image = "/a1/telemetry/cameras/wrist/image/compressed"
-staged_joint_state = "/a1/telemetry/joints/staged"
-host_joint_state = "/a1/telemetry/joints/forwarded"
-gripper_feedback_state = "/a1/telemetry/gripper/measured_mm"
-gripper_target_state = "/a1/telemetry/gripper/target_mm"
-gripper_command_state = "/a1/telemetry/gripper/forwarded_mm"
-workflow_status = "/a1/ops/workflow_status"
-diagnostics = "/a1/diagnostics"
 
 [operator_panel]
 # Explicit GraspGenX demo listener. Workspace workflows use local IPC.

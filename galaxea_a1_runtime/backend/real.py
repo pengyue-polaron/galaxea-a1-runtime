@@ -1,4 +1,4 @@
-"""ROS-free Real backend talking exclusively to A1RuntimeService over UDS gRPC."""
+"""Real backend talking exclusively to A1RuntimeService over UDS gRPC."""
 
 from __future__ import annotations
 
@@ -39,7 +39,7 @@ _QUINTIC_PEAK_VEL_FACTOR = 1.875
 
 
 class RealA1Backend:
-    """Talks to ``A1RuntimeService`` over its ROS-free Unix socket.
+    """Talks to ``A1RuntimeService`` over its Unix socket.
 
     Acquires an exclusive ``COMMAND`` lease only during motion execution and uses
     ``OBSERVE`` for read-only snapshots, matching the fail-closed ownership boundary

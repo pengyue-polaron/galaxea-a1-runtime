@@ -143,7 +143,7 @@ def main():
             np.asarray(info["k"]).reshape(3, 3),
             np.asarray(info["d"]),
         )[:, 0]
-        readers.start(timeout_s=system.startup.topic_timeout_s)
+        readers.start(timeout_s=system.startup.feedback_timeout_s)
         print(
             f"Read-only cloud :{demo.pointcloud_port}, grasp :{demo.grasp_port}",
             flush=True,

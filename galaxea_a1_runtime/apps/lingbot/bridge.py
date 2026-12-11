@@ -11,18 +11,12 @@ import sys
 import time
 from pathlib import Path
 
-# Expose ROS1 and A1 custom messages before loading the bridge.
 ROOT_DIR = Path(__file__).resolve().parents[3]
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
-from galaxea_a1_runtime.runtime.ros1_env import configure_ros1_python
-
-configure_ros1_python(ROOT_DIR)
-
 import numpy as np
 
-import rospy
 
 from embodied_ops.operator_panel import announce_progress
 from galaxea_a1_runtime.hardware.eef_bridge import EefIkCommandPublisher
@@ -33,6 +27,7 @@ from galaxea_a1_runtime.policies.eef_actions import (
 from galaxea_a1_runtime.policies.binary_gripper import apply_binary_gripper
 from galaxea_a1_runtime.apps.eef_policy_executor import (
     EefPolicyExecutor,
+    PolicyRuntime,
     close_policy_resources,
 )
 from galaxea_a1_runtime.apps.lingbot.config_schema import (
@@ -54,7 +49,6 @@ from galaxea_a1_runtime.apps.lingbot.run_loop import (
 )
 from galaxea_a1_runtime.apps.lingbot.protocol import server_metadata
 from galaxea_a1_runtime.apps.lingbot.motion_recording import MotionRecording
-from galaxea_a1_runtime.hardware.trac_ik import trac_ik_binary
 from galaxea_a1_runtime.apps.policy_camera import PolicyCameraSession
 from embodied_ops import TaskPrompt
 from galaxea_a1_runtime.console import (
@@ -68,18 +62,12 @@ from galaxea_a1_runtime.hardware.eef_ik import (
     IkSolution,
     build_eef_ik_solver,
 )
-from galaxea_a1_runtime.runtime.ros_feedback import (
-    A1JointStateCache,
-    StagedCommandMonitor,
-)
-from geometry_msgs.msg import PoseStamped
-from sensor_msgs.msg import JointState
-from signal_arm.msg import arm_control, gripper_position_control
-from std_msgs.msg import Bool, String
+from galaxea_a1_runtime.runtime.a1_client import A1Client
+from galaxea_a1_runtime.runtime.staged_motion import MotionFeedback
+from galaxea_a1_runtime.runtime.telemetry_ipc import joint_positions
 
 
 from galaxea_a1_runtime.apps.lingbot.client import LingBotClient
-from galaxea_a1_runtime.runtime.relay import RelayMonitor
 
 
 class A1LingBotEEBridge:
@@ -101,7 +89,7 @@ class A1LingBotEEBridge:
         self.execution = config.execution
         self.server = config.server
         self.eef = config.system.eef
-        self.target_keepalive_timer = None
+        self.runtime = PolicyRuntime()
         self.cameras = None
         self.client = None
         self.motion_recording = None
@@ -111,14 +99,17 @@ class A1LingBotEEBridge:
         self.last_inference_s = 0.0
         self.action_config = build_action_transform_config(system=config.system)
         self.state = EefPolicyState(
+            snapshot=self.runtime.snapshot,
             action_config=self.action_config,
             pose_mode=config.action.pose_mode,
             max_feedback_age_s=self.eef.max_feedback_age_s,
         )
-        self.joints = A1JointStateCache(config.system.joint_safety.names)
-        self.staged = StagedCommandMonitor()
         self.ik_solver = build_eef_ik_solver(config.system)
-        self.relay = RelayMonitor(self.system.relay.max_status_age_s)
+        self.feedback = MotionFeedback(
+            self.runtime.snapshot,
+            self.system.joint_safety.names,
+            self.system.relay.max_status_age_s,
+        )
         self.reviewer = EefActionReviewer(
             state=self.state,
             action_config=self.action_config,
@@ -126,26 +117,10 @@ class A1LingBotEEBridge:
             execute=self.execution.execute,
             policy_label="LingBot",
         )
-        topics = self.system.topics
-        rospy.init_node("lingbot_va_ee_bridge", anonymous=False)
-        gripper_pub = rospy.Publisher(
-            topics.gripper_target, gripper_position_control, queue_size=10
-        )
-        motion_enable_pub = rospy.Publisher(
-            topics.motion_enable, Bool, queue_size=1, latch=True
-        )
         self.commander = EefIkCommandPublisher(
-            rospy=rospy,
-            target_pub=rospy.Publisher(topics.joint_target, JointState, queue_size=10),
-            gripper_pub=gripper_pub,
-            motion_enable_pub=motion_enable_pub,
-            joint_state_msg_type=JointState,
-            bool_msg_type=Bool,
-            gripper_msg_type=gripper_position_control,
-            joint_names=config.system.joint_safety.names,
-            current_joint_positions=lambda: self.joints.positions(
-                max_age_s=self.system.joint_safety.max_feedback_age_s
-            ),
+            client=A1Client(),
+            joint_names=self.system.joint_safety.names,
+            current_joint_positions=self._joint_positions,
             solver=self.ik_solver,
             gripper_to_stroke=lambda value: gripper_stroke_from_norm(
                 value, self.action_config
@@ -154,34 +129,18 @@ class A1LingBotEEBridge:
             log_solutions=self.execution.print_actions,
         )
         self.executor = EefPolicyExecutor(
-            relay=self.relay,
+            relay=self.feedback,
             commander=self.commander,
-            staged_monitor=self.staged,
+            staged_monitor=self.feedback,
             relay_enable_timeout_s=self.system.relay.enable_timeout_s,
-            staged_wait_timeout_s=self.system.startup.topic_timeout_s,
+            staged_wait_timeout_s=self.system.startup.feedback_timeout_s,
             staged_max_age_s=self.system.relay.max_input_age_s,
             staged_alignment_tolerance_rad=(
                 self.system.joint_safety.initial_alignment_tolerance_rad
             ),
-            is_shutdown=rospy.is_shutdown,
+            is_shutdown=self.runtime.is_shutdown,
             policy_label="LingBot",
         )
-        rospy.Subscriber(
-            topics.eef_pose, PoseStamped, self.state.pose_callback, queue_size=1
-        )
-        rospy.Subscriber(
-            topics.joint_states, JointState, self.joints.callback, queue_size=1
-        )
-        rospy.Subscriber(
-            topics.staged_command, arm_control, self.staged.callback, queue_size=1
-        )
-        rospy.Subscriber(
-            topics.gripper_feedback,
-            JointState,
-            self.state.gripper_callback,
-            queue_size=1,
-        )
-        rospy.Subscriber(topics.relay_status, String, self.relay.callback, queue_size=1)
         try:
             self.motion_recording = MotionRecording(
                 config.recording.output_root / f".{run_id}.motion",
@@ -191,24 +150,11 @@ class A1LingBotEEBridge:
             self.motion_recording.snapshot(self.system.eef_ik.urdf, "robot.urdf")
             self.motion_recording.snapshot(self.system.path, "system.toml")
             self.motion_recording.snapshot(config.path, "deployment.toml")
-            self.motion_recording.snapshot(
-                trac_ik_binary(self.system).with_suffix(".json"), "trac_ik_build.json"
-            )
-            for topic, message_type, kind in (
-                (topics.joint_states, JointState, "measured_joints"),
-                (topics.joint_target, JointState, "joint_target"),
-                (topics.staged_command, arm_control, "staged_command"),
-                (topics.host_command, arm_control, "forwarded_command"),
-                (topics.eef_pose, PoseStamped, "measured_eef"),
-                (topics.gripper_feedback, JointState, "measured_gripper"),
-                (topics.gripper_target, gripper_position_control, "gripper_target"),
-                (topics.relay_status, String, "relay_status"),
-            ):
-                self.motion_recording.subscribe(rospy, topic, message_type, kind)
             self.commander.event_sink = self.motion_recording.record
             info(f"Motion recording armed: {self.motion_recording.directory}")
-            self.target_keepalive_timer = rospy.Timer(
-                rospy.Duration(0.05), self.executor.publish_active_target
+            self.runtime.start(
+                self.executor.publish_active_target,
+                on_snapshot=self.motion_recording.capture_snapshot,
             )
             self.cameras = PolicyCameraSession(
                 self.system,
@@ -244,6 +190,17 @@ class A1LingBotEEBridge:
                 ) from None
             raise
 
+    def _joint_positions(self) -> tuple[float, ...] | None:
+        safety = self.system.joint_safety
+        return joint_positions(
+            self.runtime.snapshot(), safety.names, max_age_s=safety.max_feedback_age_s
+        )
+
+    def _signal_stamp(self, name: str) -> float | None:
+        snapshot = self.runtime.snapshot()
+        sample = None if snapshot is None else snapshot["signals"].get(name)
+        return None if sample is None else sample["received_at_s"]
+
     def _wait_lingbot_obs(
         self,
         call_index: int,
@@ -259,7 +216,7 @@ class A1LingBotEEBridge:
         if deadline is not None:
             capture_deadline = min(capture_deadline, deadline)
         retries = 0
-        while not rospy.is_shutdown() and time.monotonic() < capture_deadline:
+        while not self.runtime.is_shutdown() and time.monotonic() < capture_deadline:
             self.motion_recording.check()
             if self.execution.execute:
                 self._check_observation_wait_health()
@@ -291,7 +248,7 @@ class A1LingBotEEBridge:
             remaining = capture_deadline - time.monotonic()
             if remaining > 0:
                 time.sleep(min(1.0 / self.execution.exec_rate, remaining))
-        reason = "interrupted" if rospy.is_shutdown() else "timed out"
+        reason = "interrupted" if self.runtime.is_shutdown() else "timed out"
         elapsed = time.monotonic() - started
         self.motion_recording.record(
             "camera_wait_failed",
@@ -302,11 +259,9 @@ class A1LingBotEEBridge:
             "no fresh synchronized pair; stopping without advancing the action chunk"
         )
 
-    def _check_observation_wait_health(self) -> tuple[np.ndarray, np.ndarray]:
+    def _check_observation_wait_health(self) -> tuple[tuple[float, ...], np.ndarray]:
         self.executor.enable_motion()
-        joints = self.joints.positions(
-            max_age_s=self.system.joint_safety.max_feedback_age_s
-        )
+        joints = self._joint_positions()
         actual = self.state.current_absolute_action()
         if joints is None or actual is None:
             raise RuntimeError("Feedback became stale while waiting for observation")
@@ -318,10 +273,8 @@ class A1LingBotEEBridge:
 
     def _wait_for_fresh_feedback(self) -> None:
         deadline = time.monotonic() + self.eef.feedback_wait_timeout_s
-        while not rospy.is_shutdown() and time.monotonic() < deadline:
-            joints = self.joints.positions(
-                max_age_s=self.system.joint_safety.max_feedback_age_s
-            )
+        while not self.runtime.is_shutdown() and time.monotonic() < deadline:
+            joints = self._joint_positions()
             if joints is not None and self.state.pose_is_fresh():
                 return
             time.sleep(0.05)
@@ -388,7 +341,7 @@ class A1LingBotEEBridge:
     def run(self) -> None:
         if self.client is None or self.cameras is None:
             raise RuntimeError("LingBot bridge is closed")
-        run_lingbot_rollout(self, is_shutdown=rospy.is_shutdown)
+        run_lingbot_rollout(self, is_shutdown=self.runtime.is_shutdown)
 
     def _recover_ik_rejection(self) -> None:
         if self.client is None:
@@ -446,7 +399,7 @@ class A1LingBotEEBridge:
         if self.client is None:
             raise RuntimeError("LingBot client is closed")
         self.motion_recording.check()
-        if rospy.is_shutdown():
+        if self.runtime.is_shutdown():
             return None
         observation = self._wait_lingbot_obs(call_index)
         self._update_live_status(call_index, phase="INFER")
@@ -563,11 +516,11 @@ class A1LingBotEEBridge:
                 "min_wait_s": config.min_wait_s,
             },
         )
-        while not rospy.is_shutdown() and time.monotonic() < deadline:
+        while not self.runtime.is_shutdown() and time.monotonic() < deadline:
             self.motion_recording.check()
             joints, actual = self._check_observation_wait_health()
-            _, joint_stamp = self.joints.cache.snapshot()
-            _, gripper_stamp = self.state.gripper_feedback.snapshot()
+            joint_stamp = self._signal_stamp("measured_joints")
+            gripper_stamp = self._signal_stamp("measured_gripper")
             now = time.monotonic()
             ready = fixed_wait and now - started >= config.min_wait_s
             if (
@@ -671,9 +624,7 @@ class A1LingBotEEBridge:
 
     def _publish_ik_subgoal_step(self, requested: np.ndarray) -> np.ndarray | None:
         config = self.execution.ik_subgoal
-        joints = self.joints.positions(
-            max_age_s=self.system.joint_safety.max_feedback_age_s
-        )
+        joints = self._joint_positions()
         if joints is None:
             raise RuntimeError("IK subgoal requires fresh named joint feedback")
         xyz, quat = self.ik_solver.forward(joints)
@@ -752,12 +703,10 @@ class A1LingBotEEBridge:
         ik = self.ik_solver
         last_feedback = None
 
-        while not rospy.is_shutdown() and time.monotonic() < deadline:
+        while not self.runtime.is_shutdown() and time.monotonic() < deadline:
             self.executor.enable_motion()
-            _, updated_at = self.joints.cache.snapshot()
-            joints = self.joints.positions(
-                max_age_s=self.system.joint_safety.max_feedback_age_s
-            )
+            updated_at = self._signal_stamp("measured_joints")
+            joints = self._joint_positions()
             if joints is None:
                 raise RuntimeError("Joint feedback became stale during IK subgoal")
             if np.any(joints < ik.lower_limits) or np.any(joints > ik.upper_limits):
@@ -899,15 +848,13 @@ class A1LingBotEEBridge:
 
     def close(self) -> None:
         self.live_status.close()
-        timer, self.target_keepalive_timer = self.target_keepalive_timer, None
         cameras, self.cameras = self.cameras, None
         client, self.client = self.client, None
         try:
             close_policy_resources(
                 policy_label="LingBot",
                 executor=self.executor,
-                ik_solver=self.ik_solver,
-                timer=timer,
+                runtime=self.runtime,
                 cameras=cameras,
                 client=client,
             )
