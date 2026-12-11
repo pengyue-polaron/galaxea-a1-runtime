@@ -4,21 +4,21 @@ from __future__ import annotations
 
 import asyncio
 import os
-from importlib.metadata import version
 from pathlib import Path
 
 from aiohttp import web
 from embodied_ops.runtime import CameraFrame
 from embodied_ops.workspace import (
     CameraDescriptor,
+    CatalogTaskLibraryProvider,
     NoAuth,
     WorkspaceCapabilities,
     WorkspaceConfig,
-    require_same_origin,
     run_workspace,
 )
 
 from galaxea_a1_runtime.apps.pi05.kitchen_preview import camera_preview
+from galaxea_a1_runtime.apps.teleop.collection_task import task_library
 from galaxea_a1_runtime.apps.teleop.workflow_portal import add_workflow_routes
 from galaxea_a1_runtime.runtime.operator_session import (
     OperatorSessionClient,
@@ -28,6 +28,7 @@ from galaxea_a1_runtime.runtime.operator_session import (
 DEFAULT_A1_SKILL_SERVER_URL = os.environ.get(
     "A1_SKILL_SERVER_URL", "http://127.0.0.1:8780"
 )
+DEFAULT_EXTRA_STATIC_DIR = Path(__file__).resolve().with_name("web_assets")
 
 
 class _A1TelemetryProvider:
@@ -56,43 +57,13 @@ class _A1CameraStreamProvider:
         return CameraFrame(role=role, jpeg_bytes=jpeg, seq=int(seq), monotonic_s=now_s)
 
 
-def serve_workspace(system, telemetry, collection, model_port: int) -> None:
+def serve_workspace(system, telemetry) -> None:
     cfg = system.observability
     repo_root = Path(__file__).resolve().parents[3]
     auth = NoAuth()
 
     def _extra_routes(app: web.Application, _active_auth) -> None:
         add_workflow_routes(app, system, repo_root=repo_root)
-
-        async def action(request: web.Request) -> web.Response:
-            require_same_origin(request, strict=True)
-            if request.content_type != "application/json":
-                raise web.HTTPUnsupportedMediaType()
-            try:
-                payload = await request.json()
-                if not isinstance(payload, dict) or set(payload) != {
-                    "action",
-                    "run_id",
-                    "revision",
-                }:
-                    raise ValueError("Expected action, run_id and revision")
-                name, run_id, revision = (
-                    payload["action"],
-                    payload["run_id"],
-                    payload["revision"],
-                )
-                if (
-                    not isinstance(name, str)
-                    or not isinstance(run_id, str)
-                    or not run_id
-                ):
-                    raise ValueError("Invalid action or run id")
-                if type(revision) is not int or revision < 0:
-                    raise ValueError("Invalid input revision")
-                await asyncio.to_thread(collection.perform, name, run_id, revision)
-            except (OperatorSessionUnavailable, RuntimeError, ValueError) as exc:
-                return web.json_response({"error": str(exc)}, status=409)
-            return web.json_response({"accepted": True})
 
         async def inference_cameras(request: web.Request) -> web.Response:
             view = request.match_info["view"]
@@ -124,7 +95,6 @@ def serve_workspace(system, telemetry, collection, model_port: int) -> None:
                 return web.json_response({"error": str(exc)}, status=400)
             return web.json_response(payload, headers={"Cache-Control": "no-store"})
 
-        app.router.add_post("/api/action", action)
         app.router.add_get("/api/inference/cameras/{view}", inference_cameras)
         app.router.add_get("/api/reference-frame", reference_frame)
 
@@ -136,7 +106,7 @@ def serve_workspace(system, telemetry, collection, model_port: int) -> None:
             control_enabled=bool(system.operator_panel.control_enabled),
             features=(
                 "collection",
-                "task_picker",
+                "collection_exports",
                 "devices",
                 "leader_joints",
                 "inference",
@@ -145,20 +115,21 @@ def serve_workspace(system, telemetry, collection, model_port: int) -> None:
                 "signals",
                 "cameras",
                 "skills",
+                "twin_3d",
             ),
             cameras=(
                 CameraDescriptor("front", "Agent View"),
                 CameraDescriptor("wrist", "Wrist View"),
             ),
-            viewer_3d="viser",
+            viewer_3d="three_glb",
+            model_asset_url="/extra/galaxea_a1.glb",
             default_tab="collection",
         ),
         bind=cfg.viser_bind,
         port=int(cfg.viser_port),
+        extra_static_dir=DEFAULT_EXTRA_STATIC_DIR,
         mjpeg_fps=float(cfg.image_rate_hz),
         skill_server_url=DEFAULT_A1_SKILL_SERVER_URL,
-        viser_url=f"http://127.0.0.1:{model_port}",
-        viser_protocol=f"viser-v{version('viser')}",
     )
 
     run_workspace(
@@ -166,6 +137,11 @@ def serve_workspace(system, telemetry, collection, model_port: int) -> None:
         auth=auth,
         telemetry=_A1TelemetryProvider(telemetry),
         cameras=_A1CameraStreamProvider(telemetry),
+        task_library=CatalogTaskLibraryProvider(
+            task_library(repo_root),
+            control_enabled=bool(system.operator_panel.control_enabled),
+        ),
+        twin=telemetry.twin,
         extra_routes=_extra_routes,
         on_startup_message=f"A1 Workspace ready at http://{cfg.viser_bind}:{cfg.viser_port}",
     )

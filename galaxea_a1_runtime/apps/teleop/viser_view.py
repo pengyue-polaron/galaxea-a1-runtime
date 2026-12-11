@@ -1,29 +1,23 @@
-"""Subscribe to Teleop display telemetry and serve the Viser workspace."""
+"""Subscribe to A1 display telemetry and serve the unified Web Workspace."""
 
 from __future__ import annotations
 
 import argparse
 from collections import deque
 from functools import partial
+import json
 from math import isfinite
+import os
 from pathlib import Path
 from threading import Lock, Thread
 from time import monotonic, time_ns
+import urllib.request
 
-from embodied_ops.foxglove import (
-    foxglove_workflow_status,
-    prepare_collection_action,
-    prepare_collection_stop,
-)
+from embodied_ops.foxglove import foxglove_workflow_status
 
-from galaxea_a1_runtime.apps.teleop.interaction import (
-    A1_COLLECTION_INTERACTION,
-    GUIDED_RECORDING_ACTION_IDS,
-    GUIDED_REVIEW_ACTION_IDS,
-)
 from galaxea_a1_runtime.apps.teleop.leader_feedback import LeaderFeedback
+from galaxea_a1_runtime.apps.teleop.twin import A1TwinManager
 from galaxea_a1_runtime.configuration.system import SystemConfig, load_system_config
-from galaxea_a1_runtime.observability import observation_asset_uris
 from galaxea_a1_runtime.runtime.operator_session import (
     OperatorSessionClient,
     OperatorSessionUnavailable,
@@ -32,65 +26,42 @@ from galaxea_a1_runtime.runtime.ros_feedback import ordered_joint_positions
 from galaxea_a1_runtime.runtime.ros2 import camera_info_topic
 
 _PLOT_SAMPLES = 300
-# Operator Session stop waits up to 12 s for the collector to exit before replying.
-_STOP_TIMEOUT_S = 15.0
 _GRIPPER_NAME = ("gripper_stroke_mm",)
-_PHASE_ACTIONS = {
-    "ready": A1_COLLECTION_INTERACTION.start_action_ids,
-    "recording": A1_COLLECTION_INTERACTION.recording_action_ids
-    + GUIDED_RECORDING_ACTION_IDS,
-    "review": GUIDED_REVIEW_ACTION_IDS,
-}
+_DEFAULT_SKILL_URL = os.environ.get("A1_SKILL_SERVER_URL", "http://127.0.0.1:8780")
 
 
-class CollectionSession:
-    def __init__(self, system: SystemConfig) -> None:
-        timeout_s = system.observability.operator_session_timeout_s
-        self.client = OperatorSessionClient(timeout_s=timeout_s)
-        self.stop_client = OperatorSessionClient(
-            timeout_s=max(timeout_s, _STOP_TIMEOUT_S)
-        )
-        self.enabled = system.operator_panel.control_enabled
+class _SkillProbe:
+    def __init__(self, url: str) -> None:
+        self._url = url.rstrip("/")
+        self._lock = Lock()
+        self._at = 0.0
+        self._cached: dict = {"online": False, "backend": None, "url": self._url}
 
-    def status(self) -> dict:
+    def snapshot(self) -> dict:
+        now = monotonic()
+        with self._lock:
+            if now - self._at < 1.5:
+                return dict(self._cached)
+        result: dict = {"online": False, "backend": None, "url": self._url}
         try:
-            snapshot = self.client.status()
-            return foxglove_workflow_status(snapshot)
-        except (OperatorSessionUnavailable, RuntimeError, ValueError):
-            return foxglove_workflow_status(
-                None, error="Collection session unavailable"
-            )
-
-    def perform(self, action: str, run_id: str, revision: int) -> None:
-        if not self.enabled:
-            raise ValueError("Collection controls are disabled")
-        snapshot = self.client.status()
-        if (
-            snapshot.get("run_id") != run_id
-            or snapshot.get("input_revision") != revision
-        ):
-            raise ValueError("The collection gate changed. Review the current session.")
-        if action == "stop":
-            self.stop_client.stop(run_id=prepare_collection_stop(snapshot))
-            return
-
-        phase = snapshot.get("input_phase")
-        if action not in _PHASE_ACTIONS.get(phase, ()):
-            raise ValueError("Action is unavailable in this collection phase")
-        request = prepare_collection_action(
-            snapshot, action_id=action, expected_phase=phase
-        )
-        self.client.input(
-            request.action_id,
-            run_id=request.run_id,
-            input_revision=request.input_revision,
-        )
+            with urllib.request.urlopen(f"{self._url}/health", timeout=0.6) as resp:
+                if resp.status == 200:
+                    payload = json.loads(resp.read().decode("utf-8"))
+                    result = {
+                        "online": bool(payload.get("ok", True)),
+                        "backend": payload.get("backend"),
+                        "url": self._url,
+                    }
+        except Exception:
+            pass
+        with self._lock:
+            self._at = now
+            self._cached = result
+            return dict(result)
 
 
 class TeleopTelemetry:
-    def __init__(
-        self, server, node, system: SystemConfig, session: CollectionSession
-    ) -> None:
+    def __init__(self, node, system: SystemConfig) -> None:
         from diagnostic_msgs.msg import DiagnosticArray
         from rcl_interfaces.msg import Log
         from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
@@ -98,7 +69,12 @@ class TeleopTelemetry:
         from tf2_msgs.msg import TFMessage
 
         self.system = system
-        self.session = session
+        self.twin = A1TwinManager(system)
+        self._skill_probe = _SkillProbe(_DEFAULT_SKILL_URL)
+        self._session_client = OperatorSessionClient(
+            timeout_s=system.observability.operator_session_timeout_s
+        )
+        self.control_enabled = bool(system.operator_panel.control_enabled)
         self.clock_start = monotonic()
         self.lock = Lock()
         self.frames = {}
@@ -125,11 +101,6 @@ class TeleopTelemetry:
             topics.gripper_feedback_state,
             topics.gripper_target_state,
             topics.gripper_command_state,
-        )
-        self.robot_frame, self.robot = _robot(server, system)
-        self.urdf_joints = tuple(
-            self.joint_names.index(name)
-            for name in self.robot.get_actuated_joint_names()
         )
 
         for camera, topic in (
@@ -182,6 +153,7 @@ class TeleopTelemetry:
         leader_positions = self.leader_feedback.sample(
             max_age_s=self.system.joint_safety.max_feedback_age_s
         )
+        skill_info = self._skill_probe.snapshot()
         observation = self.system.observability
         lifetime = 2 / observation.diagnostics_rate_hz
         with self.lock:
@@ -191,9 +163,45 @@ class TeleopTelemetry:
                 workflow = foxglove_workflow_status(
                     None, error="Collection status unavailable"
                 )
+            leader_live = leader_positions is not None
+            follower_live = measured is not None
+            status_groups = [
+                {
+                    "label": "SO Leader",
+                    "badges": [
+                        {
+                            "text": "Live feedback" if leader_live else "No feedback",
+                            "tone": "ok" if leader_live else "neutral",
+                        }
+                    ],
+                },
+                {
+                    "label": "A1 Follower",
+                    "badges": [
+                        {
+                            "text": "Live feedback" if follower_live else "No feedback",
+                            "tone": "ok" if follower_live else "neutral",
+                        }
+                    ],
+                },
+                {
+                    "label": "Skill Server",
+                    "badges": [
+                        {
+                            "text": (
+                                f"Online ({skill_info.get('backend') or 'ready'})"
+                                if skill_info["online"]
+                                else "Offline"
+                            ),
+                            "tone": "ok" if skill_info["online"] else "neutral",
+                        }
+                    ],
+                },
+            ]
             return {
+                "status_groups": status_groups,
                 "workflow": workflow,
-                "control_enabled": self.session.enabled,
+                "control_enabled": self.control_enabled,
                 "cameras": {
                     name: self._fresh_frame(name, now) is not None
                     for name in ("front", "wrist")
@@ -201,11 +209,13 @@ class TeleopTelemetry:
                 "devices": {
                     "front": self._camera_online("front", wall_ns),
                     "wrist": self._camera_online("wrist", wall_ns),
-                    "leader": leader_positions is not None,
-                    "follower": measured is not None,
+                    "leader": leader_live,
+                    "follower": follower_live,
                 },
-                "robot_live": measured is not None,
+                "robot_live": follower_live,
                 "leader_positions": leader_positions,
+                "skill_server": skill_info,
+                "twin": self.twin.evaluate(),
                 "diagnostics": self.diagnostics
                 if now - self.diagnostic_at <= lifetime
                 else [],
@@ -289,20 +299,13 @@ class TeleopTelemetry:
         return None
 
     def _sample(self) -> None:
-        import numpy as np
-
         now = monotonic()
         with self.lock:
             arms = tuple(self._signal(topic, now) for topic in self.arm_topics)
             grippers = tuple(self._signal(topic, now) for topic in self.gripper_topics)
             self.sequence += 1
             self.samples.append((self.sequence, now - self.clock_start, arms, grippers))
-        measured = arms[0]
-        self.robot_frame.visible = measured is not None
-        if measured is not None:
-            self.robot.update_cfg(
-                np.array([measured[index] for index in self.urdf_joints])
-            )
+        self.twin.update_live_joints(arms[0])
 
     def _diagnostics(self, message) -> None:
         statuses = [
@@ -349,48 +352,20 @@ class TeleopTelemetry:
                     )
 
     def _poll_workflow(self) -> None:
-        workflow = self.session.status()
+        try:
+            snapshot = self._session_client.status()
+            workflow = foxglove_workflow_status(snapshot)
+        except (OperatorSessionUnavailable, RuntimeError, ValueError):
+            workflow = foxglove_workflow_status(
+                None, error="Collection session unavailable"
+            )
         with self.lock:
             self.workflow = workflow
             self.workflow_at = monotonic()
 
 
-def _robot(server, system: SystemConfig):
-    from viser.extras import ViserUrdf
-    from yourdfpy import URDF
-
-    urdf_path = system.eef_ik.urdf.resolve()
-    allowed = set(observation_asset_uris(system))
-    share = next(parent for parent in urdf_path.parents if parent.name == "share")
-
-    def resolve_mesh(fname: str) -> str:
-        if fname not in allowed:
-            raise ValueError("URDF mesh is outside the configured asset set")
-        mesh = (share / fname.removeprefix("package://")).resolve(strict=True)
-        if not mesh.is_relative_to(share):
-            raise ValueError("URDF mesh escapes its share directory")
-        return str(mesh)
-
-    server.scene.set_up_direction("+z")
-    server.scene.add_grid("/floor", width=2, height=2, plane="xy")
-    server.initial_camera.position = (1.1, 0.9, 0.65)
-    server.initial_camera.look_at = (0, 0, 0.25)
-    frame = server.scene.add_frame("/a1", show_axes=False, visible=False)
-    robot = ViserUrdf(
-        server,
-        URDF.load(urdf_path, filename_handler=resolve_mesh),
-        root_node_name="/a1",
-    )
-    if sorted(robot.get_actuated_joint_names()) != sorted(system.joint_safety.names):
-        raise ValueError(
-            "Viser URDF actuated joints differ from the System joint names"
-        )
-    return frame, robot
-
-
 def main() -> int:
     import rclpy
-    import viser
     from rclpy.executors import ExternalShutdownException
     from rclpy.signals import SignalHandlerOptions
 
@@ -406,7 +381,6 @@ def main() -> int:
     node = rclpy.create_node(
         "a1_teleop_viser", enable_rosout=False, start_parameter_services=False
     )
-    server = None
     worker = None
 
     def spin() -> None:
@@ -416,22 +390,15 @@ def main() -> int:
             pass
 
     try:
-        server = viser.ViserServer(
-            host="127.0.0.1", port=0, label="A1 model", verbose=False
-        )
-        server.gui.configure_theme(show_logo=False, show_share_button=False)
-        session = CollectionSession(system)
-        telemetry = TeleopTelemetry(server, node, system, session)
+        telemetry = TeleopTelemetry(node, system)
         worker = Thread(target=spin, name="a1-teleop-telemetry")
         worker.start()
-        serve_workspace(system, telemetry, session, server.get_port())
+        serve_workspace(system, telemetry)
     finally:
         rclpy.shutdown()
         if worker is not None:
             worker.join()
         node.destroy_node()
-        if server is not None:
-            server.stop()
     return 0
 
 

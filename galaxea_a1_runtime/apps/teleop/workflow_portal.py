@@ -15,8 +15,6 @@ from galaxea_a1_runtime.apps.teleop.collection_task import (
     collection_tasks,
     list_collection_task_sets,
     normalize_collection_task,
-    register_collection_prompt,
-    register_collection_task,
 )
 from galaxea_a1_runtime.apps.teleop.export_queue import export_overview
 from galaxea_a1_runtime.apps.teleop.reset_config import (
@@ -106,14 +104,22 @@ def add_workflow_routes(app, system, *, repo_root: Path) -> None:
             if not isinstance(values, dict):
                 raise ValueError("Expected a workflow object.")
             match request.path:
-                case "/api/collect":
-                    await asyncio.to_thread(collect, values)
                 case "/api/start":
                     if set(values) != {"workflow", "values"}:
                         raise ValueError("Select a workflow and its values.")
-                    await asyncio.to_thread(
-                        client.start, values["workflow"], values["values"]
-                    )
+                    if (
+                        values["workflow"] == "collect"
+                        and isinstance(values["values"], dict)
+                        and (
+                            "task_id" in values["values"]
+                            or "driver_run_id" in values["values"]
+                        )
+                    ):
+                        await asyncio.to_thread(collect, values["values"])
+                    else:
+                        await asyncio.to_thread(
+                            client.start, values["workflow"], values["values"]
+                        )
                 case "/api/input":
                     if set(values) != {"action", "run_id", "input_revision"}:
                         raise ValueError(
@@ -123,40 +129,10 @@ def add_workflow_routes(app, system, *, repo_root: Path) -> None:
                 case "/api/stop":
                     if set(values) != {"run_id"}:
                         raise ValueError("Select the active workflow to stop.")
-                    await asyncio.to_thread(client.stop, **values)
+                    await asyncio.to_thread(driver_client.stop, **values)
         except (OSError, RuntimeError, ValueError) as exc:
             return web.json_response({"error": str(exc)}, status=409)
         return web.json_response({"accepted": True})
-
-    async def task_registry(request):
-        try:
-            if request.method == "POST":
-                require_origin(request)
-                if not system.operator_panel.control_enabled:
-                    raise web.HTTPForbidden(text="Workflow controls are disabled")
-                if request.content_type != "application/json":
-                    raise web.HTTPUnsupportedMediaType()
-                values = await request.json()
-                if not isinstance(values, dict):
-                    raise ValueError("Expected a prompt registration object.")
-                if set(values) == {"task_name"}:
-                    result = await asyncio.to_thread(
-                        register_collection_task, repo_root, values["task_name"]
-                    )
-                else:
-                    result = await asyncio.to_thread(
-                        register_collection_prompt, repo_root, values
-                    )
-            else:
-                sets = await asyncio.to_thread(list_collection_task_sets, repo_root)
-                result = {"task_sets": sets, "tasks": collection_tasks(sets)}
-        except (FileExistsError, FileNotFoundError, RuntimeError, ValueError) as exc:
-            return web.json_response({"error": str(exc)}, status=409)
-        except OSError:
-            return web.json_response(
-                {"error": "The collection task registry is unavailable."}, status=503
-            )
-        return web.json_response(result, headers={"Cache-Control": "no-store"})
 
     def read_leader_reset() -> dict[str, float] | None:
         config = load_teleop_config(repo_root / TELEOP_CONFIG, repo_root=repo_root)
@@ -191,10 +167,8 @@ def add_workflow_routes(app, system, *, repo_root: Path) -> None:
     app.router.add_get("/api/collection/exports", exports)
     for path in ("/api/catalog", "/api/devices", "/api/status"):
         app.router.add_get(path, read)
-    for path in ("/api/collect", "/api/start", "/api/input", "/api/stop"):
+    for path in ("/api/start", "/api/input", "/api/stop"):
         app.router.add_post(path, write)
-    app.router.add_get("/api/collection/tasks", task_registry)
-    app.router.add_post("/api/collection/tasks", task_registry)
 
 
 def _start_collection(
