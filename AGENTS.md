@@ -55,7 +55,7 @@ Default Hugging Face joint releases to per-frame relative targets on `main`, wit
   disabled features carry no inactive tuning values. Update affected loaders, consumers, and docs with contract changes;
   do not shadow configuration with CLI/environment defaults or hidden clamps.
 - Ownership flows `scripts -> apps -> runtime/hardware/policies -> config/schema/safety`.
-  Entrypoints are thin; state lives in `galaxea_a1_runtime/apps/`. Shared operations
+  Entrypoints are thin; state lives in `src/galaxea_a1_runtime/apps/`. Shared operations
   belong in the PyPI `embodied-ops` package; A1 adapters and hardware stay here.
   Do not patch `third_party/lerobot` for A1 behavior.
 - Keep shared runtime modules Python 3.11-parseable and load heavy optional

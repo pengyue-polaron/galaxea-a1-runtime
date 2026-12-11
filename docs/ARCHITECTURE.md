@@ -23,7 +23,7 @@ galaxea_a1_runtime.apps
 - `scripts/runtime/` owns the C++17 driver, planner, relay, and process
   lifecycle.
 - `scripts/apps/` contains thin operator entrypoints.
-- `galaxea_a1_runtime/apps/` implements Teleop, LingBot, and OpenPI
+- `src/galaxea_a1_runtime/apps/` implements Teleop, LingBot, and OpenPI
   orchestration. Shared EEF-policy state and transforms live directly under
   `apps/`; model-specific packages remain adapters.
 - `models/` owns A1 model descriptors, contract parsing, registry values, and
@@ -270,7 +270,7 @@ Its minimal adapter owns only catalog values and workflow launch contracts;
 camera health and repository-maintenance providers are independent optional
 capabilities. Progress is display-only, retained by stable id as latest state,
 and excluded from durable logs. The generic core has no A1 hardware, model, or tracked-config imports. The A1 adapter under
-`galaxea_a1_runtime/apps/operator_panel/` deliberately enables only camera
+`src/galaxea_a1_runtime/apps/operator_panel/` deliberately enables only camera
 health and validated runtime workflows. Repository configuration and Prompt
 maintenance use the unified A1 CLI instead of Web mutation endpoints.
 

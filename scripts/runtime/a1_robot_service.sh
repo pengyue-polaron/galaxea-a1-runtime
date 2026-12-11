@@ -17,7 +17,7 @@ if [[ "${1:-help}" != "stop" && "${1:-help}" != "logs" ]]; then
     config_args+=("${SYSTEM_CONFIG_PATH}")
   fi
   a1_load_shell_config env \
-    PYTHONPATH="${ROOT}:${PYTHONPATH:-}" "${PYTHON_BIN}" \
+    PYTHONPATH="${ROOT}/src:${PYTHONPATH:-}" "${PYTHON_BIN}" \
     -m galaxea_a1_runtime.configuration.system "${config_args[@]}"
 fi
 
@@ -34,7 +34,7 @@ start_service() {
     a1_fail "A1 Robot service endpoint is already occupied: ${A1_ROBOT_SERVICE_ENDPOINT}"
     return 2
   fi
-  local python_path="${ROOT}:${PYTHONPATH:-}"
+  local python_path="${ROOT}/src:${PYTHONPATH:-}"
   PYTHONPATH="${python_path}" "${PYTHON_BIN}" - "${SYSTEM_CONFIG_PATH}" <<'PY' || return
 from pathlib import Path
 import sys

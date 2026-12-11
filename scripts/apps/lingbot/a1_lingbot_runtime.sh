@@ -124,12 +124,12 @@ if [[ -n "${CONFIG_PATH}" ]]; then
   config_args+=("${CONFIG_PATH}")
 fi
 a1_load_shell_config env \
-  PYTHONPATH="${ROOT}:${PYTHONPATH:-}" "${PYTHON_BIN}" -m galaxea_a1_runtime.apps.lingbot.config \
+  PYTHONPATH="${ROOT}/src:${PYTHONPATH:-}" "${PYTHON_BIN}" -m galaxea_a1_runtime.apps.lingbot.config \
     "${config_args[@]}"
 export A1_SYSTEM_CONFIG_PATH="${SYSTEM_CONFIG_PATH}"
 if [[ -n "${TASK_SELECTOR}" ]]; then
   SELECTED_TASK_ID="$(
-    PYTHONPATH="${ROOT}:${PYTHONPATH:-}" "${PYTHON_BIN}" \
+    PYTHONPATH="${ROOT}/src:${PYTHONPATH:-}" "${PYTHON_BIN}" \
       -m embodied_ops.task_selection \
       --catalog "${TASK_CATALOG_PATH}" \
       --task-id "${TASK_SELECTOR}"
@@ -137,7 +137,7 @@ if [[ -n "${TASK_SELECTOR}" ]]; then
 fi
 if [[ "${SCENE_NOTE_PROVIDED}" == "true" ]]; then
   SCENE_NOTE="$(
-    PYTHONPATH="${ROOT}:${PYTHONPATH:-}" "${PYTHON_BIN}" \
+    PYTHONPATH="${ROOT}/src:${PYTHONPATH:-}" "${PYTHON_BIN}" \
       -m galaxea_a1_runtime.apps.lingbot.operator_input \
       --value "${SCENE_NOTE_INPUT}"
   )"
@@ -158,7 +158,7 @@ RUN_STATUS=""
 RUN_EVALUATION_DECISION=""
 
 check_lingbot_server() {
-  if ! PYTHONPATH="${ROOT}:${PYTHONPATH:-}" "${PYTHON_BIN}" \
+  if ! PYTHONPATH="${ROOT}/src:${PYTHONPATH:-}" "${PYTHON_BIN}" \
     "${PROBE_SCRIPT}" --repo-root "${ROOT}" --config "${CONFIG_PATH}" \
     --model "${MODEL_ID}"; then
     a1_fail "LingBot server contract check failed on ${LINGBOT_HOST}:${LINGBOT_PORT}."
@@ -186,7 +186,7 @@ check_bridge_environment() {
     a1_fail "tee is required for per-run foreground logging."
     return 2
   fi
-  if ! PYTHONPATH="${ROOT}:${PYTHONPATH:-}" \
+  if ! PYTHONPATH="${ROOT}/src:${PYTHONPATH:-}" \
     "${PYTHON_BIN}" "${BRIDGE_SCRIPT}" --help >/dev/null; then
     a1_fail "LingBot bridge Python environment is incomplete. Run: just setup"
     return 2
@@ -296,27 +296,27 @@ start_model_server() {
 }
 
 setup_inference() {
-  PYTHONPATH="${ROOT}:${PYTHONPATH:-}" "${PYTHON_BIN}" \
+  PYTHONPATH="${ROOT}/src:${PYTHONPATH:-}" "${PYTHON_BIN}" \
     "${SETUP_SCRIPT}" --repo-root "${ROOT}" --config "${CONFIG_PATH}" \
     --model "${MODEL_ID}" "$@"
 }
 
 verify_inference() {
-  PYTHONPATH="${ROOT}:${PYTHONPATH:-}" "${PYTHON_BIN}" \
+  PYTHONPATH="${ROOT}/src:${PYTHONPATH:-}" "${PYTHON_BIN}" \
     "${VERIFY_SCRIPT}" --repo-root "${ROOT}" --config "${CONFIG_PATH}" \
     --model "${MODEL_ID}"
 }
 
 smoke_inference() {
   start_model_server
-  PYTHONPATH="${ROOT}:${PYTHONPATH:-}" "${PYTHON_BIN}" \
+  PYTHONPATH="${ROOT}/src:${PYTHONPATH:-}" "${PYTHON_BIN}" \
     "${SMOKE_SCRIPT}" --repo-root "${ROOT}" --config "${CONFIG_PATH}" \
     --model "${MODEL_ID}"
 }
 
 attention_audit() {
   start_model_server
-  PYTHONPATH="${ROOT}:${PYTHONPATH:-}" "${PYTHON_BIN}" \
+  PYTHONPATH="${ROOT}/src:${PYTHONPATH:-}" "${PYTHON_BIN}" \
     "${ATTENTION_SCRIPT}" --repo-root "${ROOT}" --config "${CONFIG_PATH}" \
     --model "${MODEL_ID}"
 }
@@ -336,7 +336,7 @@ select_task() {
   fi
   local selected
   if ! selected="$(
-    PYTHONPATH="${ROOT}:${PYTHONPATH:-}" "${PYTHON_BIN}" \
+    PYTHONPATH="${ROOT}/src:${PYTHONPATH:-}" "${PYTHON_BIN}" \
       -m embodied_ops.task_selection \
       --catalog "${TASK_CATALOG_PATH}"
   )"; then
@@ -353,7 +353,7 @@ read_scene_note() {
   fi
   local note
   if ! note="$(
-    PYTHONPATH="${ROOT}:${PYTHONPATH:-}" "${PYTHON_BIN}" \
+    PYTHONPATH="${ROOT}/src:${PYTHONPATH:-}" "${PYTHON_BIN}" \
       -m galaxea_a1_runtime.apps.lingbot.operator_input
   )"; then
     a1_fail "Scene note cancelled; no model or motion runtime was started; the camera monitor remains available."
@@ -377,7 +377,7 @@ run_bridge_foreground() {
   a1_success "LingBot runtime started in the current terminal."
   a1_info "AgentView dashboard: http://${WEB_PREVIEW_BIND}:${WEB_PREVIEW_PORT}"
   local rc=0
-  PYTHONPATH="${ROOT}:${PYTHONPATH:-}" \
+  PYTHONPATH="${ROOT}/src:${PYTHONPATH:-}" \
     "${bridge_command[@]}" || rc=$?
   echo "BRIDGE_EXIT=${rc}"
   return "${rc}"
@@ -438,7 +438,7 @@ prepare_run_artifacts() {
     )
   fi
   a1_load_shell_config env \
-    PYTHONPATH="${ROOT}:${PYTHONPATH:-}" "${PYTHON_BIN}" \
+    PYTHONPATH="${ROOT}/src:${PYTHONPATH:-}" "${PYTHON_BIN}" \
     -m galaxea_a1_runtime.apps.lingbot.run_artifacts prepare \
     --repo-root "${ROOT}" \
     --config "${CONFIG_PATH}" \
@@ -453,7 +453,7 @@ finalize_run_artifacts() {
   local exit_code="$1"
   local final_dir
   if ! final_dir="$(
-    PYTHONPATH="${ROOT}:${PYTHONPATH:-}" "${PYTHON_BIN}" \
+    PYTHONPATH="${ROOT}/src:${PYTHONPATH:-}" "${PYTHON_BIN}" \
       -m galaxea_a1_runtime.apps.lingbot.run_artifacts finalize \
       --output-root "${RECORDING_OUTPUT_ROOT}" \
       --run-id "${RUN_ID}" \
@@ -468,7 +468,7 @@ finalize_run_artifacts() {
 
 load_run_result() {
   a1_load_shell_config env \
-    PYTHONPATH="${ROOT}:${PYTHONPATH:-}" "${PYTHON_BIN}" \
+    PYTHONPATH="${ROOT}/src:${PYTHONPATH:-}" "${PYTHON_BIN}" \
     -m galaxea_a1_runtime.apps.lingbot.run_artifacts inspect \
     --output-root "${RECORDING_OUTPUT_ROOT}" \
     --run-id "${RUN_ID}" \
@@ -477,7 +477,7 @@ load_run_result() {
 
 record_evaluation_decision() {
   local decision="$1"
-  PYTHONPATH="${ROOT}:${PYTHONPATH:-}" "${PYTHON_BIN}" \
+  PYTHONPATH="${ROOT}/src:${PYTHONPATH:-}" "${PYTHON_BIN}" \
     -m galaxea_a1_runtime.apps.lingbot.run_artifacts decide \
     --output-root "${RECORDING_OUTPUT_ROOT}" \
     --run-id "${RUN_ID}" \
@@ -557,7 +557,7 @@ run_pipeline() {
 load_batch_config() {
   local batch_config="$1"
   a1_load_shell_config env \
-    PYTHONPATH="${ROOT}:${PYTHONPATH:-}" "${PYTHON_BIN}" \
+    PYTHONPATH="${ROOT}/src:${PYTHONPATH:-}" "${PYTHON_BIN}" \
     -m galaxea_a1_runtime.apps.lingbot.batch_config \
     --repo-root "${ROOT}" --model "${MODEL_ID}" --shell "${batch_config}"
   if [[ "${BATCH_DEPLOYMENT_CONFIG}" != "${CONFIG_PATH}" ]]; then
@@ -569,7 +569,7 @@ load_batch_config() {
 load_batch_progress() {
   local batch_config="$1"
   a1_load_shell_config env \
-    PYTHONPATH="${ROOT}:${PYTHONPATH:-}" "${PYTHON_BIN}" \
+    PYTHONPATH="${ROOT}/src:${PYTHONPATH:-}" "${PYTHON_BIN}" \
     -m galaxea_a1_runtime.apps.lingbot.batch_progress \
     --repo-root "${ROOT}" \
     --model "${MODEL_ID}" \

@@ -1,13 +1,13 @@
 <h1 align="center">Galaxea A1 Runtime</h1>
 
 <p align="center">
-  Optimized control, teleoperation, LeRobot data collection, and policy deployment for the Galaxea A1 arm.
+  Native zero-ROS real-time control, teleoperation, LeRobot data collection, and policy deployment for the Galaxea A1 arm.
 </p>
 
 <p align="center">
   <img alt="A1 OptControl" src="https://img.shields.io/badge/Control-A1_OptControl-0F766E">
   <a href="https://huggingface.co/docs/lerobot/v0.6.0/en/integrate_hardware"><img alt="LeRobot 0.6" src="https://img.shields.io/badge/LeRobot-0.6-2C5E8A"></a>
-  <img alt="Ubuntu 22.04" src="https://img.shields.io/badge/Ubuntu-22.04-E95420?logo=ubuntu&amp;logoColor=white">
+  <img alt="Zero ROS · C++17" src="https://img.shields.io/badge/Stack-Zero_ROS_%C2%B7_C%2B%2B17-2E7D6B">
   <a href="https://arxiv.org/abs/2607.08283"><img alt="arXiv 2607.08283" src="https://img.shields.io/badge/arXiv-2607.08283-B31B1B?logo=arxiv&amp;logoColor=white"></a>
 </p>
 
@@ -15,25 +15,30 @@
   <img src="assets/images/a1-teleoperation-setup.png" width="88%" alt="Galaxea A1 follower and modified SO-101 leader">
 </p>
 
-The Galaxea A1 stack runs on an Ubuntu 22.04 host. The C++17 `a1-runtime` controls `/dev/a1` at 500 Hz over the reverse-engineered MIT serial protocol. A separate host service owns both RealSense cameras and feeds the host Viser Workspace, collection, and policy inference. `FastLmIkSolver` solves Cartesian endpoints in process.
+## Overview
 
-- **A1 OptControl** controls the arm through a fail-closed relay. Apps use `A1Client` on `a1-control.sock` and read observations through `a1-telemetry.sock`.
-- **Teleoperation and LeRobot recording** pair the A1 with a modified SO-101 leader. `just collect` records raw episodes and exports canonical LeRobotDataset v3.0.
-- **Unified Skills & MCP** expose guarded A1 manipulation through the shared `embodied-ops` HTTP and MCP stdio contracts with `just skill-server` and `just skill-mcp`.
-- **Policy and grasp deployment**: Run LingBot, OpenPI pi0.5, and continuous GraspGenX pick-and-place through unified streaming and timed-chunk interfaces.
-- **Live observability**: Monitor cameras, 3D joint feedback, skills, diagnostics, and logs in the unified Web Workspace (`:8767`).
+`galaxea-a1-runtime` is the native host runtime for the six-degree-of-freedom Galaxea A1 arm, built on [`embodied-ops`](https://github.com/pengyue-polaron/embodied-ops). It removes the vendor ROS and Docker stack completely in favor of a standalone C++17 `a1-runtime` communicating directly over the MIT USB-CDC serial protocol, paired with an in-process `FastLmIkSolver` and a clean `src/galaxea_a1_runtime/` Python package. Operational workflows, including the Web Workspace, camera previews, background LeRobot export, and guarded HTTP and MCP skills, come directly from `embodied-ops`.
 
----
+## Hardware Setup
 
-## A1 OptControl
+The reference workstation pairs a Galaxea A1 follower arm with a modified SO-101 leader arm for teleoperation, an Intel RealSense D405 mounted on the wrist, and a stationary AgentView RealSense camera framing the tabletop workspace. A dedicated host camera service owns both cameras and fans out frames to the Web Workspace, raw episode recorder, and policy servers without device contention.
 
-**A1 OptControl** uses calibrated dynamics and online disturbance rejection. The table and figures show historical hardware measurements against the official controller.
+<p align="center">
+  <img src="assets/images/a1-d405-wrist-camera.png" width="520" alt="Intel RealSense D405 wrist camera mounted on the Galaxea A1">
+</p>
 
-- **Faster and tighter tracking**: A 500 Hz control loop reduces overshoot and corner lag.
-- **Online payload compensation**: Full inverse dynamics, calibrated friction, and a bounded disturbance observer cancel gravity droop and unmodeled load sag during lifts.
-- **Continuous motion and far-reach IK**: G2 corner blending, time-optimal path timing, and position-priority IK let multi-waypoint tasks flow without pauses or workspace stalls.
-- **Smooth tracking without vibration**: High-damping contact gains remove wrist whine, a passive stream tracker suppresses noisy policy micro-deltas, and timed action chunks splice cleanly.
-- **Fast GraspGenX planning**: In-process analytical IK and cached arm collision geometry support candidate screening and waypoint planning.
+Printed hardware files: [D405 wrist-camera holder](assets/cad/d405_wrist_camera_holder/README.md) · [Modified SO-101 leader parts](assets/cad/so100_leader/README.md)
+
+## Core Capabilities
+
+- **Native Real-Time Control**: `A1 OptControl` runs inside `a1-runtime` behind a fail-closed relay. Applications command motion over private Unix sockets via `A1Client` and observe state over `a1-telemetry.sock`.
+- **Teleoperation and Background Collection**: Pair the A1 follower with the SO-101 leader for smooth human demonstrations. Raw episodes stream directly to disk and export into canonical LeRobotDataset v3.0 in the background through `embodied_ops.export_queue`.
+- **Policy Inference and Continuous GraspGenX**: Deploy LingBot, OpenPI pi0.5, TFP, and continuous zero-stop GraspGenX pick-and-place pipelines through unified timed-chunk and streaming interfaces.
+- **Unified Web Workspace and Guarded Skills**: Monitor cameras, 3D joint telemetry, inference framing overlays, diagnostics, and logs in the shared `embodied-ops` Web Workspace, and expose guarded A1 manipulation to AI agents through `just skill-server` and `just skill-mcp`.
+
+## Optimizations Over the Official Stack
+
+The official Galaxea controller suffers from corner overshoot, wrist vibration, workspace stalls at extended reach, and static sag under unmodeled payloads. **A1 OptControl** replaces the vendor loop with a high-frequency native C++17 controller combining full URDF inverse dynamics, calibrated joint friction, a bounded online disturbance observer, G2 corner blending, and position-priority analytical IK.
 
 | Benchmark | Official Controller | A1 OptControl |
 | --- | --- | --- |
@@ -46,21 +51,21 @@ The Galaxea A1 stack runs on an Ubuntu 22.04 host. The C++17 `a1-runtime` contro
 ### Fast Motion, Far Reach, and Vibration Rejection
 
 <p align="center">
-  <img src="docs/assets/a1_control/ab_side_by_side.webp" width="84%" alt="Zoomed side-by-side comparison of Official Controller shaking and drifting vs A1 OptControl gliding smoothly">
+  <img src="docs/assets/a1_control/ab_side_by_side.webp" width="84%" alt="Side-by-side comparison of official controller shaking and drifting vs A1 OptControl gliding smoothly">
 </p>
 
 <p align="center">
-  <img src="docs/assets/a1_control/fig1_vendor_vs_smooth_ab.png" width="100%" alt="Official Controller vs A1 OptControl across fast box, far reach, fine path tracking, and command smoothness">
+  <img src="docs/assets/a1_control/fig1_vendor_vs_smooth_ab.png" width="100%" alt="Official controller vs A1 OptControl across fast box, far reach, fine path tracking, and command smoothness">
 </p>
 
 ### Repeatability and Unmodeled Payload Adaptation
 
 <p align="center">
-  <img src="docs/assets/a1_control/water_bottle_payload.webp" width="84%" alt="Zoomed heavy water bottle lift test showing Official Controller constant sag vs A1 OptControl online adaptation">
+  <img src="docs/assets/a1_control/water_bottle_payload.webp" width="84%" alt="Heavy water bottle lift test showing official controller constant sag vs A1 OptControl online adaptation">
 </p>
 
 <p align="center">
-  <img src="docs/assets/a1_control/fig2_repeatability_and_payload.png" width="100%" alt="20-cycle sweep repeatability and heavy water bottle 3x lift payload sag comparison">
+  <img src="docs/assets/a1_control/fig2_repeatability_and_payload.png" width="100%" alt="20-cycle sweep repeatability and heavy water bottle lift payload sag comparison">
 </p>
 
 ### Continuous GraspGenX Pick, Lift, and Place
@@ -69,30 +74,56 @@ The Galaxea A1 stack runs on an Ubuntu 22.04 host. The C++17 `a1-runtime` contro
   <img src="docs/assets/a1_control/graspgenx_fluid_pick.webp" width="60%" alt="Continuous zero-stop GraspGenX multi-object pick, lift, and place with A1 OptControl">
 </p>
 
-See [A1 OptControl](docs/CONTROL_AND_KINEMATICS.md) for the controller architecture, single-source parameter export, and full benchmark details.
+See [`docs/CONTROL_AND_KINEMATICS.md`](docs/CONTROL_AND_KINEMATICS.md) for controller design, parameter export, and full experimental plots.
 
----
+## Research, Dependencies, and Quick Start
 
-## Quick Start
+### Research
 
-Install `g++`, `libeigen3-dev`, `just`, and `uv` on Ubuntu 22.04. `just setup` provisions Python 3.12 and the main environment. On CPU-only dev machines, use `UV_TORCH_BACKEND=cpu just setup`.
+The real-robot manipulation experiments in [TFP: Temporally Conditioned Memory-Fusion Policies for Visuomotor Learning](https://arxiv.org/abs/2607.08283) were developed and evaluated on this Galaxea A1 platform.
+
+Yushen Liang, Yue Peng, Baosheng Jin, et al. · SemRob 2026 @ RSS 2026
+
+### Dependencies
+
+| Package | Source | Responsibility |
+| --- | --- | --- |
+| [`embodied-ops[lerobot-dataset,web]`](https://github.com/pengyue-polaron/embodied-ops) `>=0.15.0` | PyPI | Unified Web Workspace, camera preview transport, guarded HTTP and MCP skills, inference leases, background export worker, and LeRobot v3/v2.1 mechanics |
+| [`lerobot-robot-galaxea-a1`](https://github.com/pengyue-polaron/lerobot-robot-galaxea-a1) | Git submodule `external/` | Auto-discovered LeRobot `Robot` client talking over `galaxea-a1-runtime-protocol` |
+| [`lerobot-teleoperator-galaxea-a1-so-leader`](https://github.com/pengyue-polaron/lerobot-teleoperator-galaxea-a1-so-leader) | Git submodule `external/` | Auto-discovered LeRobot `Teleoperator` for the modified SO-101 leader |
+| `A1_SDK` and `lerobot` | Vendored `third_party/` | A1 URDF and meshes, and unpatched LeRobot 0.6 baseline |
+
+### Install and Launch
+
+Install `g++`, `libeigen3-dev`, `just`, and `uv` on Linux. On CPU-only development machines, prefix setup with `UV_TORCH_BACKEND=cpu`.
 
 ```bash
 git submodule update --init --recursive
-just setup                         # Or `UV_TORCH_BACKEND=cpu just setup` on headless/CPU hosts
+just setup
 just check
 just build-runtime
 ```
 
-Start the runtime and inspect its status.
+Start the native runtime, persistent cameras, and unified Web Workspace:
 
 ```bash
 scripts/runtime/a1_runtime.sh start
-scripts/runtime/a1_runtime.sh status
+just cameras start
+just web-setup
 ```
 
-After the workspace and acceptance checks in the [Runbook](docs/RUNBOOK.md),
-use the Python motion client to arm, move, and disarm.
+Collect demonstrations, launch guarded skills, or command motion directly from Python:
+
+```bash
+# Collect episodes with Web Workspace controls or terminal controls
+just collect <experiment> "<exact prompt>"
+just collect-cli <experiment> "<exact prompt>"
+
+# Guarded HTTP skill server and MCP stdio bridge
+just skill-server dryrun
+just skill-mcp --skill-url http://127.0.0.1:8780
+just skill-server real
+```
 
 ```python
 from galaxea_a1_runtime.kinematics import A1MotionClient
@@ -101,97 +132,15 @@ with A1MotionClient() as arm:
     arm.goto_xyz(0.45, 0.0, 0.32, profile="normal")
 ```
 
-The motion and benchmark commands are documented in [A1 OptControl](docs/CONTROL_AND_KINEMATICS.md).
-
-### Unified Skills & MCP
-
-The `embodied-ops` HTTP/MCP skill surface accepts six-joint A1 payloads in dry-run and live modes.
-
-```bash
-# Hardware-free dry-run skill server (:8780) using URDF + FastLmIkSolver
-just skill-server dryrun
-
-# MCP stdio bridge forwarding to the HTTP server (or `--backend dryrun` in-process)
-just skill-mcp --skill-url http://127.0.0.1:8780
-
-# Live hardware (connects to running UDS robot service + read-only :8088 camera preview)
-just skill-server real
-# Optional overrides: `just skill-server real --port 8780 --camera-preview-url http://127.0.0.1:8088`
-```
-
-The shared skill contracts and robot-specific adapters are described in [Unified Runtime Architecture](docs/DEROS_ARCHITECTURE.md).
-
----
-
-## Unified Web Workspace & Collection
-
-Enable the unified Web Workspace (`embodied-ops[web]`) with `just web-setup` and open `http://<runtime-host>:8767` on the trusted LAN.
-
-```bash
-just collect <experiment> "<exact prompt>"
-```
-
-Use **Start collection** in the Web Workspace (`:8767`) or `just collect-cli <experiment> "<exact prompt>"` for terminal keys. Collection writes raw episodes from the host camera and telemetry sockets and exports canonical LeRobotDataset v3.0 in the background via `embodied_ops.export_queue`. Run `just cameras start` to start the persistent camera service and read-only preview on `:8088`.
-
----
-
-## Supported Baseline & Dependencies
-
-| Component | Baseline |
-| --- | --- |
-| Motion controller | C++17 `a1-runtime` with A1 OptControl and a direct serial driver |
-| Host runtime | Ubuntu 22.04, Python 3.12, `uv`, and `embodied-ops[lerobot-dataset,web]>=0.14.4` with separate model environments |
-| Robot framework | Vendored LeRobot 0.6 (`third_party/lerobot`) with LeRobotDataset v3.0 canonical recording |
-| Hardware interfaces | `/dev/a1`, private control and telemetry sockets, and the host Camera Bridge |
-
-| Package | Source | Responsibility |
-| --- | --- | --- |
-| [embodied-ops](https://github.com/pengyue-polaron/embodied-ops) (`>=0.14.4`) | PyPI | Shared runtime snapshots, `ThreadedCameraPreviewServer` / `HttpCameraReader`, guarded HTTP/MCP skills, inference leases, unified Web Workspace (`WorkflowProvider`) & operator panel, `IdleExportWorker`, `AtomicLeRobotEpisode`, and LeRobot v3/v2.1 mechanics |
-| [lerobot-robot-galaxea-a1](https://github.com/pengyue-polaron/lerobot-robot-galaxea-a1) | Git submodule (`external/`) | Auto-discovered LeRobot `Robot` client talking over `galaxea-a1-runtime-protocol` |
-| [lerobot-teleoperator-galaxea-a1-so-leader](https://github.com/pengyue-polaron/lerobot-teleoperator-galaxea-a1-so-leader) | Git submodule (`external/`) | Auto-discovered LeRobot `Teleoperator` for the modified SO-101 leader |
-| `A1_SDK` & `lerobot` | Vendored (`third_party/`) | A1 URDF and meshes, and the unpatched LeRobot 0.6.0 baseline |
-
----
-
-## Hardware
-
-The reference workstation pairs a Galaxea A1 follower with a modified SO-101 leader, an Intel RealSense D405 wrist camera, and an AgentView camera.
-
-<p align="center">
-  <img src="assets/images/a1-d405-wrist-camera.png" width="520" alt="Intel RealSense D405 wrist camera mounted on the Galaxea A1">
-</p>
-
-- [D405 wrist-camera holder](assets/cad/d405_wrist_camera_holder/README.md)
-- [Modified SO-101 leader parts](assets/cad/so100_leader/README.md)
-
----
-
-## Repository Map & Documentation
+### Repository Map
 
 | Path | Purpose |
 | --- | --- |
-| `scripts/runtime/cpp/` | C++17 A1 driver, relay, dynamics, trajectories, and Cartesian planner |
-| `galaxea_a1_runtime/kinematics/` | Shared control parameters, URDF dynamics, motion utilities, and `A1MotionClient` |
-| `galaxea_a1_runtime/hardware/` | Hardware drivers and sub-millisecond `FastLmIkSolver` |
-| `galaxea_a1_runtime/apps/` | Teleop, GraspGenX, LingBot, pi0.5, camera, reset, and operator panel apps |
-| `scripts/` | Thin runtime, build, benchmark, and application entrypoints |
-| `configs/` | Tracked system, camera, grasp, pose, and deployment contracts |
-| `external/`, `third_party/` | Pinned SDK and LeRobot submodules and vendor snapshots |
-
-| Document | Covers |
-| --- | --- |
-| [Unified Runtime Architecture](docs/DEROS_ARCHITECTURE.md) | Host services, shared Skills/MCP contracts, and OpenArm parity |
-| [A1 OptControl](docs/CONTROL_AND_KINEMATICS.md) | Controller architecture, dynamics, VLA streaming, and hardware A/B benchmarks |
-| [Runbook](docs/RUNBOOK.md) | Setup, operation, expected results, and recovery |
-| [Safety](docs/SAFETY.md) | Control paths, fail-closed relay invariants, and debug constraints |
-| [Architecture](docs/ARCHITECTURE.md) | Layers, ownership, data contracts, and artifact layout |
-| [GraspGenX](docs/GRASPGENX.md) | Multi-object grasp perception, fast IK planning, and execution |
-| [Model registry](models/README.md) | Model artifacts and inference backends |
-
----
-
-## Research
-
-The real-robot experiments in [TFP: Temporally Conditioned Memory-Fusion Policies for Visuomotor Learning](https://arxiv.org/abs/2607.08283) used this Galaxea A1 platform.
-
-Yushen Liang, Yue Peng, Baosheng Jin, et al. · SemRob 2026 @ RSS 2026
+| `scripts/runtime/cpp/` | Native C++17 A1 driver, relay, dynamics, trajectories, and Cartesian planner |
+| `src/galaxea_a1_runtime/kinematics/` | Control parameters, URDF dynamics, motion utilities, and `A1MotionClient` |
+| `src/galaxea_a1_runtime/hardware/` | Direct serial and camera bridges plus `FastLmIkSolver` |
+| `src/galaxea_a1_runtime/apps/` | Teleop, Web Workspace, GraspGenX, LingBot, pi0.5, reset, and operator panel apps |
+| `configs/` | Tracked system, camera, grasp, pose, and model deployment contracts |
+| [`docs/CONTROL_AND_KINEMATICS.md`](docs/CONTROL_AND_KINEMATICS.md) | A1 OptControl architecture and hardware benchmarks |
+| [`docs/RUNBOOK.md`](docs/RUNBOOK.md) | Bring-up, verification, and recovery procedures |
+| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Layer boundaries, ownership, and artifact layout |

@@ -28,8 +28,8 @@ udev:
 check:
     {{vpy}} -m galaxea_a1_runtime.cli doctor --repo-root "{{repo}}"
     find {{repo}}/scripts -type f -name '*.sh' -print0 | xargs -0 -r -n1 bash -n
-    {{vpy}} -m ruff check {{repo}}/galaxea_a1_runtime {{repo}}/scripts
-    {{vpy}} -m ruff format --check {{repo}}/galaxea_a1_runtime {{repo}}/scripts
+    {{vpy}} -m ruff check {{repo}}/src {{repo}}/scripts
+    {{vpy}} -m ruff format --check {{repo}}/src {{repo}}/scripts
 
 # List tracked operator configurations.
 configs:
@@ -202,7 +202,7 @@ kitchen mode="validate" *args:
 
 # Check the registered G1 Milk weights or predict actions offline.
 g1-milk mode="validate" *args:
-    cd "{{repo}}" && "$HOME/paper-artifacts/TFP-Nav/.venv-5090/bin/python" -m galaxea_a1_runtime.apps.pi05.g1_milk {{mode}} {{args}}
+    cd "{{repo}}" && PYTHONPATH="{{repo}}/src:${PYTHONPATH:-}" "$HOME/paper-artifacts/TFP-Nav/.venv-5090/bin/python" -m galaxea_a1_runtime.apps.pi05.g1_milk {{mode}} {{args}}
 
 offline-eval run_id="":
     scripts/apps/eef_policy_offline_eval.sh {{run_id}}

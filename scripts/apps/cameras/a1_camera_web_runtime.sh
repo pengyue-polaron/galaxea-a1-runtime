@@ -35,12 +35,12 @@ load_camera_config() {
     config_args+=("${CONFIG_PATH}")
   fi
   a1_load_shell_config env \
-    PYTHONPATH="${ROOT}:${PYTHONPATH:-}" "${PYTHON_BIN}" \
+    PYTHONPATH="${ROOT}/src:${PYTHONPATH:-}" "${PYTHON_BIN}" \
     -m galaxea_a1_runtime.configuration.system "${config_args[@]}"
 }
 
 probe_collection_pair() {
-  PYTHONPATH="${ROOT}:${PYTHONPATH:-}" "${PYTHON_BIN}" -m "${SERVICE_MODULE}" \
+  PYTHONPATH="${ROOT}/src:${PYTHONPATH:-}" "${PYTHON_BIN}" -m "${SERVICE_MODULE}" \
     --config "${SYSTEM_CONFIG_PATH}" --check-collection-ready
 }
 
@@ -90,7 +90,7 @@ ensure_viewer() {
 
   a1_process_start \
     "${PROCESS_NAME}" "${ROOT}" "${LOG_FILE}" \
-    env PYTHONUNBUFFERED=1 "PYTHONPATH=${ROOT}:${PYTHONPATH:-}" \
+    env PYTHONUNBUFFERED=1 "PYTHONPATH=${ROOT}/src:${PYTHONPATH:-}" \
     "${PYTHON_BIN}" -m "${SERVICE_MODULE}" --config "${SYSTEM_CONFIG_PATH}" 9>&-
   local config_state_tmp="${CONFIG_STATE_FILE}.tmp.$$"
   printf '%s\n' "${SYSTEM_CONFIG_PATH}" >"${config_state_tmp}"

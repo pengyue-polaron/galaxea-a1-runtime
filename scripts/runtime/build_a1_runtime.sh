@@ -24,7 +24,7 @@ build="$(mktemp -d "$out/.build.XXXXXX")"
 trap 'rm -r -- "$build"' EXIT
 
 cd "$root"
-"$python_bin" -B - "$root" "$urdf" "$build/a1_runtime_config.hpp" "$system_config" "$build/a1_runtime_inputs" <<'PY'
+PYTHONPATH="${root}/src:${PYTHONPATH:-}" "$python_bin" -B - "$root" "$urdf" "$build/a1_runtime_config.hpp" "$system_config" "$build/a1_runtime_inputs" <<'PY'
 import json
 import sys
 import xml.etree.ElementTree as ET

@@ -17,7 +17,7 @@ load_observability_config() {
   if [[ -n "${SYSTEM_CONFIG_PATH}" ]]; then
     args+=("${SYSTEM_CONFIG_PATH}")
   fi
-  a1_load_shell_config env PYTHONPATH="${ROOT}:${PYTHONPATH:-}" "${PYTHON_BIN}" \
+  a1_load_shell_config env PYTHONPATH="${ROOT}/src:${PYTHONPATH:-}" "${PYTHON_BIN}" \
     -m galaxea_a1_runtime.configuration.system "${args[@]}"
 }
 

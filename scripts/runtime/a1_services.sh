@@ -18,14 +18,14 @@ a1_runtime_current() {
   local input
   for input in "${SYSTEM_CONFIG_PATH}" "${A1_URDF}" \
     "${ROOT}/scripts/runtime/build_a1_runtime.sh" "${ROOT}/scripts/runtime/cpp/"*.{cpp,hpp} \
-    "${ROOT}/galaxea_a1_runtime/configuration/"*.py "${ROOT}/galaxea_a1_runtime/kinematics/"*.py \
-    "${ROOT}/galaxea_a1_runtime/constants.py"; do
+    "${ROOT}/src/galaxea_a1_runtime/configuration/"*.py "${ROOT}/src/galaxea_a1_runtime/kinematics/"*.py \
+    "${ROOT}/src/galaxea_a1_runtime/constants.py"; do
     [[ -f "${input}" && ! "${input}" -nt "${binary}" ]] || return 1
   done
 }
 
 a1_runtime_status_fields() {
-  PYTHONPATH="${ROOT}:${PYTHONPATH:-}" "${PYTHON_BIN:-${ROOT}/.venv/bin/python}" -c '
+  PYTHONPATH="${ROOT}/src:${PYTHONPATH:-}" "${PYTHON_BIN:-${ROOT}/.venv/bin/python}" -c '
 from galaxea_a1_runtime.runtime.a1_client import A1Client, A1ClientError
 try:
     status = A1Client().status()
@@ -173,7 +173,7 @@ a1_workspace_is_ready() {
 }
 
 a1_telemetry_socket_ready() {
-  PYTHONPATH="${ROOT}:${PYTHONPATH:-}" \
+  PYTHONPATH="${ROOT}/src:${PYTHONPATH:-}" \
     "${PYTHON_BIN:-${ROOT}/.venv/bin/python}" -c '
 from galaxea_a1_runtime.runtime.telemetry_ipc import TelemetryIpcClient
 raise SystemExit(TelemetryIpcClient().poll() is None)
@@ -206,7 +206,7 @@ _a1_start_viser() {
   fi
   a1_process_start "${A1_WORKSPACE_PROCESS}" "${ROOT}" "${A1_WORKSPACE_LOG}" \
     env A1_PROCESS_STATE_ROOT="${A1_PROCESS_STATE_ROOT}" \
-    "${ROOT}/.venv/bin/python" -m galaxea_a1_runtime.apps.teleop.viser_view \
+    "${ROOT}/.venv/bin/python" -m galaxea_a1_runtime.apps.teleop.telemetry \
     --config "${SYSTEM_CONFIG_PATH}" 9>&- || return
 
   local deadline=$((SECONDS + ${OBSERVABILITY_STARTUP_TIMEOUT_S%.*}))

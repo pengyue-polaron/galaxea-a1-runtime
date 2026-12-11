@@ -6,14 +6,14 @@ The C++17 `a1-runtime` runs **A1 OptControl** and owns `/dev/a1`. Its 500 Hz loo
 
 | Component | Path | Responsibility |
 | --- | --- | --- |
-| Parameter source | `galaxea_a1_runtime/kinematics/control_params.py` | Single source of truth for URDF inertials, MIT gains, friction terms, and motion profiles |
+| Parameter source | `src/galaxea_a1_runtime/kinematics/control_params.py` | Single source of truth for URDF inertials, MIT gains, friction terms, and motion profiles |
 | Kinematics & dynamics | `scripts/runtime/cpp/a1_model.hpp` | Forward kinematics, geometric Jacobian, and recursive Newton-Euler inverse dynamics |
 | Trajectory generator | `scripts/runtime/cpp/a1_trajectories.hpp` | 7-segment S-curves, TOPP path timing, and C2 quintic VLA chunk blending |
 | Cartesian planner | `scripts/runtime/cpp/a1_planner.hpp` | G2 corner blending, far-reach position-priority IK, capsule self-collision, and table clearance |
 | Controller and relay | `scripts/runtime/cpp/a1_runtime.cpp` | 500 Hz MIT control, disturbance observer, stream tracking, and fail-closed lease and safety gates |
 | Serial transport | `scripts/runtime/cpp/a1_serial_transport.hpp` | Serial frame decoding, feedback merge, and control writes |
-| Python motion client | `galaxea_a1_runtime/kinematics/client.py` | Safe context-managed arming, waypoint flight, streaming, and timed joint chunk execution |
-| Cartesian endpoint IK | `galaxea_a1_runtime/hardware/fast_ik.py` | In-process Levenberg-Marquardt IK with independent URDF FK acceptance checks |
+| Python motion client | `src/galaxea_a1_runtime/kinematics/client.py` | Safe context-managed arming, waypoint flight, streaming, and timed joint chunk execution |
+| Cartesian endpoint IK | `src/galaxea_a1_runtime/hardware/fast_ik.py` | In-process Levenberg-Marquardt IK with independent URDF FK acceptance checks |
 
 ## Control behavior
 

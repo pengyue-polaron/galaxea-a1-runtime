@@ -2,7 +2,7 @@
 
 This offline workflow runs geometric grasp inference on a saved RGB-D scene.
 
-The app lives in `galaxea_a1_runtime/apps/graspgenx/`. The model runs in
+The app lives in `src/galaxea_a1_runtime/apps/graspgenx/`. The model runs in
 `external/graspgenx/.venv`; the main runtime environment is unchanged. Setup
 receipts, dependency locks and logs are under `outputs/graspgenx/setup/`.
 
@@ -72,7 +72,7 @@ The example uses the upstream Galaxea reference gripper. Its equivalence to
 the physical A1 fingers and TCP is **unverified**.
 
 ```bash
-PYTHONPATH="$PWD:$PWD/external/graspgenx" \
+PYTHONPATH="$PWD/src:$PWD/external/graspgenx" \
 external/graspgenx/.venv/bin/python \
   -m galaxea_a1_runtime.apps.graspgenx.preview \
   --scene outputs/graspgenx/hamburger_scene_reviewed \
@@ -106,7 +106,7 @@ background/highlight/gripper toggles, point size, candidate selection, and the
 original RGB/segmentation images. The data is a snapshot, not a live stream.
 
 ```bash
-PYTHONPATH="$PWD:$PWD/external/graspgenx" \
+PYTHONPATH="$PWD/src:$PWD/external/graspgenx" \
 external/graspgenx/.venv/bin/python \
   -m galaxea_a1_runtime.apps.graspgenx.view \
   --result outputs/graspgenx/hamburger_preview_20261105_205120 \
@@ -339,7 +339,7 @@ per-view distance statistics. The last pose is held out. It loads snapshots
 only and has no command publishers or motion controls.
 
 ```bash
-PYTHONPATH="$PWD" \
+PYTHONPATH="$PWD/src" \
 external/graspgenx/.venv/bin/python \
   -m galaxea_a1_runtime.apps.graspgenx.registration_view \
   --system configs/system/a1.toml \

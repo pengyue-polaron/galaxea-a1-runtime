@@ -12,8 +12,9 @@ from pathlib import Path
 import numpy as np
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
-if str(ROOT_DIR) not in sys.path:
-    sys.path.insert(0, str(ROOT_DIR))
+SRC_DIR = ROOT_DIR / "src"
+if str(SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(SRC_DIR))
 
 from galaxea_a1_runtime.configuration.system import SYSTEM_CONFIG
 from galaxea_a1_runtime.console import ArgumentParser, info, step, warning

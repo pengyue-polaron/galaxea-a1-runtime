@@ -55,7 +55,7 @@ if [[ -n "${CONFIG_PATH}" ]]; then
   config_args+=("${CONFIG_PATH}")
 fi
 a1_load_shell_config env \
-  PYTHONPATH="${ROOT}:${PYTHONPATH:-}" "${PYTHON_BIN}" -m galaxea_a1_runtime.teleop.config \
+  PYTHONPATH="${ROOT}/src:${PYTHONPATH:-}" "${PYTHON_BIN}" -m galaxea_a1_runtime.teleop.config \
     "${config_args[@]}"
 export A1_SYSTEM_CONFIG_PATH="${SYSTEM_CONFIG_PATH}"
 
@@ -143,7 +143,7 @@ start_bridge() {
   : > "${log_file}"
   setsid env \
     PYTHONUNBUFFERED=1 \
-    PYTHONPATH="${ROOT}:${PYTHONPATH:-}" \
+    PYTHONPATH="${ROOT}/src:${PYTHONPATH:-}" \
     "${PYTHON_BIN}" "${ROOT}/scripts/apps/teleop/so100_joint_bridge.py" \
       --config "${CONFIG_PATH}" \
       >> "${log_file}" 2>&1 < /dev/null &
@@ -208,7 +208,7 @@ collect() {
   if [[ "${GUIDED_COLLECTION}" == true ]]; then
     preflight_args+=(--guided)
   fi
-  if ! PYTHONPATH="${ROOT}:${PYTHONPATH:-}" "${PYTHON_BIN}" \
+  if ! PYTHONPATH="${ROOT}/src:${PYTHONPATH:-}" "${PYTHON_BIN}" \
     -m galaxea_a1_runtime.apps.teleop.dataset_doctor \
     "${preflight_args[@]}" >/dev/null; then
     exit 2
@@ -237,13 +237,13 @@ collect() {
   if [[ "${GUIDED_COLLECTION}" == true ]]; then
     collector_args+=(--guided)
   fi
-  PYTHONPATH="${ROOT}:${PYTHONPATH:-}" \
+  PYTHONPATH="${ROOT}/src:${PYTHONPATH:-}" \
     "${PYTHON_BIN}" "${ROOT}/scripts/apps/teleop/teleop_collect.py" \
       "${collector_args[@]}"
 }
 
 run_reset_app() {
-  PYTHONPATH="${ROOT}:${PYTHONPATH:-}" \
+  PYTHONPATH="${ROOT}/src:${PYTHONPATH:-}" \
     "${PYTHON_BIN}" "${ROOT}/scripts/apps/teleop/a1_so100_reset.py" \
     --config "${CONFIG_PATH}" "$@"
 }

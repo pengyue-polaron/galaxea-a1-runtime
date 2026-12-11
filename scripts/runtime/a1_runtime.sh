@@ -16,13 +16,13 @@ load_system() {
   if [[ -n "${SYSTEM_CONFIG_PATH}" ]]; then
     args+=("${SYSTEM_CONFIG_PATH}")
   fi
-  a1_load_shell_config env PYTHONPATH="${ROOT}:${PYTHONPATH:-}" "${PYTHON_BIN}" \
+  a1_load_shell_config env PYTHONPATH="${ROOT}/src:${PYTHONPATH:-}" "${PYTHON_BIN}" \
     -m galaxea_a1_runtime.configuration.system "${args[@]}"
   export A1_SYSTEM_CONFIG_PATH="${SYSTEM_CONFIG_PATH}"
 }
 
 doctor() {
-  PYTHONPATH="${ROOT}:${PYTHONPATH:-}" "${PYTHON_BIN}" \
+  PYTHONPATH="${ROOT}/src:${PYTHONPATH:-}" "${PYTHON_BIN}" \
     "${ROOT}/scripts/runtime/a1_runtime_doctor.py" --system-config "${SYSTEM_CONFIG_PATH}" "$@"
 }
 

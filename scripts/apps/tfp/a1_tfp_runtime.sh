@@ -26,13 +26,13 @@ if [[ -n "${CONFIG_PATH}" ]]; then
   config_args+=("${CONFIG_PATH}")
 fi
 a1_load_shell_config env \
-  PYTHONPATH="${ROOT}:${PYTHONPATH:-}" "${PYTHON_BIN}" \
+  PYTHONPATH="${ROOT}/src:${PYTHONPATH:-}" "${PYTHON_BIN}" \
   -m galaxea_a1_runtime.apps.tfp.config "${config_args[@]}"
 export A1_SYSTEM_CONFIG_PATH="${SYSTEM_CONFIG_PATH}"
 
 run_root_module() {
   local module="$1"
-  PYTHONPATH="${ROOT}:${PYTHONPATH:-}" "${PYTHON_BIN}" \
+  PYTHONPATH="${ROOT}/src:${PYTHONPATH:-}" "${PYTHON_BIN}" \
     -m "${module}" --repo-root "${ROOT}" --config "${CONFIG_PATH}"
 }
 

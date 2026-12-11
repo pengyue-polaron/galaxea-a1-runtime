@@ -8,7 +8,7 @@ upstream = "https://github.com/userguide-galaxea/A1_SDK.git"
 upstream_branch = "galaxea/main"
 upstream_rev_observed = "a61290fb6b44914f81320dae32590ab381c04457"
 status = "tracked snapshot with one runtime launch override"
-patch_policy = "Do not add new app behavior here; put A1 runtime/app code under galaxea_a1_runtime/ or scripts/apps/."
+patch_policy = "Do not add new app behavior here; put A1 runtime/app code under src/galaxea_a1_runtime/ or scripts/apps/."
 local_overrides = [
   "install/share/mobiman/launch/simpleExample/jointTrackerdemo.launch",
 ]
@@ -22,4 +22,4 @@ upstream_rev = "30da8e687a6dfc617fcd94afc367ac7071c376ce"
 version = "0.6.0"
 pin_source = "pyproject.toml [tool.uv.sources].lerobot.path + this upstream_rev"
 status = "clean source snapshot"
-patch_policy = "No local patches; use first-party adapters under galaxea_a1_runtime/ or scripts/apps/."
+patch_policy = "No local patches; use first-party adapters under src/galaxea_a1_runtime/ or scripts/apps/."

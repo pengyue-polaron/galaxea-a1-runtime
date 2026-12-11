@@ -18,19 +18,19 @@ trap cleanup EXIT
 
 a1_step "Starting hardware-free sequential LingBot Teacher Forcing"
 "${LINGBOT_RUNTIME}" server
-PYTHONPATH="${ROOT}:${PYTHONPATH:-}" "${PYTHON}" \
+PYTHONPATH="${ROOT}/src:${PYTHONPATH:-}" "${PYTHON}" \
   -m galaxea_a1_runtime.apps.eef_policy_teacher_forcing lingbot \
   --repo-root "${ROOT}" --config "${CONFIG}" --run-id "${RUN_ID}"
 "${LINGBOT_RUNTIME}" server-stop
 
 a1_step "Starting hardware-free sequential Pi0.5 Teacher Forcing"
 "${PI05_RUNTIME}" server
-PYTHONPATH="${ROOT}:${PYTHONPATH:-}" "${PYTHON}" \
+PYTHONPATH="${ROOT}/src:${PYTHONPATH:-}" "${PYTHON}" \
   -m galaxea_a1_runtime.apps.eef_policy_teacher_forcing pi05 \
   --repo-root "${ROOT}" --config "${CONFIG}" --run-id "${RUN_ID}"
 "${PI05_RUNTIME}" server-stop
 
-PYTHONPATH="${ROOT}:${PYTHONPATH:-}" "${PYTHON}" \
+PYTHONPATH="${ROOT}/src:${PYTHONPATH:-}" "${PYTHON}" \
   -m galaxea_a1_runtime.apps.eef_policy_teacher_forcing summarize \
   --repo-root "${ROOT}" --config "${CONFIG}" --run-id "${RUN_ID}"
 

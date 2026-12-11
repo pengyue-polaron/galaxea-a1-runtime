@@ -35,21 +35,21 @@ if [[ -n "${CONFIG_PATH}" ]]; then
   config_args+=("${CONFIG_PATH}")
 fi
 a1_load_shell_config env \
-  PYTHONPATH="${ROOT}:${PYTHONPATH:-}" "${PYTHON_BIN}" \
+  PYTHONPATH="${ROOT}/src:${PYTHONPATH:-}" "${PYTHON_BIN}" \
   -m galaxea_a1_runtime.apps.pi05.config "${config_args[@]}"
 
 verify_inference() {
-  PYTHONPATH="${ROOT}:${PYTHONPATH:-}" "${PYTHON_BIN}" \
+  PYTHONPATH="${ROOT}/src:${PYTHONPATH:-}" "${PYTHON_BIN}" \
     "${VERIFY_SCRIPT}" --repo-root "${ROOT}" --config "${CONFIG_PATH}"
 }
 
 setup_inference() {
-  PYTHONPATH="${ROOT}:${PYTHONPATH:-}" "${PYTHON_BIN}" \
+  PYTHONPATH="${ROOT}/src:${PYTHONPATH:-}" "${PYTHON_BIN}" \
     "${SETUP_SCRIPT}" --repo-root "${ROOT}" --config "${CONFIG_PATH}"
 }
 
 probe_server() {
-  PYTHONPATH="${ROOT}:${PYTHONPATH:-}" "${PYTHON_BIN}" \
+  PYTHONPATH="${ROOT}/src:${PYTHONPATH:-}" "${PYTHON_BIN}" \
     "${PROBE_SCRIPT}" --repo-root "${ROOT}" --config "${CONFIG_PATH}"
 }
 
@@ -91,7 +91,7 @@ start_server() {
 
 smoke_inference() {
   start_server
-  PYTHONPATH="${ROOT}:${PYTHONPATH:-}" "${PYTHON_BIN}" \
+  PYTHONPATH="${ROOT}/src:${PYTHONPATH:-}" "${PYTHON_BIN}" \
     "${SMOKE_SCRIPT}" --repo-root "${ROOT}" --config "${CONFIG_PATH}"
 }
 
@@ -105,7 +105,7 @@ select_task() {
   fi
   local selected
   if ! selected="$(
-    PYTHONPATH="${ROOT}:${PYTHONPATH:-}" "${PYTHON_BIN}" \
+    PYTHONPATH="${ROOT}/src:${PYTHONPATH:-}" "${PYTHON_BIN}" \
       -m embodied_ops.task_selection \
       --catalog "${TASK_CATALOG_PATH}"
   )"; then
@@ -136,7 +136,7 @@ start_bridge() {
   local guarded_command_q
   printf -v guarded_command_q "%q " "${guarded_command[@]}"
   if ! a1_tmux_start "${SESSION}" "${ROOT}" \
-    "bash -lc 'export PYTHONPATH=\"${ROOT}:\${PYTHONPATH:-}\"; ${guarded_command_q}; exec bash'"; then
+    "bash -lc 'export PYTHONPATH=\"${ROOT}/src:\${PYTHONPATH:-}\"; ${guarded_command_q}; exec bash'"; then
     return 2
   fi
   if ! a1_tmux_verify_startup \

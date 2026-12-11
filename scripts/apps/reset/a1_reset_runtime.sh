@@ -78,7 +78,7 @@ trap 'exit 143' TERM
 a1_step "Starting A1 runtime"
 runtime_start_ms=$(date +%s%3N)
 export A1_SYSTEM_CONFIG_PATH="${SYSTEM_CONFIG_PATH}"
-a1_load_shell_config env PYTHONPATH="${ROOT}:${PYTHONPATH:-}" "${PYTHON_BIN}" \
+a1_load_shell_config env PYTHONPATH="${ROOT}/src:${PYTHONPATH:-}" "${PYTHON_BIN}" \
   -m galaxea_a1_runtime.configuration.system --repo-root "${ROOT}" --shell "${SYSTEM_CONFIG_PATH}"
 if "${ROBOT_SERVICE}" status >/dev/null; then
   a1_fail "The A1 Robot service is already owned by another workflow."
