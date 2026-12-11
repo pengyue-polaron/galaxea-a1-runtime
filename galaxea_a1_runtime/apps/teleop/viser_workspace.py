@@ -20,7 +20,10 @@ from embodied_ops.workspace import (
 from galaxea_a1_runtime.apps.pi05.kitchen_preview import camera_preview
 from galaxea_a1_runtime.apps.teleop.collection_task import task_library
 from galaxea_a1_runtime.apps.teleop.export_queue import export_overview
-from galaxea_a1_runtime.apps.teleop.workflow_portal import add_workflow_routes
+from galaxea_a1_runtime.apps.teleop.workflow_portal import (
+    A1WorkflowProvider,
+    read_leader_reset,
+)
 from galaxea_a1_runtime.configuration.paths import TELEOP_CONFIG
 from galaxea_a1_runtime.teleop.config import load_teleop_config
 from galaxea_a1_runtime.runtime.operator_session import (
@@ -35,14 +38,18 @@ DEFAULT_EXTRA_STATIC_DIR = Path(__file__).resolve().with_name("web_assets")
 
 
 class _A1TelemetryProvider:
-    def __init__(self, telemetry) -> None:
+    def __init__(self, telemetry, workflow_provider: A1WorkflowProvider) -> None:
         self._telemetry = telemetry
+        self._workflow = workflow_provider
 
     def state(self) -> dict:
         return self._telemetry.status()
 
     def signals(self, after: int) -> dict:
         return self._telemetry.signal_samples(after)
+
+    def devices(self) -> dict:
+        return self._workflow.devices()
 
 
 class _A1CameraStreamProvider:
@@ -64,9 +71,19 @@ def serve_workspace(system, telemetry) -> None:
     cfg = system.observability
     repo_root = Path(__file__).resolve().parents[3]
     auth = NoAuth()
+    workflow_provider = A1WorkflowProvider(system, repo_root=repo_root)
 
     def _extra_routes(app: web.Application, _active_auth) -> None:
-        add_workflow_routes(app, system, repo_root=repo_root)
+        async def leader_reset(_request: web.Request) -> web.Response:
+            try:
+                positions = await asyncio.to_thread(read_leader_reset, repo_root)
+            except (OSError, RuntimeError, ValueError):
+                return web.json_response(
+                    {"error": "Leader reset positions are unavailable."}, status=503
+                )
+            return web.json_response(
+                {"positions": positions}, headers={"Cache-Control": "no-store"}
+            )
 
         async def inference_cameras(request: web.Request) -> web.Response:
             view = request.match_info["view"]
@@ -98,6 +115,7 @@ def serve_workspace(system, telemetry) -> None:
                 return web.json_response({"error": str(exc)}, status=400)
             return web.json_response(payload, headers={"Cache-Control": "no-store"})
 
+        app.router.add_get("/api/leader/reset", leader_reset)
         app.router.add_get("/api/inference/cameras/{view}", inference_cameras)
         app.router.add_get("/api/reference-frame", reference_frame)
 
@@ -142,7 +160,8 @@ def serve_workspace(system, telemetry) -> None:
     run_workspace(
         workspace_cfg,
         auth=auth,
-        telemetry=_A1TelemetryProvider(telemetry),
+        workflow=workflow_provider,
+        telemetry=_A1TelemetryProvider(telemetry, workflow_provider),
         cameras=_A1CameraStreamProvider(telemetry),
         task_library=CatalogTaskLibraryProvider(
             task_library(repo_root),

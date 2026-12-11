@@ -7,7 +7,11 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
-from embodied_ops.artifacts import OutputDirectoryTransaction, atomic_write_text
+from embodied_ops.artifacts import atomic_write_text
+from embodied_ops.datasets import (
+    AtomicLeRobotEpisode,
+    validate_no_transaction_leftovers as validate_no_staging_outputs,
+)
 
 from galaxea_a1_runtime.constants import LEROBOT_DATASET_FORMAT
 from galaxea_a1_runtime.lerobot.dataset import (
@@ -19,7 +23,6 @@ from galaxea_a1_runtime.lerobot.dataset import (
     validate_dataset_repo_id,
 )
 from galaxea_a1_runtime.lerobot.dataset_package import (
-    copy_dataset_tree,
     non_negative_json_int,
     read_json,
 )
@@ -83,24 +86,6 @@ def dataset_repo_id(prefix: str, experiment: str) -> str:
     repo_id = f"{prefix}-{experiment}"
     validate_dataset_repo_id(repo_id, label="collection dataset repo_id")
     return repo_id
-
-
-def validate_no_staging_outputs(target_root: Path) -> None:
-    """Block collection beside an interrupted direct-dataset transaction."""
-
-    leftovers = sorted(
-        path.name
-        for pattern in (
-            f".{target_root.name}.staging-*",
-            f".{target_root.name}.backup-*",
-        )
-        for path in target_root.parent.glob(pattern)
-    )
-    if leftovers:
-        raise ValueError(
-            "direct dataset has an unfinished transaction; inspect and remove or "
-            f"quarantine it before collecting: {leftovers}"
-        )
 
 
 def inspect_direct_dataset(
@@ -239,80 +224,36 @@ class DirectLeRobotEpisode:
         self.identity = identity
         self.task = normalize_dataset_task(task)
         self.provenance = dict(provenance)
-        self._transaction: OutputDirectoryTransaction | None = None
-        self._dataset: Any | None = None
-        self._finalized = False
-        self._committed = False
         self._timing = None
-        self._episode_index = 0
-
-    def __enter__(self) -> DirectLeRobotEpisode:
-        state = validate_direct_dataset_provenance(self.identity, self.provenance)
-        self._episode_index = state.total_episodes
-        exists = state.total_episodes > 0
-        transaction = OutputDirectoryTransaction(
-            self.identity.target_root,
-            overwrite=exists,
-            precreate_staging=False,
-        )
-        transaction.__enter__()
-        self._transaction = transaction
-        assert transaction.path is not None
-        try:
-            if exists:
-                # LeRobot resume starts fresh data/video files. Keep older
-                # payloads immutable and make that scalable contract explicit.
-                copy_dataset_tree(
-                    self.identity.target_root,
-                    transaction.path,
-                    skip_roots=(),
-                    hardlink_roots=("data", "videos", "images"),
-                    require_hardlinks=True,
-                )
-                self._dataset = resume_lerobot_dataset(
-                    repo_id=self.identity.repo_id, root=transaction.path
-                )
-            else:
-                self._dataset = create_lerobot_dataset(
-                    config=DatasetConfig(
-                        repo_id=self.identity.repo_id,
-                        root=transaction.path,
-                        fps=self.identity.fps,
-                    ),
-                    contract=self.identity.contract,
-                )
-        except BaseException as error:
-            transaction.__exit__(type(error), error, error.__traceback__)
-            self._transaction = None
-            raise
-        return self
-
-    def add_frame(self, frame: dict[str, Any]) -> None:
-        if self._dataset is None:
-            raise RuntimeError("direct episode transaction has not started")
-        self._dataset.add_frame(frame)
-
-    def attach_timing(self, rows: list[dict], source: dict) -> None:
-        """Attach physical source clocks inside the same publication transaction."""
-        if self._dataset is None or self._committed or self._timing is not None:
-            raise RuntimeError("timing attachment is not allowed in this state")
-        self._timing = (rows, source)
-
-    def commit(self) -> Path:
-        if self._dataset is None or self._transaction is None:
-            raise RuntimeError("direct episode transaction has not started")
-        if self._committed:
-            raise RuntimeError("direct episode transaction was already committed")
         # The collector already owns camera-reader threads. Avoid LeRobot's
         # fork-based parallel encoder here: forking a multi-threaded live process
         # can deadlock and provides little value for an operator-confirmed save.
-        self._dataset.save_episode(parallel_encoding=False)
-        self._finalize()
-        assert self._transaction.path is not None
-        info = read_json(
-            self._transaction.path / "meta/info.json", label="staged LeRobot info"
+        self._tx = AtomicLeRobotEpisode(
+            target_root=self.identity.target_root,
+            prepare_existing=lambda: validate_direct_dataset_provenance(
+                self.identity, self.provenance
+            ).total_episodes,
+            create_backend=lambda staging: create_lerobot_dataset(
+                config=DatasetConfig(
+                    repo_id=self.identity.repo_id,
+                    root=staging,
+                    fps=self.identity.fps,
+                ),
+                contract=self.identity.contract,
+            ),
+            resume_backend=lambda staging: resume_lerobot_dataset(
+                repo_id=self.identity.repo_id, root=staging
+            ),
+            on_before_commit=self._write_metadata,
+            validate_staged=lambda staging: inspect_direct_dataset(
+                replace(self.identity, target_root=staging),
+                expected_task=self.task,
+            ),
+            parallel_encoding=False,
         )
-        tasks = read_lerobot_v3_tasks(self._transaction.path, info=info)
+
+    def _write_metadata(self, staging: Path, info: dict[str, Any]) -> None:
+        tasks = read_lerobot_v3_tasks(staging, info=info)
         payload = {
             **self.provenance,
             "schema_version": DIRECT_DATASET_SCHEMA_VERSION,
@@ -323,7 +264,7 @@ class DirectLeRobotEpisode:
             "total_frames": non_negative_json_int(info, "total_frames"),
         }
         atomic_write_text(
-            self._transaction.path / PROVENANCE_PATH,
+            staging / PROVENANCE_PATH,
             json.dumps(payload, indent=2, sort_keys=True) + "\n",
         )
         if self._timing is not None:
@@ -331,46 +272,33 @@ class DirectLeRobotEpisode:
 
             rows, source = self._timing
             write_timing(
-                self._transaction.path,
-                episode=self._episode_index,
+                staging,
+                episode=self._tx.episode_index,
                 rows=rows,
                 source=source,
             )
-        inspect_direct_dataset(
-            replace(self.identity, target_root=self._transaction.path),
-            expected_task=self.task,
-        )
-        try:
-            result = self._transaction.commit()
-        finally:
-            # Publication precedes displaced-backup cleanup. Preserve that state
-            # even when cleanup raises PublishedOutputCleanupError.
-            self._committed = self._transaction.committed
-        return result
+
+    def __enter__(self) -> DirectLeRobotEpisode:
+        self._tx.__enter__()
+        return self
+
+    def add_frame(self, frame: dict[str, Any]) -> None:
+        self._tx.add_frame(frame)
+
+    def attach_timing(self, rows: list[dict], source: dict) -> None:
+        """Attach physical source clocks inside the same publication transaction."""
+        if not self._tx.active or self._timing is not None:
+            raise RuntimeError("timing attachment is not allowed in this state")
+        self._timing = (rows, source)
+
+    def commit(self) -> Path:
+        return self._tx.commit()
 
     def discard(self) -> None:
-        if self._dataset is None:
-            return
-        self._dataset.clear_episode_buffer()
-
-    def _finalize(self) -> None:
-        if self._dataset is not None and not self._finalized:
-            self._dataset.finalize()
-            self._finalized = True
+        self._tx.discard()
 
     def __exit__(self, exc_type, exc, traceback) -> None:
-        cleanup_error: BaseException | None = None
-        try:
-            if not self._committed:
-                self.discard()
-                self._finalize()
-        except BaseException as error:
-            cleanup_error = error
-        finally:
-            if self._transaction is not None:
-                self._transaction.__exit__(exc_type, exc, traceback)
-        if exc_type is None and cleanup_error is not None:
-            raise cleanup_error
+        self._tx.__exit__(exc_type, exc, traceback)
 
 
 def _validate_features(actual: Any, *, contract: DatasetContract) -> None:

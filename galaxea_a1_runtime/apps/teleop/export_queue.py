@@ -2,29 +2,23 @@
 
 from __future__ import annotations
 
-import argparse
-import json
-import os
 from pathlib import Path
 import sys
 
 from embodied_ops.export_queue import (
-    MANIFEST_NAME,
     CollectionExportBusy,
     IdleExportWorker as SharedIdleExportWorker,
     enqueue_saved_recording as _enqueue_saved_recording,
     export_overview as _export_overview,
-    export_result_path,
     pending_exports as _pending_exports,
-    recordings_root as _recordings_root,
-    write_queue_file,
+    run_export_cli,
+    run_export_job,
 )
 
 from galaxea_a1_runtime.console import info, warning
 from galaxea_a1_runtime.teleop.config import default_config_path, load_teleop_config
 
 _POLL_S = 3.0
-_EXPORT_NICE = 5
 
 
 def _data_root(config) -> Path:
@@ -79,59 +73,45 @@ def run_job(config, bag: Path) -> None:
         export_bag,
     )
 
-    data_root = _data_root(config)
-    root = _recordings_root(data_root).resolve()
-    bag = bag.resolve(strict=True)
-    if bag.parent.parent != root or bag not in pending_exports(config):
-        return
-    target = export_result_path(data_root, bag.name)
-    manifest = json.loads((bag / MANIFEST_NAME).read_text(encoding="utf-8"))
-    try:
-        result = export_bag(bag, config=config, automatic=True)
-    except (CollectionExportBusy, DatasetExportBusy):
-        return
-    except RequiresCameraReview as exc:
-        report = {
-            "state": "needs_review",
-            "camera_timing": exc.camera_timing,
-            "detail": str(exc),
-        }
-    except Exception as exc:
-        report = {"state": "failed", "detail": str(exc)}
-    else:
-        report = {
+    def _export(recording: Path, _manifest: dict) -> dict:
+        result = export_bag(recording, config=config, automatic=True)
+        return {
             "state": "exported" if result.stored_frames else "stationary",
             "stored_frames": result.stored_frames,
             "camera_timing": result.camera_timing,
             "dataset": str(result.root) if result.stored_frames else None,
         }
-    write_queue_file(
-        target,
-        {"bag_id": manifest["bag_id"], "experiment": manifest["experiment"], **report},
+
+    run_export_job(
+        data_root=_data_root(config),
+        recording=bag,
+        exporter=_export,
+        busy_exceptions=(CollectionExportBusy, DatasetExportBusy),
+        error_handlers=(
+            (
+                RequiresCameraReview,
+                lambda exc: {
+                    "state": "needs_review",
+                    "camera_timing": exc.camera_timing,
+                    "detail": str(exc),
+                },
+            ),
+        ),
+        on_complete=lambda rec, record: info(
+            f"Dataset export {rec.name}: {record['state']}"
+        ),
     )
-    info(f"Dataset export {bag.name}: {report['state']}")
 
 
 def main() -> int:
     repo = Path(__file__).resolve().parents[3]
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config", type=Path, default=default_config_path(repo))
-    mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--job", type=Path, help=argparse.SUPPRESS)
-    mode.add_argument("--enqueue", type=Path, help="queue a previously saved recording")
-    args = parser.parse_args()
-    config = load_teleop_config(args.config, repo_root=repo)
-    if args.enqueue:
-        enqueue_saved_recording(config, args.enqueue)
-        return 0
-    os.nice(_EXPORT_NICE)
-    try:
-        jobs = [args.job] if args.job else pending_exports(config)
-        for bag in jobs:
-            run_job(config, bag)
-    except KeyboardInterrupt:
-        return 130
-    return 0
+    return run_export_cli(
+        description=__doc__,
+        load_config=lambda path: load_teleop_config(path, repo_root=repo),
+        data_root_for=_data_root,
+        run_job_fn=run_job,
+        default_config=default_config_path(repo),
+    )
 
 
 if __name__ == "__main__":

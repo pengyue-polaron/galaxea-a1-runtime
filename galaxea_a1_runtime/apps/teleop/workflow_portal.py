@@ -1,15 +1,14 @@
-"""Run workspace actions through the sole local workflow supervisor."""
+"""Galaxea A1 ``WorkflowProvider`` backed by the local Operator Session."""
 
 from __future__ import annotations
 
-import asyncio
 from pathlib import Path
 import signal
 from threading import Lock
 from typing import Any
 
-from aiohttp import web
 from embodied_ops.operator_panel import validate_workflow_submission
+from embodied_ops.workspace import ServiceUnavailable
 
 from galaxea_a1_runtime.apps.teleop.collection_task import (
     collection_tasks,
@@ -20,7 +19,6 @@ from galaxea_a1_runtime.apps.teleop.reset_config import (
     load_home_pose,
     require_guided_reset,
 )
-from embodied_ops.workspace.auth import require_same_origin as require_origin
 from galaxea_a1_runtime.collection import validate_experiment_name
 from galaxea_a1_runtime.configuration.paths import TELEOP_CONFIG
 from galaxea_a1_runtime.runtime.operator_session import (
@@ -37,123 +35,132 @@ _DRIVER_STOP_TIMEOUT_S = 15
 _COLLECTION_FIELDS = {"config", "experiment", "task"}
 
 
-def add_workflow_routes(app, system, *, repo_root: Path) -> None:
-    client = OperatorSessionClient(timeout_s=_WORKFLOW_TIMEOUT_S)
-    driver_client = OperatorSessionClient(timeout_s=_DRIVER_STOP_TIMEOUT_S)
-    collection_lock = Lock()
+class A1WorkflowProvider:
+    """Adapt A1's private Unix Operator Session to ``embodied_ops.workspace.WorkflowProvider``."""
 
-    def collect(values: dict[str, Any]) -> None:
-        if not collection_lock.acquire(blocking=False):
-            raise RuntimeError("A collection start is already in progress.")
+    def __init__(self, system: Any, *, repo_root: Path) -> None:
+        self._system = system
+        self._repo_root = repo_root
+        self._client = OperatorSessionClient(timeout_s=_WORKFLOW_TIMEOUT_S)
+        self._driver_client = OperatorSessionClient(timeout_s=_DRIVER_STOP_TIMEOUT_S)
+        self._collection_lock = Lock()
+
+    def _require_control(self) -> None:
+        if not self._system.operator_panel.control_enabled:
+            raise PermissionError("Workflow controls are disabled")
+
+    def _call_read(self, fn) -> dict[str, Any]:
         try:
-            if set(values) in (
-                {"config", "task_id"},
-                {"config", "task_id", "driver_run_id"},
+            return fn()
+        except (OperatorSessionUnavailable, OSError, RuntimeError, ValueError) as exc:
+            raise ServiceUnavailable("Local Operator Session is unavailable.") from exc
+
+    def catalog(self) -> dict[str, Any]:
+        return self._call_read(self._client.catalog)
+
+    def devices(self) -> dict[str, Any]:
+        return self._call_read(self._client.devices)
+
+    def status(self) -> dict[str, Any]:
+        payload = self._call_read(self._client.status)
+        payload.pop("command", None)
+        payload["control_enabled"] = self._system.operator_panel.control_enabled
+        return payload
+
+    def start(self, payload: dict[str, Any]) -> dict[str, Any]:
+        self._require_control()
+        if set(payload) != {"workflow", "values"}:
+            raise ValueError("Select a workflow and its values.")
+        workflow = payload["workflow"]
+        values = payload["values"]
+        if not self._collection_lock.acquire(blocking=False):
+            raise RuntimeError("A workflow start is already in progress.")
+        try:
+            if (
+                workflow == "collect"
+                and isinstance(values, dict)
+                and ("task_id" in values or "driver_run_id" in values)
             ):
-                task = next(
-                    (
-                        task
-                        for task in collection_tasks(
-                            list_collection_task_sets(repo_root)
-                        )
-                        if task["id"] == values["task_id"]
-                    ),
-                    None,
-                )
-                if task is None:
-                    raise ValueError("Select a registered task.")
-                values = {
-                    **{key: value for key, value in values.items() if key != "task_id"},
-                    "experiment": task["collection"],
-                    "task": task["prompt"],
-                }
-                _start_collection(
-                    client, driver_client, values, repo_root=repo_root, guided=True
-                )
-                return
-            _start_collection(client, driver_client, values, repo_root=repo_root)
+                self._collect(values)
+            else:
+                self._client.start(workflow, values)
+        except OperatorSessionUnavailable as exc:
+            raise ServiceUnavailable("Local Operator Session is unavailable.") from exc
+        except FileNotFoundError:
+            raise
+        except OSError as exc:
+            raise RuntimeError(str(exc)) from exc
         finally:
-            collection_lock.release()
+            self._collection_lock.release()
+        return {"accepted": True}
 
-    async def read(request):
-        callback = {
-            "/api/catalog": client.catalog,
-            "/api/devices": client.devices,
-            "/api/status": client.status,
-        }[request.path]
+    def send_input(self, payload: dict[str, Any]) -> dict[str, Any]:
+        self._require_control()
+        if set(payload) != {"action", "run_id", "input_revision"}:
+            raise ValueError("Workflow input requires the displayed run and revision.")
         try:
-            payload = await asyncio.to_thread(callback)
-        except (OperatorSessionUnavailable, RuntimeError, ValueError):
-            return web.json_response(
-                {"error": "Local Operator Session is unavailable."}, status=503
+            self._client.input(**payload)
+        except OperatorSessionUnavailable as exc:
+            raise ServiceUnavailable("Local Operator Session is unavailable.") from exc
+        except OSError as exc:
+            raise RuntimeError(str(exc)) from exc
+        return {"accepted": True}
+
+    def stop(self, payload: dict[str, Any]) -> dict[str, Any]:
+        self._require_control()
+        if set(payload) != {"run_id"}:
+            raise ValueError("Select the active workflow to stop.")
+        try:
+            self._driver_client.stop(**payload)
+        except OperatorSessionUnavailable as exc:
+            raise ServiceUnavailable("Local Operator Session is unavailable.") from exc
+        except OSError as exc:
+            raise RuntimeError(str(exc)) from exc
+        return {"accepted": True}
+
+    def _collect(self, values: dict[str, Any]) -> None:
+        if set(values) in (
+            {"config", "task_id"},
+            {"config", "task_id", "driver_run_id"},
+        ):
+            task = next(
+                (
+                    item
+                    for item in collection_tasks(
+                        list_collection_task_sets(self._repo_root)
+                    )
+                    if item["id"] == values["task_id"]
+                ),
+                None,
             )
-        if request.path == "/api/status":
-            payload.pop("command", None)
-            payload["control_enabled"] = system.operator_panel.control_enabled
-        return web.json_response(payload, headers={"Cache-Control": "no-store"})
-
-    async def write(request):
-        require_origin(request)
-        if not system.operator_panel.control_enabled:
-            raise web.HTTPForbidden(text="Workflow controls are disabled")
-        if request.content_type != "application/json":
-            raise web.HTTPUnsupportedMediaType()
-        try:
-            values = await request.json()
-            if not isinstance(values, dict):
-                raise ValueError("Expected a workflow object.")
-            match request.path:
-                case "/api/start":
-                    if set(values) != {"workflow", "values"}:
-                        raise ValueError("Select a workflow and its values.")
-                    if (
-                        values["workflow"] == "collect"
-                        and isinstance(values["values"], dict)
-                        and (
-                            "task_id" in values["values"]
-                            or "driver_run_id" in values["values"]
-                        )
-                    ):
-                        await asyncio.to_thread(collect, values["values"])
-                    else:
-                        await asyncio.to_thread(
-                            client.start, values["workflow"], values["values"]
-                        )
-                case "/api/input":
-                    if set(values) != {"action", "run_id", "input_revision"}:
-                        raise ValueError(
-                            "Workflow input requires the displayed run and revision."
-                        )
-                    await asyncio.to_thread(client.input, **values)
-                case "/api/stop":
-                    if set(values) != {"run_id"}:
-                        raise ValueError("Select the active workflow to stop.")
-                    await asyncio.to_thread(driver_client.stop, **values)
-        except (OSError, RuntimeError, ValueError) as exc:
-            return web.json_response({"error": str(exc)}, status=409)
-        return web.json_response({"accepted": True})
-
-    def read_leader_reset() -> dict[str, float] | None:
-        config = load_teleop_config(repo_root / TELEOP_CONFIG, repo_root=repo_root)
-        pose = load_home_pose(config.reset.config, teleop=config)
-        return pose.leader.action if pose.leader.enabled else None
-
-    async def leader_reset(_request):
-        try:
-            positions = await asyncio.to_thread(read_leader_reset)
-        except (OSError, RuntimeError, ValueError):
-            return web.json_response(
-                {"error": "Leader reset positions are unavailable."}, status=503
+            if task is None:
+                raise ValueError("Select a registered task.")
+            resolved = {
+                **{k: v for k, v in values.items() if k != "task_id"},
+                "experiment": task["collection"],
+                "task": task["prompt"],
+            }
+            _start_collection(
+                self._client,
+                self._driver_client,
+                resolved,
+                repo_root=self._repo_root,
+                guided=True,
             )
-        return web.json_response(
-            {"positions": positions}, headers={"Cache-Control": "no-store"}
+            return
+        _start_collection(
+            self._client,
+            self._driver_client,
+            values,
+            repo_root=self._repo_root,
         )
 
-    app.router.add_get("/api/leader/reset", leader_reset)
-    for path in ("/api/catalog", "/api/devices", "/api/status"):
-        app.router.add_get(path, read)
-    for path in ("/api/start", "/api/input", "/api/stop"):
-        app.router.add_post(path, write)
+
+def read_leader_reset(repo_root: Path) -> dict[str, float] | None:
+    """Return configured SO-Leader reset target positions, if enabled."""
+    config = load_teleop_config(repo_root / TELEOP_CONFIG, repo_root=repo_root)
+    pose = load_home_pose(config.reset.config, teleop=config)
+    return pose.leader.action if pose.leader.enabled else None
 
 
 def _start_collection(
