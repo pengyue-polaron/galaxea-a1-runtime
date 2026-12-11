@@ -251,6 +251,29 @@ Install the tracked serial and RealSense rules once per machine with `just
 udev`, then start a new login shell and verify that `/dev/a1` exists and the
 current user belongs to `dialout`.
 
+### Native A1 runtime
+
+`scripts/runtime/build_native_runtime.sh` builds `.cache/native/a1_native_runtime`
+and runs its hardware-free self-test. The build uses Eigen headers and the
+existing Python model exporter. Use `EIGEN_INCLUDE_DIR` or `A1_BUILD_PYTHON` if
+those dependencies live outside their usual paths. The runtime uses the
+exported model directly. Rebuild after editing the System configuration or
+URDF. To select a different URDF, pass `--urdf PATH` to the build and runtime.
+
+The native runtime can replace the serial driver, tracker, relay, and legacy
+telemetry publisher. Stop those owners before opening the serial device. Use
+`--readonly` to read feedback without TX. The control and telemetry listeners use
+the Runtime process directory and socket mode `0600`. Explicit socket paths
+require an owner-only parent directory.
+
+For writable sessions, submit an aligned `command` from one client process
+before requesting `arm` from that process. The lease is tied to the client's
+Unix peer PID. Keep commands fresh during motion. Active gate loss latches a
+fault and requires a fresh aligned command and another arm request. An
+explicit `function` requires the active lease and returns the relay to
+`LOCKED` after a successful write. SIGINT and SIGTERM clear the enable state
+and stop serial writes. Function codes retain their raw vendor meanings.
+
 ## 2. Hardware and cameras
 
 Power the arm, clear its workspace, and connect the configured leader and

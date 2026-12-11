@@ -11,6 +11,45 @@
 
 namespace a1_smooth {
 
+inline void stepStreamBraking(const Vec6& target, Vec6& p, Vec6& v, Vec6& a,
+                                const MotionLimits& lim, const Vec6& lower, const Vec6& upper,
+                                double dt, bool is_teleop) {
+  const double kp_s = is_teleop ? 22.0 : 14.0;
+  const double kv_s = is_teleop ? 40.0 : 24.0;
+  const double tau_a = is_teleop ? 0.008 : 0.016;
+  const double brake_frac = is_teleop ? 0.65 : 0.55;
+  const double alpha_a = dt / (dt + tau_a);
+  Vec6 a_next;
+  for (int i = 0; i < DOF; ++i) {
+    double e = target[i] - p[i];
+    double a_brake = brake_frac * lim.max_acc[i];
+    double e_lin = a_brake / (kp_s * kp_s);
+    double ae = std::abs(e);
+    double v_des = (ae <= e_lin)
+                       ? (kp_s * e)
+                       : std::copysign(std::sqrt(2.0 * a_brake * (ae - 0.5 * e_lin)), e);
+    v_des = std::clamp(v_des, -lim.max_vel[i], lim.max_vel[i]);
+    double a_des = std::clamp(kv_s * (v_des - v[i]), -lim.max_acc[i], lim.max_acc[i]);
+    a_next[i] = std::clamp(a[i] + alpha_a * (a_des - a[i]), -lim.max_acc[i], lim.max_acc[i]);
+  }
+  Vec6 v_next = (v + 0.5 * (a + a_next) * dt).cwiseMax(-lim.max_vel).cwiseMin(lim.max_vel);
+  Vec6 p_next = p + 0.5 * (v + v_next) * dt;
+  for (int i = 0; i < DOF; ++i) {
+    if (p_next[i] < lower[i]) {
+      p_next[i] = lower[i];
+      if (v_next[i] < 0.0) v_next[i] = 0.0;
+      a_next[i] = 0.0;
+    } else if (p_next[i] > upper[i]) {
+      p_next[i] = upper[i];
+      if (v_next[i] > 0.0) v_next[i] = 0.0;
+      a_next[i] = 0.0;
+    }
+  }
+  p = p_next;
+  v = v_next;
+  a = a_next;
+}
+
 class SCurve1D {
  public:
   struct Seg {

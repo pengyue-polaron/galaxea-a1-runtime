@@ -165,7 +165,10 @@ class DynamicsModel {
 
   bool loadFromText(const std::string& path) {
     std::ifstream ifs(path);
-    if (!ifs.is_open()) return false;
+    return ifs.is_open() && loadFromStream(ifs);
+  }
+
+  bool loadFromStream(std::istream& ifs) {
     int count = 0;
     ifs >> count;
     if (count != DOF) return false;
