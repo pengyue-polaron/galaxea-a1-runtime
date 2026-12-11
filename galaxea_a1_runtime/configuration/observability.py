@@ -1,4 +1,4 @@
-"""Strict configuration for ROS telemetry and scoped Foxglove access."""
+"""Strict configuration for read-only telemetry and the Web Workspace."""
 
 from __future__ import annotations
 

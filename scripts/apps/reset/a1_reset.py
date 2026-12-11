@@ -12,7 +12,7 @@ if str(ROOT) not in sys.path:
 
 from galaxea_a1_runtime.runtime.ros1_env import configure_ros1_python
 
-configure_ros1_python(ROOT, remove_ros2=True)
+configure_ros1_python(ROOT)
 
 from galaxea_a1_runtime.apps.reset.cli import main  # noqa: E402
 

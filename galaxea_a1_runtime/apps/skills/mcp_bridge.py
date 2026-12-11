@@ -105,7 +105,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--direct-cameras",
         action="store_true",
-        help="Opt-in ROS-free DirectCameraService when running in-process",
+        help="Use exclusive SDK capture in-process while the host camera daemon is stopped",
     )
     args = parser.parse_args(argv)
     return serve_a1_mcp_stdio(

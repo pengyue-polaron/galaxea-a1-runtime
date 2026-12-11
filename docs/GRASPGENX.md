@@ -286,13 +286,13 @@ and [OpenCV hand-eye calibration](https://docs.opencv.org/4.12.0/d9/d0c/group__c
 
 ## CAD registration experiment (2026-11-05)
 
-AgentView aligned depth is now enabled in System at 640x480. The persistent
-ROS 2 camera owner remains the only camera process. `registration_capture`
-reads its raw bridge and subscribes to ROS 1 named joints and relay status;
-it requires LOCKED relay, stationary joints, fresh feedback and bounded source
-timestamp skew. It does not publish robot commands. Current CameraInfo must
-be captured from the matching ROS 2 color stream. Depth is the ROS driver's
-aligned 16UC1 millimeter stream; deprojection uses its full color intrinsics.
+AgentView aligned depth is enabled in System at 640x480. `registration_capture`
+reads RGB-D from the persistent host camera service and subscribes to ROS 1
+named joints and relay status. It requires LOCKED relay, stationary joints,
+fresh feedback, and bounded source timestamp skew. Use the matching front color
+intrinsics from `a1-camera-info.json` in the managed process-state directory.
+The depth array stores aligned `uint16` millimeters, and deprojection uses the
+full color intrinsics.
 
 `model_registration` constructs the A1 CAD surface at measured joints, fits a
 manually selected table plane for initialization, and searches yaw initializations

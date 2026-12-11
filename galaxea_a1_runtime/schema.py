@@ -55,7 +55,8 @@ DEFAULT_RGB_IMAGE_KEYS = (
     FRONT_IMAGE_FEATURE_KEY,
     WRIST_IMAGE_FEATURE_KEY,
 )
-BAG_CAPTURE_CONTRACT = "rosbag2_mcap_aligned_v1"
+BAG_CAPTURE_CONTRACT = "a1_native_raw_v1"
+BAG_CAPTURE_CLOCK = "host_monotonic"
 DIRECT_DATASET_SCHEMA_VERSION = "galaxea_a1_lerobot_dataset_v3_v3"
 
 

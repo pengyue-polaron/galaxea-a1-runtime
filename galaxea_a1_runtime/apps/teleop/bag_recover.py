@@ -1,82 +1,64 @@
-"""Reindex finalized MCAP parts from an interrupted collection."""
+"""Recover the contiguous closed prefix of a native raw episode."""
 
 from __future__ import annotations
 
 import argparse
+from collections import defaultdict
 import json
-import os
 from pathlib import Path
 import re
-import subprocess
+import shutil
 
 from embodied_ops.artifacts import atomic_output_directory
-import yaml
 
 from galaxea_a1_runtime.apps.teleop.bag_contract import (
+    CAPTURE_CLOCK,
     CAPTURE_CONTRACT,
     MANIFEST_NAME,
-    completed_part,
+    capture_lock,
     config_fingerprint,
+    part_stem,
     source_topics,
     sync_path,
 )
+from galaxea_a1_runtime.apps.teleop.bag_reader import read_part
 from galaxea_a1_runtime.collection import validate_experiment_name
-from galaxea_a1_runtime.runtime.ros2 import ROS2_IMAGE
 from galaxea_a1_runtime.teleop.config import default_config_path, load_teleop_config
 
 
 def recover_bag(episode: Path, *, config) -> Path:
     episode = episode.resolve(strict=True)
+    try:
+        with capture_lock(episode):
+            return _recover_closed_prefix(episode, config)
+    except BlockingIOError as exc:
+        raise ValueError("The source recorder or recovery is still running.") from exc
+
+
+def _recover_closed_prefix(episode, config):
     manifest = json.loads((episode / MANIFEST_NAME).read_text())
+    if not isinstance(manifest, dict):
+        raise ValueError("invalid raw episode manifest")
     bag_id = manifest.get("bag_id")
+    start = manifest.get("start_ns")
     if (
         manifest.get("capture_contract") != CAPTURE_CONTRACT
         or not isinstance(bag_id, str)
         or re.fullmatch(r"[0-9a-f]{32}", bag_id) is None
-        or type(manifest.get("start_ns")) is not int
-        or manifest.get("clock") != "ros_system_time"
-        or manifest.get("topics")
-        not in (
-            source_topics(config.system),
-            source_topics(config.system, compressed_color=False),
-        )
+        or type(start) is not int
+        or start <= 0
+        or manifest.get("clock") != CAPTURE_CLOCK
+        or manifest.get("topics") != source_topics(config.system)
         or manifest.get("config_sha256") != config_fingerprint(config)
     ):
         raise ValueError(
-            "Recovery requires a started collection and its recorded configuration."
+            "Recovery requires a started native take and its recorded configuration."
         )
     if manifest.get("status") == "finalized" and manifest.get("disposition") == "save":
-        raise ValueError("This saved bag is already finalized; use bag-export.")
-    active = subprocess.run(
-        [
-            "docker",
-            "ps",
-            "--filter",
-            f"name=^/a1-collection-bag-{bag_id}$",
-            "--format",
-            "{{.Names}}",
-        ],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    if active.stdout.strip():
-        raise ValueError("The source recorder is still running.")
+        raise ValueError("This saved episode is already finalized; use bag-export.")
+    if manifest.get("disposition") in ("discard", "quit"):
+        raise ValueError("The operator discarded or quit this episode.")
 
-    parts = {}
-    for path in (episode / "bag").glob("*.mcap"):
-        match = re.fullmatch(r".+_([0-9]+)\.mcap", path.name)
-        if match is None or int(match[1]) in parts:
-            raise ValueError(f"Unexpected MCAP part name: {path.name}")
-        parts[int(match[1])] = path
-    files = [parts[index] for index in sorted(parts)]
-    intact = []
-    for index, part in enumerate(files):
-        if parts.get(index) != part or not completed_part(part):
-            break
-        intact.append(part)
-    if not intact:
-        raise ValueError("No finalized MCAP part could be recovered.")
     experiment = validate_experiment_name(manifest["experiment"])
     output = (
         config.collection.dataset_root.parent
@@ -86,78 +68,82 @@ def recover_bag(episode: Path, *, config) -> Path:
     )
     output.parent.mkdir(parents=True, exist_ok=True)
     with atomic_output_directory(output, overwrite=False) as staging:
-        bag = staging / "bag"
-        bag.mkdir()
-        for part in intact:
-            os.link(part, bag / part.name)
-            sync_path(bag / part.name)
-        subprocess.run(
-            [
-                "docker",
-                "run",
-                "--rm",
-                "--network",
-                "none",
-                "--user",
-                f"{os.getuid()}:{os.getgid()}",
-                "-e",
-                "ROS_LOG_DIR=/tmp/ros-log",
-                "-v",
-                f"{bag}:/bag",
-                ROS2_IMAGE,
-                "ros2",
-                "bag",
-                "reindex",
-                "-s",
-                "mcap",
-                "/bag",
-            ],
-            check=True,
-        )
-        metadata_path = bag / "metadata.yaml"
-        metadata = yaml.safe_load(metadata_path.read_text())[
-            "rosbag2_bagfile_information"
-        ]
-        counts = {
-            row["topic_metadata"]["name"]: row["message_count"]
-            for row in metadata["topics_with_message_count"]
-        }
-        if missing := [
-            topic for topic in manifest["topics"].values() if not counts.get(topic)
-        ]:
-            raise ValueError(f"Recovered MCAP parts lack required streams: {missing}")
-        end_ns = (
-            metadata["starting_time"]["nanoseconds_since_epoch"]
-            + metadata["duration"]["nanoseconds"]
-        )
-        # Reserve the same kind of trailing neighborhood as a graceful stop.
-        tail_ns = round(
-            1e9
-            * max(
-                config.system.cameras.max_age_s,
-                config.system.joint_safety.max_feedback_age_s,
-                config.system.eef.max_feedback_age_s,
-            )
-        )
-        cutoff = min(manifest.get("end_ns", end_ns), end_ns - tail_ns)
-        if cutoff <= manifest["start_ns"]:
-            raise ValueError("No recording interval remains in the finalized parts.")
+        retained = _copy_prefix(episode, staging, manifest, start)
         manifest.update(
-            end_ns=cutoff,
             status="finalized",
             disposition="save",
-            recovery={
-                "source": str(episode),
-                "retained": [path.name for path in intact],
-                "omitted": [path.name for path in files if path not in intact],
-            },
+            automatic_export=False,
+            recovery=retained,
         )
         target = staging / MANIFEST_NAME
         target.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
-        for path in (metadata_path, target, bag, staging):
-            sync_path(path)
+        sync_path(target)
+        sync_path(staging)
     sync_path(output.parent)
     return output
+
+
+def _copy_prefix(episode, staging, manifest, start):
+    indices = defaultdict(int)
+    first = {}
+    last = {}
+    parts = []
+    filenames = []
+    failure = None
+    for part_index in range(len(list(episode.glob("part-*.jsonl")))):
+        stem = part_stem(part_index)
+        binary, index = (episode / f"{stem}.{ext}" for ext in ("bin", "jsonl"))
+        part_first = {}
+        part_last = {}
+        try:
+            for row in read_part(
+                binary,
+                index,
+                roles=manifest["topics"],
+                indices=indices,
+                verify_payload=True,
+            ):
+                role = row["role"]
+                stamp = row["source_ns"] or row["receive_ns"]
+                if stamp < part_last.get(role, last.get(role, 0)):
+                    raise ValueError(f"{role} clock reversed in {index.name}")
+                part_first.setdefault(role, stamp)
+                part_last[role] = stamp
+        except (OSError, ValueError) as exc:
+            failure = str(exc)
+            break
+        for path in (binary, index):
+            target = staging / path.name
+            shutil.copyfile(path, target)
+            sync_path(target)
+            filenames.append(path.name)
+        parts.append(stem)
+        for role, stamp in part_first.items():
+            first.setdefault(role, stamp)
+        last.update(part_last)
+
+    if not parts:
+        raise ValueError(
+            f"No closed native part could be recovered{': ' + failure if failure else '.'}"
+        )
+    required = set(manifest["topics"])
+    if required - last.keys() or max(first.values()) > start:
+        raise ValueError(
+            "Closed native parts lack required streams at the recording start."
+        )
+    end = min(last.values())
+    if type(manifest.get("end_ns")) is int:
+        end = min(end, manifest["end_ns"])
+    if end <= start:
+        raise ValueError("No recording interval remains inside the closed parts.")
+    manifest.update(parts=parts, end_ns=end)
+    return {
+        "source": str(episode),
+        "retained": filenames,
+        "omitted": sorted(
+            path.name for path in episode.glob("part-*") if path.name not in filenames
+        ),
+    }
 
 
 def main() -> None:

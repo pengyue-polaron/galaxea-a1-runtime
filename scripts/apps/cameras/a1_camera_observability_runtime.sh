@@ -27,6 +27,9 @@ case "${1:-start}" in
     camera_command start
     echo "[PASS] Persistent cameras are ready."
     ;;
+  collection-ready)
+    camera_command collection-ready
+    ;;
   stop)
     camera_command stop
     ;;
@@ -37,8 +40,8 @@ case "${1:-start}" in
     camera_command logs || true
     ;;
   help|-h|--help)
-    echo "Usage: $0 [--config <path>] [start|stop|status|logs]"
-    echo "Manages the persistent A1 camera service."
+    echo "Usage: $0 [--config <path>] [start|collection-ready|stop|status|logs]"
+    echo "Manages the host A1 camera service."
     ;;
   *)
     echo "[FAIL] Unknown camera monitoring command: ${1:-}" >&2

@@ -1,6 +1,3 @@
-[ros2]
-domain_id = 42
-
 [host]
 image = "galaxea-a1-runtime/a1-noetic-arm64:local"
 a1_serial = "/dev/a1"

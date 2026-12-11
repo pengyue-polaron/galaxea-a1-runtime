@@ -91,7 +91,9 @@ def validate_system_cameras(config: SystemCamerasConfig) -> None:
         isinstance(camera, SystemRealSenseCameraConfig)
         for camera in (config.front, config.wrist)
     ):
-        raise ValueError("the ROS 2 camera pipeline requires two RealSense cameras")
+        raise ValueError(
+            "the current camera configuration requires two RealSense cameras"
+        )
     if config.front.serial == config.wrist.serial:
         raise ValueError("front and wrist must identify different RealSense devices")
     if config.warmup_frames < 0:

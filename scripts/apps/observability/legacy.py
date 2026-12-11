@@ -1,5 +1,5 @@
 #!/usr/bin/env python3.12
-"""Read-only vendor telemetry entrypoint."""
+"""Serve read-only Noetic telemetry over the local Unix socket."""
 
 from galaxea_a1_runtime.apps.observability.legacy import main
 

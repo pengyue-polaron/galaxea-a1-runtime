@@ -110,8 +110,8 @@ start_services() {
   a1_start_command_relay "${RELAY_CONTAINER}"
   a1_wait_topic "${RELAY_CONTAINER}" "${RELAY_STATUS_TOPIC}"
 
-  a1_step "4/4 Starting observability"
-  a1_start_observability
+  a1_step "4/4 Starting read-only telemetry"
+  a1_start_telemetry
 
   a1_success "Joint runtime services ready; relay remains LOCKED"
   startup_complete=1

@@ -71,7 +71,6 @@ LEGACY_ROBOT_SERVICE_PID_FILE="${RUN_DIR}/embodied_ops_server.pid"
 source "${ROOT}/scripts/runtime/a1_services.sh"
 ROSCORE_CONTAINER="${A1_OBSERVABILITY_ROSCORE_CONTAINER}"
 OBSERVABILITY_CONTAINER="${A1_OBSERVABILITY_TELEMETRY_CONTAINER}"
-VISER_CONTAINER="${A1_OBSERVABILITY_VISER_CONTAINER}"
 
 bridge_group_has_live_process() {
   local pgid="$1"
@@ -352,7 +351,7 @@ collect() {
   if [[ "${GUIDED_COLLECTION}" != true ]]; then
     start_bridge
   fi
-  a1_step "Recording a canonical LeRobotDataset v3 from the persistent Camera Bridge."
+  a1_step "Recording native raw episodes for canonical LeRobot v3 export."
   local collector_args=(
     --experiment "${experiment}"
     --config "${CONFIG_PATH}"
@@ -363,8 +362,8 @@ collect() {
   if [[ "${GUIDED_COLLECTION}" == true ]]; then
     collector_args+=(--guided)
   fi
-  PYTHONPATH="${ROOT}/third_party/A1_SDK/install/lib/python3/dist-packages:${ROOT}/.cache/ros1_python_overlay:${PYTHONPATH:-}" \
-    uv run --project "${ROOT}" python "${ROOT}/scripts/apps/teleop/teleop_collect.py" \
+  PYTHONPATH="${ROOT}:${PYTHONPATH:-}" \
+    "${PYTHON_BIN}" "${ROOT}/scripts/apps/teleop/teleop_collect.py" \
       "${collector_args[@]}"
 }
 
@@ -421,10 +420,12 @@ status() {
 
 logs() {
   for name in "${DRIVER_CONTAINER}" "${TRACKER_CONTAINER}" "${RELAY_CONTAINER}" \
-    "${OBSERVABILITY_CONTAINER}" "${VISER_CONTAINER}" "${ROSCORE_CONTAINER}"; do
+    "${OBSERVABILITY_CONTAINER}" "${ROSCORE_CONTAINER}"; do
     a1_info "Logs: ${name}"
     docker logs --tail "${A1_LOG_TAIL:-120}" "${name}" 2>&1 || true
   done
+  a1_info "Logs: ${A1_WORKSPACE_PROCESS}"
+  tail -n "${A1_LOG_TAIL:-120}" "${A1_WORKSPACE_LOG}" 2>/dev/null || true
   a1_info "Logs: teleop bridge"
   tail -n "${A1_LOG_TAIL:-120}" "${LOG_DIR}/bridge.log" 2>/dev/null || true
   a1_info "Logs: A1 Robot service"

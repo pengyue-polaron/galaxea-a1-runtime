@@ -39,7 +39,7 @@ _QUINTIC_PEAK_VEL_FACTOR = 1.875
 
 
 class RealA1Backend:
-    """Talks to ``A1RuntimeService`` over UDS without importing ROS1 or ROS2.
+    """Talks to ``A1RuntimeService`` over its ROS-free Unix socket.
 
     Acquires an exclusive ``COMMAND`` lease only during motion execution and uses
     ``OBSERVE`` for read-only snapshots, matching the fail-closed ownership boundary

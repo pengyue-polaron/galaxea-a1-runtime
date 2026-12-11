@@ -4,10 +4,10 @@ Provides two ``embodied_ops.runtime.CameraReader`` implementations:
 
 - :func:`make_a1_http_camera_reader`: connects read-only to the live
   ``CameraWebPreview`` HTTP server (mapping ``front`` -> ``agent``) without
-  opening hardware camera devices, safe to use alongside the ROS 2 camera owner.
+  opening hardware camera devices.
 - :class:`DirectCameraService`: opt-in single-owner ROS-free capture service
-  wrapping ``hardware/cameras.py`` (RealSense + V4L2/OpenCV). Use only when no
-  other camera container owns the physical USB/RealSense devices.
+  wrapping ``hardware/cameras.py`` (RealSense + V4L2/OpenCV). Shares the
+  host daemon's ownership lock.
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ from __future__ import annotations
 import threading
 import time
 from collections.abc import Callable, Mapping
-from typing import Any
+from typing import Any, BinaryIO
 
 from embodied_ops.runtime import (
     CameraFrame,
@@ -89,6 +89,7 @@ class DirectCameraService:
         self._seq: dict[str, int] = {}
         self._threads: dict[str, threading.Thread] = {}
         self._cameras: dict[str, Any] = {}
+        self._ownership: BinaryIO | None = None
         self._roles: tuple[str, ...] = tuple(self._configured_devices().keys())
 
     def _configured_devices(self) -> Mapping[str, Any]:
@@ -136,6 +137,8 @@ class DirectCameraService:
 
     def start(self) -> None:
         """Open each configured camera once (atomic rollback on partial failure)."""
+        from galaxea_a1_runtime.hardware.cameras import acquire_camera_ownership
+
         with self._lifecycle_lock:
             alive_workers = [r for r, t in self._threads.items() if t.is_alive()]
             if alive_workers:
@@ -152,6 +155,8 @@ class DirectCameraService:
                     )
             self._stop_event = threading.Event()
             opener = self._camera_opener or self._default_open
+            if self._ownership is None:
+                self._ownership = acquire_camera_ownership()
 
             opened: dict[str, Any] = {}
             try:
@@ -161,6 +166,7 @@ class DirectCameraService:
             except BaseException:
                 self._close_cameras_locked(opened)
                 self._cameras = opened
+                self._release_unused_ownership()
                 raise
 
             self._cameras = opened
@@ -186,8 +192,14 @@ class DirectCameraService:
                 self._close_cameras_locked(opened, skip_roles=set(still_alive))
                 self._threads = still_alive
                 self._cameras = opened
+                self._release_unused_ownership()
                 raise
             self._threads = started_threads
+
+    def _release_unused_ownership(self) -> None:
+        if self._ownership is not None and not self._cameras and not self._threads:
+            self._ownership.close()
+            self._ownership = None
 
     def _capture_loop(self, role: str, cam: Any, stop_ev: threading.Event) -> None:
         while not stop_ev.is_set():
@@ -288,6 +300,7 @@ class DirectCameraService:
             failed_close = self._close_cameras_locked(
                 self._cameras, skip_roles=set(still_alive)
             )
+            self._release_unused_ownership()
             return not still_alive and not failed_close
 
 

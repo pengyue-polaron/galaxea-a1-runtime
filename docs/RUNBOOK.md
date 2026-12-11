@@ -258,35 +258,33 @@ cameras. These checks enumerate or read devices but do not command motion:
 
 ```bash
 just hardware
-just camera-check
 ```
 
-`just camera-check` writes snapshots and FPS results to the output path printed from
-System config. Resolve missing devices, stale frames, wrong image shapes, or USB
-bandwidth failures before continuing.
-
-Start or verify the persistent scoped LAN monitor once. This command also
-ensures the shared roscore and telemetry adapter:
+Start or verify the persistent host camera service and LAN monitor, then sample
+its stream:
 
 ```bash
 just cameras
+just camera-check
 ```
+
+`just camera-check` writes snapshots and FPS results to the output path
+printed from System config. Resolve missing devices, stale frames, wrong image
+shapes, or USB bandwidth failures before continuing.
 
 The live app entrypoints also ensure this monitor automatically, so the command
 is only needed when monitoring without starting an app.
 
 Open the printed URL and leave the page open. It contains only the AgentView and
-wrist streams. The marked background Camera Bridge, not a tmux session, remains
+wrist streams. The marked background Camera Bridge remains
 the sole camera owner while LingBot, pi0.5, or Teleop collection runs. Those apps
 consume the bridge's local uncompressed BGR/depth pairs with the original source
 sequence numbers and monotonic timestamps. Web JPEG encoding is a low-rate,
 latest-frame-only side branch and is display-only, so a slow browser drops Web
 frames instead of queuing or changing inference and collection data.
 
-`just camera-check` is the one explicit exception: the direct hardware diagnostic
-temporarily stops the bridge so it can exercise camera construction and USB/FPS
-checks, then restarts it. Normal inference and collection do not perform this
-handoff.
+Use `just camera-check --exclusive` to test camera construction directly in the
+SDK. That command temporarily stops the bridge and restores it afterward.
 
 To close Camera Bridge and the camera preview:
 
@@ -294,9 +292,9 @@ To close Camera Bridge and the camera preview:
 just cameras stop
 ```
 
-Use `just cameras status` or `just cameras logs` for the combined monitoring
-stack. Normal `just stop` stops motion/inference resources but deliberately
-leaves this stack running.
+Use `just cameras status` to check for a fresh synchronized pair and
+`just cameras logs` to read the host camera service log. `just stop` stops
+motion and inference resources and preserves the camera service.
 
 The preview is unauthenticated, unencrypted, and LAN-only. Do not port-forward
 it.
@@ -310,48 +308,24 @@ Camera status appears beside each preview and uses fresh driver timestamps.
 The short SO-Leader and A1 follower row uses successful Teleop reads and
 measured A1 joint feedback. **Diagnostics** shows paired-preview and relay health.
 **3D & TF** shows the A1 model and transforms. **Signals & logs** shows joint and gripper plots, raw
-diagnostics and workflow status, and ROS 2 logs. GraspGenX Viser viewers have
+diagnostics and workflow status, and observation events. GraspGenX Viser viewers have
 their own launchers and ports.
 
-To inspect cameras without starting the A1 driver, tracker, relay, or any
-command publisher, start the combined persistent observation stack:
+To start the camera service and host workspace with read-only telemetry:
 
 ```bash
 just cameras start
+just viser start
 ```
 
-The cameras and observation adapters run in ROS 2 Jazzy. Build the Jazzy
-image with Viser and the isolated Jazzy/ROS 1 observation bridge before using
-a new checkout or upgrading the observation image:
+The camera bridge publishes pairs over `a1-camera-bridge.sock` and the preview
+on `:8088`. The tracked pair tolerance is 20 ms and source freshness is 500 ms.
+Clock steps fail closed and require a camera restart. After changing camera
+configuration, stop and start `just cameras` to reload the contract.
 
-```bash
-just ros2-setup
-just cameras start
-just ros2 status
-just ros2 record 10
-just ros2 info outputs/ros2/<capture-directory>
-```
-
-`record` runs a bounded raw-camera MCAP capture (the duration includes recorder
-startup/discovery) without opening devices again or recording command topics.
-It stores original image headers, camera calibration, driver metadata and sync
-status under `outputs/ros2/`. Use the standard rosbag2 tools for offline replay
-in an isolated domain/network; never replay recorded camera topics into the live
-observation domain. Formal collection uses its own bag-first workflow below;
-this camera-only diagnostic command does not produce a complete collection bag.
-
-`ros2.domain_id` owns the ROS 2 domain. Normal launch uses local-host
-discovery, with no ambient domain override. The tracked pair tolerance is 20 ms;
-source freshness remains 500 ms. Clock steps fail closed and require a camera
-restart. After changing camera configuration, stop/start `just cameras` so both
-the ROS 2 owner and its consumers reload the same contract.
-`just stop` preserves the persistent camera/observation stack; `just cameras stop`
-also stops its ROS 2 container. `just camera-check` remains an exclusive direct
-SDK diagnostic: it stops the regular owner first and restores it afterwards.
-
-The A1 driver, trackers, safety relay and robot service remain ROS 1. The
-observation bridge forwards standard telemetry to ROS 2 in one direction.
-See [ROS 2 migration](ROS2.md) for the data path.
+The A1 driver, trackers, safety relay, and robot service use ROS 1. The Noetic
+adapter serves read-only versioned snapshots over `a1-telemetry.sock`. The
+workspace runs in the host `.venv`. Both sockets are private to the runtime user.
 
 Use `just viser start` to start the viewing and telemetry processes without
 starting the driver, tracker, relay, or camera owner. `just viser status`,
@@ -420,12 +394,12 @@ Standalone mode is intentionally partial: camera images are available when the
 persistent Camera Bridge is running, while joints, relay status, motor status,
 and TF remain unavailable until their owning execution runtime exists. This may
 show red relay/motor diagnostics with the arm off; it does not open or probe the
-arm. No `CameraInfo` or camera-to-robot calibration is currently tracked, so the
-layout keeps images in 2D panels instead of inventing a 3D camera transform.
+arm. Camera intrinsics are available from the camera service, and the workspace
+shows camera images in 2D panels.
 
 The shared observation stack survives `just stop`. Use `just cameras stop` to
-close the camera owner and observation containers. The Web Workspace and its local
-workflow service remain available. Restart the affected camera and observation
+close the camera owner and `just viser stop` to close the workspace and Noetic
+telemetry adapter. Restart the affected camera and observation
 processes when changing their shared System configuration. Custom System files
 require the `observability.viser_bind` and `observability.viser_port` keys and
 should remove the former `operator_panel.services` table.
@@ -579,10 +553,9 @@ just rosbag status
 just rosbag stop
 ```
 
-The recorder does not publish commands. It records the configured state,
-target, staged, host, relay, gripper, telemetry-camera, mirror, diagnostics, and
-TF topics under `outputs/rosbags/`. Stop it with `just rosbag stop` so the active
-bag is finalized cleanly.
+The diagnostic recorder subscribes to Noetic state, target, staged, host,
+relay, motor, gripper, and TF topics and writes under `outputs/rosbags/`.
+Stop it with `just rosbag stop` to finalize the diagnostic bag.
 
 ## 3. Reset and Teleop acceptance
 
@@ -655,28 +628,25 @@ Each invocation appends episodes to the same dataset while standard LeRobot
 task metadata keeps the prompts distinct. The web collection dialog offers
 collection task sets, registered prompts and a one-time prompt.
 
-Collection first records timestamped ROS 2 streams using the official rosbag2
-MCAP recorder. The two color streams are encoded as independent JPEG frames
-at quality 90. Depth and numeric telemetry remain lossless.
-Each color stream has a bounded encoding worker. The recorded ROS 2
-`sync_status` includes per-camera queued, published, overflow and failed
-counters. Check these alongside source frame gaps to locate dropped frames.
-`observability.enabled` must be true. Before starting the robot runtime,
-collection checks actual delivery of both JPEG streams and the depth stream
-from the recorder's ROS 2 environment. If a stream is missing, collection
-refreshes the managed Camera Bridge once and checks again before proceeding.
-The recorder also checks all required streams before opening the recording
-gate and monitors live camera and robot freshness during collection.
-Recording begins only when the child announces the recording gate; the
-preparation window before it is not part of the episode. Keep the A1 still until
-the console shows `Recording`: motion in that window aborts the start as a
-discard, so a partially recorded motion never enters the dataset. The
-raw episode is written at `data/recordings/EXPERIMENT/BAG_ID/`, including
-`episode.json`, exact task, configuration snapshots/hashes, operator boundaries,
-and `bag/`. MCAP chunks use lossless Zstd compression at the Default level.
-The recorder rotates to a new MCAP file every 30 seconds and the collector syncs
-completed files to disk.
-A storage split leaves the collection as one take.
+Collection records timestamped camera pairs and robot telemetry into the host
+format `a1_native_raw_v1`. Background capture encodes full-size color frames as
+quality-90 JPEGs and compresses aligned front `uint16` depth losslessly with
+zlib. Numeric telemetry retains its values, original source stamps, and host
+receive times. Raw parts include requested, staged, and forwarded joint targets
+and requested and forwarded gripper targets. LeRobot actions use the forwarded
+targets.
+`observability.enabled` must be true. Camera preflight checks advancing,
+contract-matched pairs and configured depth. Recording preflight also checks
+live joint, EEF, gripper, and command telemetry. Collection monitors camera
+and robot freshness during recording.
+
+Keep the A1 still until the console shows `Recording`. Motion during
+preparation aborts the take as a discard. The recording gate sets the start
+of the exported interval. The raw episode lives under
+`data/recordings/EXPERIMENT/BAG_ID/`. Its atomic `episode.json` records the exact
+task, configuration identity, operator boundaries, and disposition. The
+recorder syncs each `part-NNNN.bin` and `part-NNNN.jsonl` pair after 30 seconds
+and closes the final partial part when recording stops.
 
 One recording can span several repetitions. When `max_duration_s` is zero,
 the recording stays open until the operator stops it. For training on
@@ -691,15 +661,19 @@ or quit recording is removable under the enabled policy. When usage exceeds
 `max_bytes`, oldest saved originals with a committed whole-take export are
 eligible for rotation. A slice or recovered prefix does not authorize
 rotation of its original. Pending, failed, interrupted, and in-use recordings
-are protected. When protected data fills the allowance, archive recordings
-before starting another take. Do not use validation-only bags as training
-demonstrations.
+are protected. Only native recordings count toward the retention cap. The
+queue and retention skip historical MCAP recordings. When protected native
+data fills the allowance, archive recordings before starting another take.
+Do not use validation-only bags as training demonstrations.
 
-Save finalizes the bag and records its export request on disk. The persistent
-workspace runs one export process while idle. Starting a workflow interrupts an
+Save marks the operator boundary immediately. The recorder then waits for
+feedback that brackets the last output frame, drains its pending writes, and syncs the
+last part and manifest. The workspace shows **Finalizing** until the take and
+its export request are durable. The persistent workspace runs one export
+process while idle. Starting a workflow interrupts an
 automatic export, which resumes from its raw input when the workspace is idle
 again. The collection and exporter share a lock to avoid overlapping data work.
-The page reports raw save immediately and shows the latest export outcome
+The page reports when the raw save is durable and shows the latest export outcome
 when idle. `just bag-export-pending` processes queued saves on hosts without
 the persistent workspace. Use `just bag-export-pending --enqueue RAW_BAG` to
 add a previously saved recording to the queue.
@@ -710,7 +684,7 @@ Camera reuse is explicit; source frames are never relabeled as new exposures. A
 stationary prefix is trimmed with configured preroll, and an entirely stationary
 recording creates no training episode. Timing and raw-source records commit
 atomically with images and numeric rows. The export streams selected images
-from the MCAP reader into the dataset writer and releases each decoded image
+from the native reader into the dataset writer and releases each decoded image
 after its last use. Each export reports source FPS, maximum gaps, clock offsets,
 and frame reuse. Automatic export requests review when a camera gap exceeds
 three native frame periods, an image offset exceeds three output frame periods,
@@ -731,25 +705,24 @@ just bag-export data/recordings/EXPERIMENT/BAG_ID --experiment EXPERIMENT_SLICES
   --slice 12.5 34 --slice 34 51
 ```
 
-After an interruption, recover closed MCAP parts before exporting:
+After an interruption, recover the closed native prefix before exporting:
 
 ```bash
 just bag-recover data/recordings/EXPERIMENT/BAG_ID
 just bag-export data/recovered_recordings/EXPERIMENT/BAG_ID
 ```
 
-Recovery keeps the original untouched and uses hard links on the data filesystem.
-It rebuilds ROS bag metadata, retains the recording start and clips the end to
-the available data with room for timestamp alignment. The last unclosed part
-may be lost. The exporter still checks timestamp coverage and data quality.
-Older recordings with raw RGB can still be exported.
+Recovery writes a separate take using the contiguous prefix of closed parts.
+It preserves the recording start and clips the end to the available data with
+room for timestamp alignment. The open part may be lost. The exporter checks
+timestamp coverage and data quality before committing a training episode.
 
 The exporter requires the recorded Teleop/System configuration hashes to match.
 Retain those configurations when collecting; restore the exact tracked versions
 before retrying an older bag. It rejects incomplete/discarded bags, duplicate bag
 IDs in a dataset, unknown clocks, missing required streams, excessive gaps,
-clock reversal and action discontinuities. Conversion uses a network-isolated
-Jazzy reader and needs temporary disk space for selected decoded images.
+clock reversal and action discontinuities. Conversion reads native files in host
+Python.
 Delivery-latency checks cover the operator recording interval plus each stream's
 configured freshness window on both sides, preserving boundary samples needed
 for alignment. Delayed messages farther away in preparation or teardown do not
@@ -765,12 +738,12 @@ nanosecond sampling time, camera source/receive times, image message indices and
 reuse flags, state interpolation endpoints, and causal command timestamps.
 The matching JSON file records the raw bag identity, location, file hashes and
 capture boundaries. LeRobot `timestamp` remains the relative fixed-FPS training
-clock; it now corresponds to a grid in real time. Unstamped legacy robot messages
+clock and corresponds to the sampling grid. Unstamped robot messages
 explicitly use receive time while retaining source timestamp zero. Such rows do
 not imply hardware sampling-time accuracy.
 
-Use a new experiment for this capture contract; existing pre-migration datasets
-remain inspectable but cannot be silently appended with bag-aligned episodes.
+Use a new experiment for this capture contract. Historical LeRobot v3 timing
+sidecars remain readable.
 
 The collector loads ROS1 from the tracked Python 3.12 overlay and A1 SDK without
 adding Ubuntu's system Python packages. This keeps LeRobot resume isolated from

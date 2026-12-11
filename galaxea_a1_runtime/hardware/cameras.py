@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import fcntl
 import os
 import time
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 from galaxea_a1_runtime.configuration.system import (
     SystemCameraDeviceConfig,
@@ -20,6 +21,7 @@ from galaxea_a1_runtime.hardware.camera_reader import (
     LatestCameraReader,
     close_camera_resources,
 )
+from galaxea_a1_runtime.runtime.local_ipc import prepare_unix_socket, process_state_root
 
 __all__ = [
     "CameraReader",
@@ -30,6 +32,7 @@ __all__ = [
     "RealSenseColorCamera",
     "RealSenseDeviceInfo",
     "RealSenseFrameSet",
+    "acquire_camera_ownership",
     "close_camera_resources",
     "open_configured_camera",
     "realsense_device_info",
@@ -56,6 +59,8 @@ REALSENSE_WARMUP_MARGIN_S = 5.0
 class RealSenseFrameSet:
     color_bgr: np.ndarray
     depth_mm: np.ndarray | None = None
+    capture_monotonic_s: float | None = None
+    capture_wall_s: float | None = None
 
 
 @dataclass(frozen=True)
@@ -63,6 +68,23 @@ class RealSenseDeviceInfo:
     name: str
     serial: str
     usb_type: str
+
+
+def acquire_camera_ownership() -> BinaryIO:
+    """Hold the returned file open until all camera handles have been released."""
+    root = process_state_root()
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    owner = (root / "a1-camera-owner.lock").open("ab")
+    try:
+        try:
+            fcntl.flock(owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise RuntimeError("A1 cameras already have an owner") from exc
+        prepare_unix_socket(root / "a1-camera-bridge.sock")
+    except BaseException:
+        owner.close()
+        raise
+    return owner
 
 
 class RealSenseColorCamera:
@@ -114,7 +136,9 @@ class RealSenseColorCamera:
                 "Plug the RealSense into a SuperSpeed USB3 port/cable, or lower "
                 "the tracked front camera config before recording."
             )
-        self._enable_depth = enable_depth
+        self._depth_scale: float | None = None
+        self._last_color_number = -1
+        self._last_depth_number = -1
         self.pipeline = rs.pipeline()
         cfg = rs.config()
         if info.serial:
@@ -131,6 +155,17 @@ class RealSenseColorCamera:
             )
         try:
             profile = self.pipeline.start(cfg)
+            self._color_intrinsics = (
+                profile.get_stream(rs.stream.color)
+                .as_video_stream_profile()
+                .get_intrinsics()
+            )
+            if enable_depth:
+                self._depth_scale = float(
+                    profile.get_device().first_depth_sensor().get_depth_scale()
+                )
+                if not np.isfinite(self._depth_scale) or self._depth_scale <= 0:
+                    raise RuntimeError("RealSense returned an invalid depth scale")
             self._align = (
                 rs.align(rs.stream.color)
                 if enable_depth and align_depth_to_color
@@ -156,28 +191,82 @@ class RealSenseColorCamera:
 
     def read_frameset(self) -> RealSenseFrameSet | None:
         frames = self.pipeline.poll_for_frames()
-        return self._decode_frames(frames) if frames else None
-
-    def _decode_frames(self, frames: Any) -> RealSenseFrameSet | None:
         if not frames:
             return None
-        if self._align is not None:
-            frames = self._align.process(frames)
+        # Stamp SDK delivery before alignment and copying, on shared host clocks.
+        return self._decode_frames(frames, time.monotonic(), time.time())
+
+    def _decode_frames(
+        self, frames: Any, capture_monotonic_s: float, capture_wall_s: float
+    ) -> RealSenseFrameSet | None:
         color_frame = frames.get_color_frame()
         if not color_frame:
             return None
+        color_number = color_frame.get_frame_number()
+        if color_number <= self._last_color_number:
+            return None
+        depth_number = self._last_depth_number
+        if self._depth_scale is not None:
+            raw_depth = frames.get_depth_frame()
+            if not raw_depth:
+                return None
+            depth_number = raw_depth.get_frame_number()
+            if depth_number <= self._last_depth_number:
+                return None
+        if self._align is not None:
+            frames = self._align.process(frames)
         depth_mm = None
-        if self._enable_depth:
+        if self._depth_scale is not None:
             depth_frame = frames.get_depth_frame()
             if not depth_frame:
                 return None
-            depth_mm = np.asanyarray(depth_frame.get_data()).astype(
-                np.uint16, copy=False
+            z16 = np.asanyarray(depth_frame.get_data())
+            depth_mm = (
+                np.rint(z16 * self._depth_scale * 1000.0)
+                .clip(0, 65535)
+                .astype(np.uint16)
             )
+        self._last_color_number = color_number
+        self._last_depth_number = depth_number
         return RealSenseFrameSet(
-            color_bgr=np.asanyarray(color_frame.get_data()),
+            color_bgr=np.asanyarray(color_frame.get_data()).copy(),
             depth_mm=depth_mm,
+            capture_monotonic_s=capture_monotonic_s,
+            capture_wall_s=capture_wall_s,
         )
+
+    def intrinsics_dict(self) -> dict[str, Any]:
+        """Return full-frame color calibration in camera_info.json format."""
+        intr = self._color_intrinsics
+        model = intr.model.name
+        coeffs = list(intr.coeffs)
+        if model in {"none", "brown_conrady", "modified_brown_conrady"}:
+            model = "plumb_bob"
+        elif model == "kannala_brandt4":
+            model = "equidistant"
+            coeffs = coeffs[:4]
+        return {
+            "width": intr.width,
+            "height": intr.height,
+            "distortion_model": model,
+            "d": coeffs,
+            "k": [intr.fx, 0.0, intr.ppx, 0.0, intr.fy, intr.ppy, 0.0, 0.0, 1.0],
+            "r": [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+            "p": [
+                intr.fx,
+                0.0,
+                intr.ppx,
+                0.0,
+                0.0,
+                intr.fy,
+                intr.ppy,
+                0.0,
+                0.0,
+                0.0,
+                1.0,
+                0.0,
+            ],
+        }
 
     def read_bgr(self) -> np.ndarray | None:
         frameset = self.read_frameset()
@@ -383,28 +472,27 @@ def _configure_realsense_color_sensor(
     auto_white_balance: bool,
     white_balance: int | None,
 ) -> None:
-    sensors = profile.get_device().query_sensors()
-    color_sensor = _find_realsense_color_sensor(sensors)
+    color_sensor = next(
+        (
+            sensor
+            for sensor in profile.get_device().query_sensors()
+            if any(
+                stream.stream_type() == rs.stream.color
+                for stream in sensor.get_stream_profiles()
+            )
+        ),
+        None,
+    )
     if color_sensor is None:
-        return
+        raise RuntimeError("RealSense color sensor could not be identified")
     color_sensor.set_option(rs.option.enable_auto_exposure, 1 if auto_exposure else 0)
     if not auto_exposure:
         assert exposure is not None and gain is not None
         color_sensor.set_option(rs.option.exposure, float(exposure))
         color_sensor.set_option(rs.option.gain, float(gain))
-    if color_sensor.supports(rs.option.enable_auto_white_balance):
-        color_sensor.set_option(
-            rs.option.enable_auto_white_balance, 1 if auto_white_balance else 0
-        )
-    if not auto_white_balance and color_sensor.supports(rs.option.white_balance):
+    color_sensor.set_option(
+        rs.option.enable_auto_white_balance, 1 if auto_white_balance else 0
+    )
+    if not auto_white_balance:
         assert white_balance is not None
         color_sensor.set_option(rs.option.white_balance, float(white_balance))
-
-
-def _find_realsense_color_sensor(sensors: Any) -> Any | None:
-    for sensor in sensors:
-        if sensor.supports(rs.option.enable_auto_white_balance):
-            return sensor
-    if len(sensors) >= 2:
-        return sensors[1]
-    return None

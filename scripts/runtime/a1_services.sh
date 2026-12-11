@@ -2,7 +2,7 @@
 # Shared, app-agnostic Docker/ROS service primitives for A1 runtime entrypoints.
 # Callers own lifecycle, tracker selection, UI, and failure cleanup policy.
 
-source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/a1_console.sh"
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/a1_processes.sh"
 
 A1_ROS_PREFIX='source /opt/ros/noetic/setup.bash && source "${A1_SDK_ROOT}/install/setup.bash"'
 A1_MANAGED_CONTAINER_LABEL='io.galaxea.a1-runtime.managed=true'
@@ -10,9 +10,8 @@ A1_CONTAINER_PYTHONPATH='/workspace:/opt/embodied_ops'
 A1_OBSERVABILITY_PREFIX="${A1_OBSERVABILITY_PREFIX:-a1-observability}"
 A1_OBSERVABILITY_ROSCORE_CONTAINER="${A1_OBSERVABILITY_PREFIX}-roscore"
 A1_OBSERVABILITY_TELEMETRY_CONTAINER="${A1_OBSERVABILITY_PREFIX}-telemetry"
-A1_OBSERVABILITY_VISER_CONTAINER="${A1_OBSERVABILITY_PREFIX}-viser"
-A1_OBSERVABILITY_BRIDGE_CONTAINER="${A1_OBSERVABILITY_PREFIX}-ros1-bridge"
-A1_OBSERVABILITY_NATIVE_CONTAINER="${A1_OBSERVABILITY_PREFIX}-native"
+A1_WORKSPACE_PROCESS="a1-workspace"
+A1_WORKSPACE_LOG="${A1_PROCESS_STATE_ROOT}/${A1_WORKSPACE_PROCESS}.log"
 
 a1_require_runtime_value() {
   local name="$1"
@@ -83,13 +82,13 @@ a1_container_run() {
       )
       ;;
     telemetry)
-      local host_state_root="${A1_PROCESS_STATE_ROOT:-${XDG_RUNTIME_DIR:-/tmp}/galaxea-a1-runtime-${UID}}"
-      mkdir -p "${host_state_root}"
+      mkdir -p -m 700 "${A1_PROCESS_STATE_ROOT}" || return
       access_args+=(
-        -v "${host_state_root}:/run/galaxea-a1-runtime:ro"
+        -v "${A1_PROCESS_STATE_ROOT}:/run/galaxea-a1-runtime:rw"
       )
       environment_args+=(
         -e A1_PROCESS_STATE_ROOT=/run/galaxea-a1-runtime
+        -e ROS_HOME=/tmp/a1-telemetry-ros
       )
       ;;
     *)
@@ -191,44 +190,33 @@ a1_container_is_running() {
   [[ "$(docker inspect --format '{{.State.Running}}' "$1" 2>/dev/null || true)" == "true" ]]
 }
 
-a1_observation_probe_host() {
-  if [[ "$1" == "0.0.0.0" ]]; then
+a1_workspace_probe_host() {
+  # The default wildcard listener is always probed over loopback.
+  if [[ "${VISER_BIND}" == "0.0.0.0" ]]; then
     printf '%s\n' "127.0.0.1"
   else
-    printf '%s\n' "$1"
+    printf '%s\n' "${VISER_BIND}"
   fi
 }
 
-a1_observation_endpoint_is_listening() {
-  timeout 1 bash -c '</dev/tcp/"$1"/"$2"' _ "$1" "$2" 2>/dev/null
+a1_workspace_is_ready() {
+  a1_process_is_running "${A1_WORKSPACE_PROCESS}" || return
+  curl --fail --silent --noproxy '*' --max-time 1 \
+    "http://$(a1_workspace_probe_host):${VISER_PORT}/" >/dev/null
 }
 
-a1_observability_core_is_ready() {
+a1_telemetry_is_ready() {
   a1_container_is_running "${A1_OBSERVABILITY_TELEMETRY_CONTAINER}" &&
-    a1_container_is_running "${A1_OBSERVABILITY_BRIDGE_CONTAINER}" &&
-    a1_container_is_running "${A1_OBSERVABILITY_NATIVE_CONTAINER}"
-}
-
-a1_observation_viewer_is_ready() {
-  local viewer="$1"
-  local container="$2"
-  local bind="$3"
-  local port="$4"
-  local probe_host
-  probe_host="$(a1_observation_probe_host "${bind}")"
-  a1_container_is_running "${container}" || return
-  if [[ "${viewer}" == viser ]]; then
-    docker logs "${container}" 2>&1 | grep -Fx "A1 Workspace ready at http://${bind}:${port}" >/dev/null &&
-      curl --fail --silent --noproxy '*' --max-time 1 "http://${probe_host}:${port}/health" >/dev/null
-  else
-    a1_observation_endpoint_is_listening "${probe_host}" "${port}"
-  fi
+    A1_PROCESS_STATE_ROOT="${A1_PROCESS_STATE_ROOT}" PYTHONPATH="${ROOT}" \
+      "${ROOT}/.venv/bin/python" -c '
+from galaxea_a1_runtime.apps.observability.ipc import TelemetryIpcClient
+raise SystemExit(TelemetryIpcClient().poll() is None)
+' >/dev/null 2>&1
 }
 
 a1_observability_locked() (
-  local state_root="${A1_PROCESS_STATE_ROOT:-${XDG_RUNTIME_DIR:-/tmp}/galaxea-a1-runtime-${UID}}"
-  mkdir -p "${state_root}"
-  exec 9>"${state_root}/observation.lock"
+  mkdir -p -m 700 "${A1_PROCESS_STATE_ROOT}" || return
+  exec 9>"${A1_PROCESS_STATE_ROOT}/observation.lock" || return
   flock -x 9 || return
   "$@"
 )
@@ -241,8 +229,7 @@ a1_stop_observability_roscore_if_unused() {
   local active_name
   while IFS= read -r active_name; do
     [[ -z "${active_name}" ]] && continue
-    if [[ "${active_name}" != "${A1_OBSERVABILITY_ROSCORE_CONTAINER}" &&
-      "${active_name}" != "a1-ros2-cameras" ]]; then
+    if [[ "${active_name}" != "${A1_OBSERVABILITY_ROSCORE_CONTAINER}" ]]; then
       return 0
     fi
   done < <(
@@ -268,7 +255,7 @@ a1_ensure_roscore() {
   if timeout 1 bash -c '</dev/tcp/127.0.0.1/11311' >/dev/null 2>&1; then
     return 0
   fi
-  a1_container_run core "${container}" "${A1_ROS_PREFIX} && exec roscore"
+  a1_container_run core "${container}" "${A1_ROS_PREFIX} && exec roscore" || return
   a1_require_runtime_value ROS_MASTER_STARTUP_TIMEOUT_S
   local deadline=$((SECONDS + ${ROS_MASTER_STARTUP_TIMEOUT_S%.*}))
   until timeout 1 bash -c '</dev/tcp/127.0.0.1/11311' >/dev/null 2>&1; do
@@ -375,72 +362,85 @@ a1_start_command_relay() {
       --config '/workspace/${relative_config}'"
 }
 
-a1_run_ros2_observability() {
-  PYTHONPATH="${ROOT}" "${ROOT}/.venv/bin/python" \
-    "${ROOT}/scripts/apps/observability/runtime.py" --config "${SYSTEM_CONFIG_PATH}" "$@"
-}
-
-a1_start_observability_core() {
-  if a1_observability_core_is_ready; then
+_a1_start_telemetry() {
+  a1_ensure_roscore "${A1_OBSERVABILITY_ROSCORE_CONTAINER}" || return
+  if a1_telemetry_is_ready; then
     return 0
   fi
-  local relative_config="${SYSTEM_CONFIG_PATH#${ROOT}/}"
+
+  local relative_config="${SYSTEM_CONFIG_PATH#"${ROOT}/"}"
   if [[ "${relative_config}" == "${SYSTEM_CONFIG_PATH}" ]]; then
     a1_fail "System config must be inside the repository for Docker: ${SYSTEM_CONFIG_PATH}"
     return 2
   fi
-  local containers=(
-    "${A1_OBSERVABILITY_TELEMETRY_CONTAINER}"
-    "${A1_OBSERVABILITY_BRIDGE_CONTAINER}"
-    "${A1_OBSERVABILITY_NATIVE_CONTAINER}"
-  )
-  a1_remove_runtime_containers "${containers[@]}"
-  if ! a1_container_run telemetry "${containers[0]}" \
-    "${A1_ROS_PREFIX} && exec python3.12 \
-      /workspace/scripts/apps/observability/legacy.py \
-      --config '/workspace/${relative_config}'" ||
-    ! a1_run_ros2_observability core "${containers[1]}" "${containers[2]}" ||
-    ! docker exec "${containers[2]}" bash -lc \
-      "source /opt/ros/jazzy/setup.bash && exec python3 -m galaxea_a1_runtime.apps.observability.probe --config '/workspace/${relative_config}'"; then
-    a1_remove_runtime_containers "${containers[@]}"
-    return 1
+  local container="${A1_OBSERVABILITY_TELEMETRY_CONTAINER}"
+  local container_config
+  printf -v container_config '%q' "/workspace/${relative_config}"
+  local run_as_user="setpriv --reuid=${UID} --regid=$(id -g) --clear-groups"
+  # uv's interpreter symlink may target the image's root-only home.
+  a1_container_run telemetry "${container}" "
+    set -e
+    ${A1_ROS_PREFIX}
+    python=/opt/a1-python/bin/python3.12
+    if ! ${run_as_user} test -x "\${python}"; then
+      interpreter=\$(readlink -f "\${python}")
+      cp -a "\${interpreter%/bin/*}" /opt/a1-telemetry-python
+      chmod -R a+rX /opt/a1-telemetry-python
+      python=/opt/a1-telemetry-python/bin/python3.12
+      export PYTHONPATH="/opt/a1-python/lib/python3.12/site-packages:\${PYTHONPATH}"
+    fi
+    exec ${run_as_user} "\${python}" /workspace/scripts/apps/observability/legacy.py --config ${container_config}
+  " || return
+  local deadline=$((SECONDS + ${OBSERVABILITY_STARTUP_TIMEOUT_S%.*}))
+  until a1_telemetry_is_ready; do
+    if ! a1_require_running_container "${container}" "Noetic telemetry IPC" ||
+      (( SECONDS >= deadline )); then
+      docker logs --tail 30 "${container}" >&2 || true
+      a1_remove_runtime_containers "${container}"
+      a1_fail "Noetic telemetry did not serve a snapshot."
+      return 1
+    fi
+    sleep 0.25
+  done
+}
+
+a1_start_telemetry() {
+  if [[ "${OBSERVABILITY_ENABLED}" == "true" ]]; then
+    a1_observability_locked _a1_start_telemetry
   fi
 }
 
-a1_start_observation_viewer() {
-  local viewer="$1"
-  local container="$2"
-  local bind="$3"
-  local port="$4"
-  a1_require_runtime_value OBSERVABILITY_ENABLED || return
-  if [[ "${OBSERVABILITY_ENABLED}" != "true" ]]; then
+_a1_start_viser() {
+  _a1_start_telemetry || return
+  if a1_workspace_is_ready; then
     return 0
   fi
-  local probe_host
-  probe_host="$(a1_observation_probe_host "${bind}")"
-  a1_start_observability_core || return
-  if a1_observation_viewer_is_ready "${viewer}" "${container}" "${bind}" "${port}"; then
-    return 0
+  if a1_process_is_running "${A1_WORKSPACE_PROCESS}"; then
+    a1_process_stop "${A1_WORKSPACE_PROCESS}" "${OBSERVABILITY_SHUTDOWN_TIMEOUT_S}" || return
   fi
-  if a1_observation_endpoint_is_listening "${probe_host}" "${port}"; then
-    a1_fail "Observation port ${port} is owned by an unexpected or unhealthy service."
+  if timeout 1 bash -c '</dev/tcp/"$1"/"$2"' _ "$(a1_workspace_probe_host)" "${VISER_PORT}" 2>/dev/null; then
+    a1_fail "Workspace port ${VISER_PORT} is already in use."
     return 2
   fi
-  a1_remove_runtime_containers "${container}"
-  a1_run_ros2_observability "${viewer}" "${container}" || return
-  local deadline=$((SECONDS + ${FOXGLOVE_STARTUP_TIMEOUT_S%.*}))
-  while ! a1_observation_viewer_is_ready "${viewer}" "${container}" "${bind}" "${port}"; do
-    if ! a1_require_running_container "${container}" "${viewer}" || (( SECONDS >= deadline )); then
-      docker logs --tail 30 "${container}" >&2 || true
-      a1_remove_runtime_containers "${container}"
-      a1_fail "${viewer} did not become ready on port ${port}."
+  a1_process_start "${A1_WORKSPACE_PROCESS}" "${ROOT}" "${A1_WORKSPACE_LOG}" \
+    env A1_PROCESS_STATE_ROOT="${A1_PROCESS_STATE_ROOT}" \
+    "${ROOT}/.venv/bin/python" -m galaxea_a1_runtime.apps.teleop.viser_view \
+    --config "${SYSTEM_CONFIG_PATH}" 9>&- || return
+
+  local deadline=$((SECONDS + ${OBSERVABILITY_STARTUP_TIMEOUT_S%.*}))
+  until a1_workspace_is_ready; do
+    if ! a1_process_is_running "${A1_WORKSPACE_PROCESS}" || (( SECONDS >= deadline )); then
+      tail -n 30 "${A1_WORKSPACE_LOG}" >&2 || true
+      a1_process_stop "${A1_WORKSPACE_PROCESS}" "${OBSERVABILITY_SHUTDOWN_TIMEOUT_S}" || true
+      a1_fail "A1 Workspace did not become ready on ${VISER_BIND}:${VISER_PORT}."
       return 1
     fi
-    sleep 0.5
+    sleep 0.25
   done
 }
 
 a1_start_viser() {
-  a1_observability_locked a1_start_observation_viewer viser \
-    "${A1_OBSERVABILITY_VISER_CONTAINER}" "${VISER_BIND}" "${VISER_PORT}"
+  if [[ "${OBSERVABILITY_ENABLED}" == "true" ]]; then
+    a1_observability_locked _a1_start_viser
+  fi
 }

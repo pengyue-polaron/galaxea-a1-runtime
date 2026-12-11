@@ -15,7 +15,7 @@ if str(ROOT_DIR) not in sys.path:
 
 from galaxea_a1_runtime.runtime.ros1_env import configure_ros1_python
 
-configure_ros1_python(ROOT_DIR, remove_ros2=True)
+configure_ros1_python(ROOT_DIR)
 
 import numpy as np
 import rospy

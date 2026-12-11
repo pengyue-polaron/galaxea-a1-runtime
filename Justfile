@@ -78,15 +78,6 @@ ros-python-check:
 models:
     {{vpy}} {{repo}}/scripts/models/model_store.py doctor --repo-root "{{repo}}"
 
-# Build the official ROS 2 camera, synchronization and recording environment.
-ros2-setup:
-    docker build -t galaxea-a1-runtime/ros2-jazzy:local -f {{repo}}/docker/ros2/Dockerfile {{repo}}
-    docker build -t galaxea-a1-runtime/ros1-bridge:local -f {{repo}}/docker/ros1-bridge/Dockerfile {{repo}}
-
-# Inspect native ROS 2 camera topics or record a bounded raw MCAP capture.
-ros2 *args:
-    {{vpy}} -m galaxea_a1_runtime.apps.cameras.ros2_tools {{args}}
-
 # Build the isolated upstream TRAC-IK adapter without hardware access.
 trac-ik-setup:
     {{vpy}} -m galaxea_a1_runtime.apps.trac_ik_setup
@@ -117,12 +108,10 @@ hardware *args:
 rosbag *args:
     {{repo}}/scripts/apps/recording/a1_rosbag.sh {{args}}
 
+# Inspect the host Camera Bridge. Pass --exclusive for a direct SDK check.
+[positional-arguments]
 camera-check *args:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    scripts/apps/cameras/a1_camera_web_runtime.sh stop
-    trap 'scripts/apps/cameras/a1_camera_web_runtime.sh start' EXIT
-    {{vpy}} scripts/apps/cameras/a1_camera_diagnostics.py {{args}}
+    {{vpy}} scripts/apps/cameras/a1_camera_diagnostics.py "$@"
 
 # Start, stop, inspect, or read logs from the persistent cameras.
 cameras action="start":
@@ -266,7 +255,7 @@ logs:
 
 # ── Dataset ─────────────────────────────────────────────────────────────────
 
-# Export a finalized raw collection episode without opening hardware.
+# Export a finalized native raw episode without opening hardware.
 bag-export episode *args:
     {{vpy}} -m galaxea_a1_runtime.apps.teleop.bag_export "{{episode}}" {{args}}
 
@@ -274,7 +263,7 @@ bag-export episode *args:
 bag-export-pending *args:
     {{vpy}} -m galaxea_a1_runtime.apps.teleop.export_queue {{args}}
 
-# Rebuild a readable bag from closed parts after an interrupted recording.
+# Recover closed parts of an interrupted native recording.
 bag-recover episode *args:
     {{vpy}} -m galaxea_a1_runtime.apps.teleop.bag_recover "{{episode}}" {{args}}
 

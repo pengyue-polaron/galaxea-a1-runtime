@@ -11,14 +11,14 @@ import sys
 import time
 from pathlib import Path
 
-# Keep ROS1 ahead of any ROS2 paths, and expose A1 custom messages.
+# Expose ROS1 and A1 custom messages before loading the bridge.
 ROOT_DIR = Path(__file__).resolve().parents[3]
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
 from galaxea_a1_runtime.runtime.ros1_env import configure_ros1_python
 
-configure_ros1_python(ROOT_DIR, remove_ros2=True)
+configure_ros1_python(ROOT_DIR)
 
 import numpy as np
 

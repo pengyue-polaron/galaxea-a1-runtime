@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
 
 from embodied_ops import announce_episode_outcome
 from embodied_ops.operator_panel import announce_input, announce_progress
@@ -43,13 +42,11 @@ class TeleopEpisodeSession:
         config: TeleopConfig,
         identity: DirectDatasetIdentity,
         task: str,
-        ros_state: Any,
         cameras: TeleopCameraSession,
     ) -> None:
         self.config = config
         self.identity = identity
         self.task = task
-        self.ros_state = ros_state
         self.cameras = cameras
 
     def record(
@@ -66,7 +63,6 @@ class TeleopEpisodeSession:
                 experiment=self.identity.experiment,
                 task=self.task,
                 cameras=self.cameras,
-                ros_state=self.ros_state,
                 on_ready=lambda: self._announce_recording_ready(
                     episode_index, on_recording_ready
                 ),

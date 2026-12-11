@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import subprocess
 import time
 from argparse import Namespace
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -31,6 +33,11 @@ def parse_args(argv: list[str] | None = None) -> Namespace:
         default=REPO_ROOT / SYSTEM_CONFIG,
         help="Tracked physical system TOML config.",
     )
+    parser.add_argument(
+        "--exclusive",
+        action="store_true",
+        help="Temporarily stop the host camera owner to probe the SDK directly.",
+    )
     return parser.parse_args(argv)
 
 
@@ -39,19 +46,107 @@ def main(argv: list[str] | None = None) -> int:
     from galaxea_a1_runtime.configuration.system import load_system_config
 
     system = load_system_config(args.config, repo_root=REPO_ROOT)
-    return capture_diagnostics(system)
+    if not args.exclusive:
+        return capture_diagnostics(system)
+    runtime = REPO_ROOT / "scripts/apps/cameras/a1_camera_web_runtime.sh"
+    command = [str(runtime), "--config", str(system.path)]
+    subprocess.run([*command, "stop"], check=True)
+    try:
+        return capture_diagnostics(system, exclusive=True)
+    finally:
+        subprocess.run([*command, "start"], check=True)
 
 
 def cli(argv: list[str] | None = None) -> int:
     try:
         return main(argv)
-    except RuntimeError as exc:
+    except (OSError, RuntimeError, subprocess.CalledProcessError) as exc:
         failure(str(exc))
         return 1
 
 
-def capture_diagnostics(system: SystemConfig) -> int:
+@dataclass(frozen=True)
+class _DiagnosticFrames:
+    front: np.ndarray
+    wrist: np.ndarray
+    depth: np.ndarray | None
+    wrist_source: str
+    front_usb: str
+    rates: dict[str, float]
+
+
+def capture_diagnostics(system: SystemConfig, *, exclusive: bool = False) -> int:
     import cv2
+
+    frames = _capture_exclusive(system) if exclusive else _capture_bridge(system)
+    diagnostic = system.camera_diagnostics
+    out_dir = diagnostic.output_root / datetime.now().strftime("%Y%m%d_%H%M%S")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    front_path = out_dir / "cam0_front.jpg"
+    wrist_path = out_dir / "cam1_wrist.jpg"
+    sheet_path = out_dir / "contact_sheet.jpg"
+    jpeg_params = [int(cv2.IMWRITE_JPEG_QUALITY), diagnostic.jpeg_quality]
+    _write_image(front_path, frames.front, jpeg_params)
+    _write_image(wrist_path, frames.wrist, jpeg_params)
+    sheet_images = [
+        ("cam0 front", frames.front),
+        (f"cam1 wrist {frames.wrist_source}", frames.wrist),
+    ]
+    if frames.depth is not None:
+        depth_path = out_dir / "cam0_depth.png"
+        depth_preview_path = out_dir / "cam0_depth_preview.jpg"
+        preview = depth_preview(frames.depth)
+        _write_image(depth_path, frames.depth)
+        _write_image(depth_preview_path, preview, jpeg_params)
+        sheet_images.append(("cam0 depth", preview))
+    _write_image(sheet_path, contact_sheet(tuple(sheet_images)), jpeg_params)
+
+    print(f"cam0_usb={frames.front_usb}")
+    print(f"config={system.path}")
+    for name, rate in frames.rates.items():
+        print(f"{name}={rate:.2f}")
+    print(f"cam0_front={front_path}")
+    if frames.depth is not None:
+        print(f"cam0_depth={depth_path}")
+        print(f"cam0_depth_preview={depth_preview_path}")
+    print(f"cam1_wrist={wrist_path}")
+    print(f"contact_sheet={sheet_path}")
+    return 0
+
+
+def _capture_bridge(system: SystemConfig) -> _DiagnosticFrames:
+    from galaxea_a1_runtime.hardware.camera_bridge import CameraBridgeReaders
+
+    readers = CameraBridgeReaders(system.cameras)
+    diagnostic = system.camera_diagnostics
+    try:
+        readers.start(timeout_s=diagnostic.frame_timeout_s)
+        front, wrist = readers.wait_for_pair(
+            deadline=time.monotonic() + diagnostic.frame_timeout_s,
+        )
+        rates = {}
+        if diagnostic.rate_probe_s > 0:
+            first = front
+            time.sleep(diagnostic.rate_probe_s)
+            front, wrist = readers.wait_for_pair(
+                deadline=time.monotonic() + diagnostic.frame_timeout_s,
+                after_seq=first.seq,
+            )
+            elapsed = front.monotonic_s - first.monotonic_s
+            rates["paired_fps"] = (front.seq - first.seq) / elapsed
+        return _DiagnosticFrames(
+            front=front.value.color_bgr,
+            wrist=wrist.value,
+            depth=front.value.depth_mm,
+            wrist_source=readers.metadata.wrist_source,
+            front_usb=readers.metadata.front_usb_type,
+            rates=rates,
+        )
+    finally:
+        readers.close()
+
+
+def _capture_exclusive(system: SystemConfig) -> _DiagnosticFrames:
     import numpy as np
 
     from galaxea_a1_runtime.configuration.system import SystemRealSenseCameraConfig
@@ -60,6 +155,7 @@ def capture_diagnostics(system: SystemConfig) -> int:
         LatestCameraReader,
         RealSenseColorCamera,
         RealSenseFrameSet,
+        acquire_camera_ownership,
         close_camera_resources,
         open_configured_camera,
     )
@@ -67,107 +163,78 @@ def capture_diagnostics(system: SystemConfig) -> int:
     front_config = system.cameras.front
     wrist_config = system.cameras.wrist
     diagnostic = system.camera_diagnostics
-    out_dir = diagnostic.output_root / datetime.now().strftime("%Y%m%d_%H%M%S")
-    out_dir.mkdir(parents=True, exist_ok=True)
-
-    front: ColorCamera | None = None
-    wrist: ColorCamera | None = None
-    front_reader: LatestCameraReader | None = None
-    wrist_reader: LatestCameraReader | None = None
-    try:
-        front = open_configured_camera(
-            front_config,
-            warmup_frames=system.cameras.warmup_frames,
-            enable_depth=(
-                front_config.depth
-                if isinstance(front_config, SystemRealSenseCameraConfig)
-                else False
-            ),
-        )
-        wrist = open_configured_camera(
-            wrist_config,
-            warmup_frames=system.cameras.warmup_frames,
-            enable_depth=False,
-        )
-        front_reader = LatestCameraReader(
-            "front",
-            front.read_frameset
-            if isinstance(front, RealSenseColorCamera)
-            else front.read_bgr,
-        )
-        wrist_reader = LatestCameraReader("wrist", wrist.read_bgr)
-        front_reader.start()
-        wrist_reader.start()
-        readers = (front_reader, wrist_reader)
-        _wait_for_latest_samples(readers, timeout_s=diagnostic.frame_timeout_s)
-        rates = probe_camera_rates(
-            readers,
-            duration_s=diagnostic.rate_probe_s,
-            front_target_fps=front_config.fps,
-            wrist_target_fps=wrist_config.fps,
-        )
-        front_sample, wrist_sample = _latest_samples(readers)
-        front_frameset = front_sample.value
-        if isinstance(front_frameset, RealSenseFrameSet):
-            front_img = front_frameset.color_bgr
-        elif isinstance(front_frameset, np.ndarray):
-            front_img = front_frameset
-        else:
-            raise RuntimeError("front camera returned an invalid image")
-        wrist_img = wrist_sample.value
-        if not isinstance(wrist_img, np.ndarray):
-            raise RuntimeError("wrist camera returned an invalid image")
-        front_path = out_dir / "cam0_front.jpg"
-        wrist_path = out_dir / "cam1_wrist.jpg"
-        sheet_path = out_dir / "contact_sheet.jpg"
-        depth_path: Path | None = None
-        depth_preview_path: Path | None = None
-        jpeg_params = [int(cv2.IMWRITE_JPEG_QUALITY), diagnostic.jpeg_quality]
-        _write_image(front_path, front_img, jpeg_params)
-        _write_image(wrist_path, wrist_img, jpeg_params)
-        sheet_images: list[tuple[str, np.ndarray]] = [
-            ("cam0 front", front_img),
-            (f"cam1 wrist {wrist.label}", wrist_img),
-        ]
-        if isinstance(front_config, SystemRealSenseCameraConfig) and front_config.depth:
-            if not isinstance(front_frameset, RealSenseFrameSet):
-                raise RuntimeError("depth-enabled front camera returned no frameset")
-            if front_frameset.depth_mm is None:
-                raise RuntimeError(
-                    "RealSense depth is enabled but no depth frame was captured"
-                )
-            depth_path = out_dir / "cam0_depth.png"
-            depth_preview_path = out_dir / "cam0_depth_preview.jpg"
-            preview = depth_preview(front_frameset.depth_mm)
-            _write_image(depth_path, front_frameset.depth_mm)
-            _write_image(depth_preview_path, preview, jpeg_params)
-            sheet_images.append(("cam0 depth", preview))
-        _write_image(
-            sheet_path,
-            contact_sheet(tuple(sheet_images)),
-            jpeg_params,
-        )
-    finally:
-        close_camera_resources(
-            (wrist_reader, front_reader),
-            (wrist, front),
-        )
-
-    print(
-        f"cam0_usb={front.usb_type if isinstance(front, RealSenseColorCamera) else 'n/a'}"
-    )
-    print(f"config={system.path}")
-    if diagnostic.rate_probe_s > 0:
-        print(f"cam0_front_fps={rates['front']:.2f}")
-        print(f"cam1_wrist_fps={rates['wrist']:.2f}")
-    print(f"cam0_front={front_path}")
-    if depth_path is not None:
-        print(f"cam0_depth={depth_path}")
-    if depth_preview_path is not None:
-        print(f"cam0_depth_preview={depth_preview_path}")
-    print(f"cam1_wrist={wrist_path}")
-    print(f"contact_sheet={sheet_path}")
-    return 0
+    with acquire_camera_ownership():
+        front: ColorCamera | None = None
+        wrist: ColorCamera | None = None
+        front_reader: LatestCameraReader | None = None
+        wrist_reader: LatestCameraReader | None = None
+        try:
+            front = open_configured_camera(
+                front_config,
+                warmup_frames=system.cameras.warmup_frames,
+                enable_depth=(
+                    front_config.depth
+                    if isinstance(front_config, SystemRealSenseCameraConfig)
+                    else False
+                ),
+            )
+            wrist = open_configured_camera(
+                wrist_config,
+                warmup_frames=system.cameras.warmup_frames,
+                enable_depth=False,
+            )
+            front_reader = LatestCameraReader(
+                "front",
+                front.read_frameset
+                if isinstance(front, RealSenseColorCamera)
+                else front.read_bgr,
+            )
+            wrist_reader = LatestCameraReader("wrist", wrist.read_bgr)
+            front_reader.start()
+            wrist_reader.start()
+            readers = (front_reader, wrist_reader)
+            _wait_for_latest_samples(readers, timeout_s=diagnostic.frame_timeout_s)
+            rates = probe_camera_rates(
+                readers,
+                duration_s=diagnostic.rate_probe_s,
+                front_target_fps=front_config.fps,
+                wrist_target_fps=wrist_config.fps,
+            )
+            front_sample, wrist_sample = _latest_samples(readers)
+            front_frameset = front_sample.value
+            if isinstance(front_frameset, RealSenseFrameSet):
+                front_img = front_frameset.color_bgr
+            elif isinstance(front_frameset, np.ndarray):
+                front_img = front_frameset
+            else:
+                raise RuntimeError("front camera returned an invalid image")
+            wrist_img = wrist_sample.value
+            if not isinstance(wrist_img, np.ndarray):
+                raise RuntimeError("wrist camera returned an invalid image")
+            return _DiagnosticFrames(
+                front=front_img,
+                wrist=wrist_img,
+                depth=(
+                    front_frameset.depth_mm
+                    if isinstance(front_frameset, RealSenseFrameSet)
+                    else None
+                ),
+                wrist_source=wrist.label,
+                front_usb=front.usb_type
+                if isinstance(front, RealSenseColorCamera)
+                else "n/a",
+                rates={
+                    "cam0_front_fps": rates["front"],
+                    "cam1_wrist_fps": rates["wrist"],
+                }
+                if diagnostic.rate_probe_s > 0
+                else {},
+            )
+        finally:
+            close_camera_resources(
+                (wrist_reader, front_reader),
+                (wrist, front),
+            )
 
 
 def probe_camera_rates(

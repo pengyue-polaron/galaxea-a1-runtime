@@ -314,7 +314,7 @@ def build_a1_skill_service(
     Camera observation precedence:
     1. Explicit ``camera_reader`` if provided.
     2. ``direct_cameras=True`` -> starts opt-in ROS-free ``DirectCameraService``
-       (exclusive device owner; do not combine with the ROS 2 camera container).
+       (exclusive device owner, available while the host camera daemon is stopped).
     3. ``camera_preview_url`` (or live ``real`` backend default from
        ``system.web_preview``, typically ``http://127.0.0.1:8088``, when neither
        ``camera_reader`` nor ``direct_cameras`` is set) -> read-only
@@ -443,7 +443,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--direct-cameras",
         action="store_true",
-        help="Opt-in ROS-free DirectCameraService (do not run with ROS 2 cameras)",
+        help="Use exclusive SDK capture while the host camera daemon is stopped",
     )
     args = parser.parse_args(argv)
     return serve_a1_skill_server(

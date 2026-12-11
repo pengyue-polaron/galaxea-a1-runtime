@@ -9,12 +9,14 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from embodied_ops.export_queue import (
+    MANIFEST_NAME,
     load_recording_manifest as _load_manifest,
     raw_recordings,
     recordings_root as _recordings_root,
 )
 from galaxea_a1_runtime.apps.teleop.bag_contract import (
     CAPTURE_CONTRACT,
+    is_native_recording,
     lock_recording,
 )
 from galaxea_a1_runtime.console import info, warning
@@ -31,8 +33,16 @@ def recordings_root(config) -> Path:
     return _recordings_root(config.collection.dataset_root.parent)
 
 
+def _native_recordings(root: Path) -> list[tuple[Path, dict]]:
+    return [
+        (bag, manifest)
+        for bag, manifest in raw_recordings(root)
+        if is_native_recording(bag, manifest)
+    ]
+
+
 def enforce_raw_retention(config, *, protect: Iterable[Path] = ()) -> list[RemovedBag]:
-    """Rotate saved bags only when their whole take has a committed dataset."""
+    """Rotate native recordings after discard or whole-take dataset commit."""
 
     policy = config.collection.raw_retention
     if policy is None:
@@ -44,15 +54,18 @@ def enforce_raw_retention(config, *, protect: Iterable[Path] = ()) -> list[Remov
 
     removed: list[RemovedBag] = []
     retained: list[tuple[Path, dict[str, object]]] = []
-    for bag, manifest in raw_recordings(root):
+    native = _native_recordings(root)
+    for bag, manifest in native:
         if bag.resolve() in protected:
             continue
         if _is_abandoned(manifest):
-            removed.append(_remove(bag, root=root, reason="abandoned episode"))
+            item = remove_raw_episode(config, bag, reason="abandoned episode")
+            if item is not None:
+                removed.append(item)
         else:
             retained.append((bag, manifest))
 
-    total = _directory_bytes(root)
+    total = sum(_directory_bytes(bag) for bag, _ in native)
     if total <= policy.max_bytes:
         return removed
     exported = _committed_whole_takes(config.collection.dataset_root)
@@ -67,6 +80,8 @@ def enforce_raw_retention(config, *, protect: Iterable[Path] = ()) -> list[Remov
             continue
         try:
             with lock_recording(root.parent, manifest["bag_id"], exclusive=True):
+                if _load_manifest(bag) != manifest:
+                    continue
                 item = _remove(bag, root=root, reason="raw retention cap")
         except (BlockingIOError, ValueError):
             continue
@@ -74,7 +89,7 @@ def enforce_raw_retention(config, *, protect: Iterable[Path] = ()) -> list[Remov
         total -= item.bytes_freed
     if total > policy.max_bytes:
         warning(
-            f"Raw recordings remain at {total / 1e9:.1f} GB, above the "
+            f"Native raw recordings remain at {total / 1e9:.1f} GB, above the "
             f"{policy.max_bytes / 1e9:.1f} GB cap; remaining bags are "
             "protected, pending a whole-take export, or awaiting recovery"
         )
@@ -130,9 +145,19 @@ def remove_raw_episode(config, episode: Path, *, reason: str) -> RemovedBag | No
     root = recordings_root(config).resolve()
     path = _check_removable(episode, root)
     manifest = _load_manifest(path)
-    if manifest is None or not _is_abandoned(manifest):
+    if (
+        manifest is None
+        or not is_native_recording(path, manifest)
+        or not _is_abandoned(manifest)
+    ):
         return None
-    return _remove(path, root=root, reason=reason)
+    try:
+        with lock_recording(root.parent, manifest["bag_id"], exclusive=True):
+            if _load_manifest(path) == manifest:
+                return _remove(path, root=root, reason=reason)
+    except BlockingIOError:
+        pass
+    return None
 
 
 def raw_recordings_usage(config) -> tuple[int, int] | None:
@@ -140,7 +165,7 @@ def raw_recordings_usage(config) -> tuple[int, int] | None:
     if policy is None:
         return None
     root = recordings_root(config)
-    used = _directory_bytes(root) if root.is_dir() else 0
+    used = sum(_directory_bytes(bag) for bag, _ in _native_recordings(root))
     return used, policy.max_bytes
 
 
@@ -169,12 +194,9 @@ def _is_abandoned(manifest: dict[str, object]) -> bool:
 
 
 def _age_key(item: tuple[Path, dict[str, object]]) -> tuple[int, str]:
-    path, manifest = item
-    end_ns = manifest.get("end_ns")
-    if isinstance(end_ns, int) and not isinstance(end_ns, bool) and end_ns > 0:
-        return (end_ns, path.name)
+    path, _ = item
     try:
-        return (path.stat().st_mtime_ns, path.name)
+        return ((path / MANIFEST_NAME).stat().st_mtime_ns, path.name)
     except OSError:
         return (0, path.name)
 

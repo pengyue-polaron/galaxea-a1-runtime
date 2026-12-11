@@ -60,11 +60,7 @@ class _A1CameraStreamProvider:
         return ("front", "wrist")
 
     def latest_frame(self, role: str, now_s: float) -> CameraFrame | None:
-        current = self._telemetry.current_frame(role, now_s)
-        if current is None:
-            return None
-        seq, jpeg = current
-        return CameraFrame(role=role, jpeg_bytes=jpeg, seq=int(seq), monotonic_s=now_s)
+        return self._telemetry.current_frame(role, now_s)
 
 
 def serve_workspace(system, telemetry) -> None:

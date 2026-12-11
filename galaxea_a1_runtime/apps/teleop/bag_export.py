@@ -1,4 +1,4 @@
-"""Offline, reproducible MCAP-to-LeRobot conversion with source timing records."""
+"""Offline conversion of native A1 recordings to LeRobot with source timing."""
 
 from __future__ import annotations
 
@@ -18,12 +18,17 @@ import numpy as np
 from embodied_ops.collection import LeadingStillnessTrimmer
 
 from galaxea_a1_runtime.apps.teleop.bag_contract import (
+    ACTION_ROLES,
+    CAPTURE_CLOCK,
     CAPTURE_CONTRACT,
+    IMAGE_ROLES,
     MANIFEST_NAME,
+    STATE_ROLES,
     collection_export_lock,
     config_fingerprint,
     file_digest,
     lock_recording,
+    part_paths,
     source_topics,
     sync_path,
 )
@@ -54,7 +59,6 @@ from galaxea_a1_runtime.teleop.config import (
     validate_collection_config,
 )
 
-IMAGE_ROLES = ("front", "wrist", "depth")
 NS_PER_SECOND = 1_000_000_000
 AUTO_REVIEW_FRAME_PERIODS = 3
 
@@ -87,26 +91,42 @@ class _PlannedEpisode:
 
 def export_provenance(config, experiment):
     repo = Path(__file__).resolve().parents[3]
+    wrist = config.system.cameras.wrist
+    wrist_source = (
+        f"realsense:{wrist.serial}" if wrist.backend == "realsense" else wrist.device
+    )
     result = build_dataset_provenance(
         DatasetProvenanceRequest(
             experiment,
             required_front_roi(config.system.cameras),
-            f"ros2:realsense:{config.system.cameras.wrist.serial}",
-            config.path.relative_to(repo).as_posix(),
+            wrist_source,
+            (
+                config.path.relative_to(repo)
+                if config.path.is_relative_to(repo)
+                else config.path
+            ).as_posix(),
             config,
         )
     )
     result.update(
         capture_contract=CAPTURE_CONTRACT, config_sha256=config_fingerprint(config)
     )
+    result["action"]["semantics"] = (
+        "absolute forwarded joint targets in radians plus normalized forwarded gripper target"
+    )
+    result["action_topics"] = {
+        "joint_target": config.system.topics.host_command,
+        "gripper_target": config.system.topics.gripper_command,
+    }
     result["timing"] = {
-        "clock": "ros_system_time",
+        "clock": CAPTURE_CLOCK,
         "storage": "meta/timing/episode-NNNNNN.parquet",
         "training_grid": "integer nanoseconds at collection FPS; stationary prefix only trimmed",
         "camera": "nearest synchronized source pair; bounded reuse explicitly recorded",
         "state": "bounded linear interpolation; quaternion SLERP",
         "action": "most recent command at or before sample time",
-        "unstamped_robot": "explicit bag receive-time fallback; source timestamp remains zero",
+        "robot_clock": "telemetry callback receive time on the host monotonic clock",
+        "source_stamp_ns": "original device or message stamp; zero when unavailable",
     }
     return result
 
@@ -119,31 +139,25 @@ def image_array(item):
         image = cv2.imdecode(
             np.frombuffer(item["data"], dtype=np.uint8), cv2.IMREAD_COLOR
         )
-        if image is None:
-            raise ValueError("invalid recorded JPEG")
+        if image is None or image.shape != (item["height"], item["width"], 3):
+            raise ValueError("invalid recorded JPEG or image dimensions")
         return image
-    if encoding in ("rgb8", "bgr8"):
-        channels, dtype = 3, np.dtype("u1")
-    elif encoding in ("16uc1", "mono16"):
-        channels, dtype = 1, np.dtype(">u2" if item["bigendian"] else "<u2")
-    else:
+    if encoding != "16uc1":
         raise ValueError(f"unsupported recorded image encoding: {encoding}")
+    dtype = np.dtype(">u2" if item["bigendian"] else "<u2")
     height, width, stride = item["height"], item["width"], item["step"]
     if (
         min(height, width) <= 0
-        or stride < width * channels * dtype.itemsize
+        or stride < width * dtype.itemsize
         or len(item["data"]) != height * stride
     ):
         raise ValueError("invalid recorded image dimensions/stride/payload")
-    image = np.ndarray(
-        (height, width, channels),
+    return np.ndarray(
+        (height, width),
         dtype=dtype,
         buffer=item["data"],
-        strides=(stride, channels * dtype.itemsize, dtype.itemsize),
-    ).copy()
-    if channels == 1:
-        return image[..., 0].astype(np.uint16)
-    return image[..., ::-1].copy() if encoding == "rgb8" else image
+        strides=(stride, dtype.itemsize),
+    ).astype(np.uint16)
 
 
 @contextmanager
@@ -239,17 +253,17 @@ def _export(episode, *, config, experiment, intervals, automatic) -> list[Export
     episode = episode.resolve(strict=True)
     manifest = json.loads((episode / MANIFEST_NAME).read_text())
     if (
-        manifest.get("capture_contract") != CAPTURE_CONTRACT
+        not isinstance(manifest, dict)
+        or manifest.get("capture_contract") != CAPTURE_CONTRACT
         or manifest.get("status") != "finalized"
         or manifest.get("disposition") != "save"
     ):
         raise ValueError(
-            "only finalized, operator-saved collection bags can be exported"
+            "only finalized, operator-saved native recordings can be exported"
         )
-    if manifest.get("clock") != "ros_system_time" or manifest.get("topics") not in (
-        source_topics(config.system),
-        source_topics(config.system, compressed_color=False),
-    ):
+    if manifest.get("clock") != CAPTURE_CLOCK or manifest.get(
+        "topics"
+    ) != source_topics(config.system):
         raise ValueError("bag topics/clock differ from the collection contract")
     if manifest.get("config_sha256") != config_fingerprint(config):
         raise ValueError(
@@ -315,9 +329,12 @@ def _plan_exports(episode, config, root, sources, automatic) -> list[_PlannedEpi
             source_interval(sources[-1])[1] + padding + 1,
         )
     records = defaultdict(list)
+    image_roles = tuple(role for role in IMAGE_ROLES if role in sources[0]["topics"])
+    required_roles = {*image_roles, *STATE_ROLES, *ACTION_ROLES}
     for item in read_bag(episode, receive_window=receive_window):
-        records[item["role"]].append(item)
-    if set(records) != set(sources[0]["topics"]):
+        if item["role"] in required_roles:
+            records[item["role"]].append(item)
+    if set(records) != required_roles:
         raise ValueError("bag is missing required collection streams")
 
     plans = []
@@ -335,12 +352,20 @@ def _plan_exports(episode, config, root, sources, automatic) -> list[_PlannedEpi
                     stream, end + padding, key=itemgetter("receive_ns")
                 )
                 selected[role] = stream[left:right]
-                if role in IMAGE_ROLES:
-                    selected[role] = [
-                        item
+            pairs = set.intersection(
+                *(
+                    {
+                        item["pair_seq"]
                         for item in selected[role]
                         if start <= item["source_ns"] < end
-                    ]
+                    }
+                    for role in image_roles
+                )
+            )
+            for role in image_roles:
+                selected[role] = [
+                    item for item in selected[role] if item["pair_seq"] in pairs
+                ]
         else:
             selected = records
 
@@ -374,9 +399,8 @@ def _write_exports(episode, config, identity, provenance, plans) -> None:
     if not nonempty:
         return
     fingerprints = {
-        str(path.relative_to(episode)): file_digest(path)
-        for path in sorted(episode.rglob("*"))
-        if path.is_file() and path.name != "recorder.log"
+        path.name: file_digest(path)
+        for path in (episode / MANIFEST_NAME, *part_paths(episode, nonempty[0].source))
     }
     timeline = [sample for plan in nonempty for sample in plan.samples]
     crop = required_front_roi(config.system.cameras)
@@ -528,7 +552,7 @@ def main():
     parser.add_argument(
         "episode",
         type=Path,
-        help="raw episode directory containing episode.json and bag/",
+        help="native episode directory containing episode.json and part files",
     )
     parser.add_argument("--config", type=Path, default=default_config_path(repo))
     parser.add_argument(

@@ -66,8 +66,8 @@ start_services() {
   a1_start_command_relay "${RELAY_CONTAINER}"
   a1_wait_topic "${RELAY_CONTAINER}" "${RELAY_STATUS_TOPIC}"
 
-  a1_step "4/5 Starting observability"
-  a1_start_observability
+  a1_step "4/5 Starting read-only telemetry"
+  a1_start_telemetry
 
   a1_step "5/5 Running execution doctor"
   if ! doctor --require-execution; then

@@ -11,11 +11,9 @@ apply; report and diagnose actual startup or hardware failures.
 
 ## Managed control paths
 
-The ROS 2 camera container owns only configured camera devices, never the A1
-serial bus. ROS 2 camera migration does not change the ROS 1 driver/tracker/relay
-control path below. Live consumers reject stale or invalid synchronized pairs;
-source clock steps stop the synchronizer. Offline MCAP playback must run in an
-isolated network/domain and must not publish into the live camera graph.
+The host camera service owns the configured camera devices. Live consumers
+reject stale or invalid synchronized pairs. Source clock steps stop the
+synchronizer. ROS 1 owns the driver, tracker, and relay control path below.
 
 Normal EEF-policy applications solve their reviewed Cartesian target into a
 named joint target through the tracked URDF IK adapter, then
@@ -88,13 +86,10 @@ attached. A cleanup failure terminates the service before another command owner 
 accepted. The local socket is current-user-only and a pre-existing path blocks startup.
 The relay's stricter input-freshness checks remain independent of both RPC deadlines.
 
-The ROS 1-to-ROS 2 observation bridge creates only ROS 1 subscribers and ROS 2
-publishers. Its compiled entrypoint uses upstream `create_bridge_from_1_to_2`
-with an exact generated standard-message topic list. It has no reverse bridge,
-service bridge, motor-device mount, motion-enable or raw host-command topic.
-Measured state and validated command mirrors in ROS 2 are display data, never
-control input to the ROS 1 relay. Synthetic state/TF/command validation must use
-an isolated ROS master and DDS network; never inject it into the live graph.
+The Noetic telemetry adapter subscribes to measured feedback, command mirrors,
+status, and TF. It serves those observations through a current-user-only Unix
+socket. The socket supports read-only snapshot requests, isolated from relay
+control. Synthetic Raw/Workspace validation can use isolated fixture sockets.
 
 ## Relay gates
 
@@ -239,19 +234,19 @@ additional gripper bit latches `FAULT`.
 - After partial startup failure, run `just stop` before retrying.
 - The configuration-independent shutdown fallback may stop only marked
   repository-owned containers, host process groups, and tmux sessions. Normal
-  `just stop` preserves the marked camera monitor and its shared
-  roscore, telemetry bridge, and native ROS 2 observation. Explicit `just cameras stop`
-  closes camera acquisition and observation containers. It leaves the workspace
-  and any active execution runtime under their existing owners.
+  `just stop` preserves the marked camera monitor, shared roscore, telemetry
+  adapter, and host workspace. `just cameras stop` closes camera acquisition
+  and preview. `just viser stop` closes the workspace and telemetry adapter.
 - The camera preview is read-only LAN HTTP/MJPEG. It has no authentication or
   encryption and must not be port-forwarded or gain control endpoints.
-- The Web Workspace runs on the trusted LAN. HTTP traffic is unencrypted. It subscribes to ROS 2 display topics and communicates with the
+- The Web Workspace runs on the trusted LAN over unencrypted HTTP. It reads
+  the camera preview and telemetry snapshots and communicates with the
   current-user Operator Session. Its episode buttons
   use the exact active collection run, semantic phase, declared action,
   and input revision shown in the browser. Reset, discard, and session stop
   request confirmation. Reset takes the existing tracked staged-reset path.
-- The observation processes open no serial device, hold no robot command
-  publisher, and take no ownership of camera USB devices. Missing or stale
+- The telemetry adapter and workspace use read-only observation channels.
+  Missing or stale
   telemetry is shown as unavailable. The viewers may stop independently of
   the collection child and relay.
 - The workspace gates browser access before forwarding tracked workflow requests
@@ -295,9 +290,9 @@ additional gripper bit latches `FAULT`.
 - The A1-only Web/CLI reset validates System and pose before process creation,
   owns ROS master, driver, joint tracker, and relay startup for its lifetime,
   and stops those resources on success, failure, or interruption.
-- Collection records original streams with read-only rosbag2 subscriptions; offline
-  export runs with network disabled and never replays messages into the live graph.
-  Original bags are retained even on discard or failure.
+- Collection reads camera and telemetry sockets into native raw parts. Offline
+  export reads those files in host Python. The tracked raw retention policy
+  governs disposal of native recordings.
 - Guided web collection uses the tracked dual-arm reset before starting the
   SO Leader control bridge and opening the first recording. Leading-stillness
   trimming changes only which

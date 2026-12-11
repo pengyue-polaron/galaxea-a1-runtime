@@ -206,63 +206,50 @@ touching unrelated user processes. LingBot runs its bridge in the invoking
 terminal and uses a marked host process group only for its background policy
 server.
 
-Each physical resource has one owner. The marked `a1-ros2-cameras` container
-runs the official ROS 2 RealSense drivers and one `message_filters`
-ApproximateTimeSynchronizer. System camera settings are translated into driver
-parameters; D405 color uses `depth_module`, while D455 uses `rgb_camera`.
-The drivers publish source-stamped images and camera metadata in the configured
-ROS domain. Global-time mapping is enabled; this is software timestamp matching,
-not cross-camera hardware exposure synchronization. Reliable image publishers
-support raw MCAP capture, while the live synchronizer subscribes with sensor QoS.
+Each physical resource has one owner. The marked host camera service opens the
+configured RealSense devices, reads their source timestamps, and matches front
+and wrist frames in software. Aligned front depth shares the front color frame's
+geometry. The camera timestamps use RealSense global time.
 
 The synchronizer rejects stale, future, repeated and backwards timestamps before
 matching. Its bounded queue covers at most one configured freshness window. It
 rejects expired matches and fails closed on a system clock step larger than the
-pair tolerance. The paired cache is updated atomically. Source ROS timestamps
+pair tolerance. The paired cache is updated atomically. Source timestamps
 are retained separately from the mapped host-monotonic time used by live guards.
 
 Camera Bridge protocol v3 exposes these already-synchronized BGR/depth pairs,
-pair sequence numbers, source ROS timestamps and mapped monotonic timestamps
-over a per-user local socket. This is the environment boundary for ROS 1 and
-isolated model environments, not another driver or synchronizer.
-Inference and collection attach as raw consumers; they never reopen a device or
-take over the HTTP port. A separate latest-frame branch encodes the minimal Web
+pair sequence numbers, source and monotonic timestamps, the camera contract
+digest, and calibration metadata over the private `a1-camera-bridge.sock`.
+Inference and collection attach as raw consumers. A separate latest-frame branch encodes the Web
 preview at its configured lower rate. Slow browsers or JPEG encoding may drop
 preview frames but cannot queue work in, rewrite, or block the raw observation
 contract. Web JPEGs are never fed back into policy, recording, or collection.
 
-Collection, policy inference and video recording read the complete atomic pair.
-The native ROS 2 observability node preserves each image's source stamp when
-publishing observation previews. The A1 vendor driver, trackers, safety relay and
-robot service remain ROS 1. An isolated Noble/Jazzy container composes upstream
-`ros1_bridge` factories in the ROS 1-to-ROS 2 direction only. Its exact topic
-plan contains measured state, TF, relay status and validated display mirrors;
-it never creates ROS 1 publishers or bridges services. `ros2.domain_id` is the
-single domain owner for cameras and observation services. Robot
-state/action history is not yet interpolated to camera time; migrating camera
-transport does not establish that stronger dataset contract. See
-[ROS 2 migration](ROS2.md) for the implemented boundary and validation results.
+Collection, policy inference, and video recording read the complete atomic pair.
+The A1 vendor driver, trackers, safety relay, and robot service use ROS 1. A
+read-only Noetic adapter validates state, command mirrors, status, diagnostics,
+and TF. Its private `a1-telemetry.sock` exposes versioned host-local snapshots
+with original ROS header stamps and monotonic receive times.
 
 Teleop observability runs alongside the execution runtime:
 
 ```text
 ROS 1 state/status/command topics
-  -> validating telemetry adapter -> one-way ROS 1 to ROS 2 bridge
-  -> standard JointState, TF, and diagnostics
-Camera Bridge IPC + private Operator Session
-  -> native ROS 2 previews, diagnostics, and sanitized workflow heartbeat
-Read-only ROS 2 telemetry
-  -> Unified Web Workspace (`embodied-ops[web]`)
+  -> validating Noetic telemetry adapter -> a1-telemetry.sock
+Host camera service -> a1-camera-bridge.sock + :8088 Camera Web Preview
+Camera Web Preview + telemetry snapshots + private Operator Session
+  -> host Unified Web Workspace (`embodied-ops[web]`)
+Camera Bridge + telemetry sockets -> native raw collection
 
 Teleop Viser collection button
   -> current-user Unix Operator Session with exact run id and input revision
   -> embodied-ops one-shot input gate -> supervised collection child stdin
 ```
 
-The Viser node subscribes to display data and resolves the System URDF and its
-meshes from the mounted repository. It reorders joint feedback by configured
-names and hides stale images and robot state. It uses the same Camera Bridge
-owner as collection and serves its camera tiles from validated ROS 2 JPEGs.
+The host Viser process reads display data and resolves the System URDF and its
+meshes from the repository. It checks joint feedback against the configured
+order and hides stale images and robot state. Camera tiles use the host camera
+service's HTTP preview.
 The workspace embeds the loopback Viser model through the same browser endpoint.
 The React and shadcn/ui frontend lives in `web/teleop`. Vite builds static assets
 served by the workspace's aiohttp server. The browser reads the existing camera
@@ -275,15 +262,11 @@ gate shown in the browser. The Operator Session checks both before forwarding
 the declared action. Stop is scoped to that run.
 Reset enters the collector's tracked staged-reset path.
 
-The ROS 2 adapter publishes previews, diagnostics, and a sanitized workflow
-heartbeat.
-
-The A1 Runtime reuses one ROS master, one ROS 1 telemetry adapter, one one-way
-bridge and one native observation node. Ordinary execution shutdown preserves
-cameras and observability across runtime transitions. The camera stop workflow
-stops cameras and the observation stack while the workspace stays available.
-Joint feedback appears when the owning runtime supplies it. The GraspGenX
-application owns its existing Viser viewers.
+The A1 Runtime reuses one ROS master and one Noetic telemetry adapter. Ordinary
+execution shutdown preserves cameras and observability across runtime
+transitions. The camera stop workflow closes the camera host process. Joint
+feedback appears when the owning runtime supplies it. The GraspGenX application
+owns its existing Viser viewers.
 
 The managed host service owns a single Operator Session over a Unix socket.
 The password-protected workspace renders its controls on the same browser
@@ -453,30 +436,32 @@ The first, unexecuted conditioning frame retains its original model values.
 Reset holds and IK subgoals retain their existing gripper behavior. The server
 contract includes this execution setting to reject mismatched sessions.
 
-The raw consumer applies the configured camera crop before recording or policy
-input. The minimal Web preview shows both full unoverlaid images. A valid
-observation requires fresh frames whose monotonic-time skew remains within the
-System limit.
+Policy inputs and dataset export apply the configured camera crop. Native raw
+collection keeps complete images. The Web preview shows both full unoverlaid
+images. A valid observation requires fresh frames whose monotonic-time skew stays
+within the System limit.
 
 ## Episode and dataset commit
 
-Formal collection records authoritative rosbag2 MCAP episodes under
-`data/recordings/EXPERIMENT/BAG_ID/`. A manifest preserves the exact task,
-configuration hashes/snapshots, operator boundaries and disposition. The
-read-only standard observation bridge includes named joint targets; recording
-never owns control publishers. Discard and failure preserve the raw episode.
+Formal collection records `a1_native_raw_v1` episodes under
+`data/recordings/EXPERIMENT/BAG_ID/`. Background workers read the camera and
+telemetry sockets. Each part stores a binary image payload and a JSON Lines
+index with timestamps and numeric telemetry. The recorder fsyncs closed
+30-second parts and the final partial part. The atomic `episode.json` manifest
+preserves the exact task, configuration identity, operator boundaries, and
+disposition.
 Finalized saves carry a durable automatic export request. The workspace runs
 an independent hardware-free exporter while idle. The collector and exporter
 hold an exclusive shared-data lock, and interrupted exports can resume from
 the manifest. A completed source timing sidecar makes retries idempotent
 even when publication precedes writing the export result.
 
-After Save, a network-isolated Jazzy reader decodes the original messages.
+After Save, a host Python reader decodes the native part files.
 The ROS-free alignment layer constructs an integer-nanosecond grid at collection
 FPS, selects bounded synchronized camera pairs, interpolates state (SLERP for
 quaternions) and holds the most recent valid command. It never compresses missing
 frames out of the time axis. Repeated image selection is recorded explicitly.
-Leading stillness removes only a prefix. All raw frames remain in the bag.
+Leading-stillness trimming removes a prefix from the exported episode.
 Offline slices retain the full raw bag identity and record their selected
 half-open bounds separately. Slices have their own integer time grid and select
 images from within those bounds. State interpolation and causal commands can
@@ -484,7 +469,7 @@ use bounded samples at the edges. Only nonoverlapping intervals of the same raw
 bag can be included in a single dataset.
 
 The converter writes `galaxea_a1_lerobot_dataset_v3_v3` under
-`data/datasets/EXPERIMENT/` with capture contract `rosbag2_mcap_aligned_v1`.
+`data/datasets/EXPERIMENT/` with capture contract `a1_native_raw_v1`.
 The standard LeRobot feature contract remains usable by existing readers:
 
 ```text
@@ -747,7 +732,7 @@ There is no local training-output root. First-party code must not create
 ## Deliberate limits
 
 - No standard MoveIt `move_group` path is provided.
-- No legacy Raw v3 migration is provided. New collection originals are ROS 2 MCAP bags.
+- Historical MCAP recordings are excluded from native export and retention. Historical v3 timing sidecars remain readable.
 - No deployment is enabled until its checkpoint contract is registered and
   reviewed.
 

@@ -81,12 +81,15 @@ class Timeline:
 
     def timing(self, index, prefix):
         item = self.records[index]
-        return {
+        result = {
             f"{prefix}_source_ns": item["source_ns"],
             f"{prefix}_receive_ns": item["receive_ns"],
             f"{prefix}_receive_fallback": item["source_ns"] == 0,
             f"{prefix}_message_index": item["index"],
         }
+        if "source_stamp_ns" in item:
+            result[f"{prefix}_source_stamp_ns"] = item["source_stamp_ns"]
+        return result
 
     def at(self, stamp, *, hold=False):
         left = bisect_right(self.times, stamp) - 1
@@ -202,12 +205,28 @@ def align_records(records, *, config, start_ns, end_ns):
         )
     front, wrist = timelines["front"], timelines["wrist"]
     skew_limit = round(system.cameras.max_pair_skew_s * NS_PER_SECOND)
+    paired = "pair_seq" in front.records[0]
+    wrist_by_pair = (
+        {item["pair_seq"]: i for i, item in enumerate(wrist.records)} if paired else {}
+    )
+    depth = timelines.get("depth")
+    depth_by_pair = (
+        {item["pair_seq"]: i for i, item in enumerate(depth.records)}
+        if paired and depth is not None
+        else {}
+    )
     pairs = []
     for index, stamp in enumerate(front.times):
-        try:
-            wi = wrist.nearest(stamp)
-        except ValueError:
-            continue
+        sequence = front.records[index].get("pair_seq")
+        if paired:
+            wi = wrist_by_pair.get(sequence)
+            if wi is None or (depth is not None and sequence not in depth_by_pair):
+                continue
+        else:
+            try:
+                wi = wrist.nearest(stamp)
+            except ValueError:
+                continue
         if abs(wrist.times[wi] - stamp) <= skew_limit:
             pairs.append((stamp, index, wi))
     if not pairs:
@@ -222,9 +241,13 @@ def align_records(records, *, config, start_ns, end_ns):
         chosen = min(choices, key=lambda i: (abs(pair_times[i] - stamp), pair_times[i]))
         _, fi, wi = pairs[chosen]
         image_indices = {"front": fi, "wrist": wi}
-        if "depth" in timelines:
-            di = timelines["depth"].nearest(front.times[fi])
-            if abs(timelines["depth"].times[di] - front.times[fi]) > skew_limit:
+        if depth is not None:
+            di = (
+                depth_by_pair[front.records[fi]["pair_seq"]]
+                if paired
+                else depth.nearest(front.times[fi])
+            )
+            if abs(depth.times[di] - front.times[fi]) > (0 if paired else skew_limit):
                 raise ValueError("depth/color source timestamps exceed pair tolerance")
             image_indices["depth"] = di
         timing = {"sample_time_ns": stamp, "grid_index": frame}

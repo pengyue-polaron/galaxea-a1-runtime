@@ -14,7 +14,6 @@ def configure_ros1_python(
     repo_root: Path,
     *,
     include_system_site: bool = True,
-    remove_ros2: bool = False,
 ) -> None:
     """Expose ROS1 and A1 messages before importing rospy-dependent modules."""
 
@@ -32,8 +31,6 @@ def configure_ros1_python(
     if configured_log_path is None:
         os.environ["ROS_PYTHON_LOG_CONFIG_FILE"] = str(log_config)
 
-    if remove_ros2:
-        sys.path[:] = [path for path in sys.path if "/opt/ros/humble" not in path]
     if not include_system_site:
         sys.path[:] = [
             path for path in sys.path if path != "/usr/lib/python3/dist-packages"

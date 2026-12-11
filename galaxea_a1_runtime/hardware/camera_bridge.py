@@ -8,8 +8,8 @@ import socket
 import socketserver
 import threading
 import time
-from contextlib import suppress
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -33,6 +33,8 @@ _PROTOCOL_VERSION = 3
 _MAX_REQUEST_BYTES = 64 * 1024
 _MAX_RESPONSE_BYTES = 128 * 1024 * 1024
 _REQUEST_WAIT_S = 0.25
+HOST_CAMERA_CLOCK = "host_monotonic"
+_SOURCE_CLOCKS = (HOST_CAMERA_CLOCK, "ros_system_time")
 
 
 @dataclass(frozen=True)
@@ -75,6 +77,7 @@ class CameraBridgeServer:
         wrist_source: str,
         front_usb_type: str,
         read_pair: Callable[[], tuple[CameraSample, CameraSample] | None],
+        camera_info: dict[str, dict[str, Any]] | None = None,
         socket_path: Path | None = None,
     ) -> None:
         if front_reader.name != "front" or wrist_reader.name != "wrist":
@@ -83,6 +86,7 @@ class CameraBridgeServer:
         self.front_reader = front_reader
         self.wrist_reader = wrist_reader
         self.read_pair = read_pair
+        self.camera_info = camera_info or {}
         self.socket_path = socket_path or camera_bridge_socket_path()
         self.metadata = CameraBridgeMetadata(
             contract_digest=camera_contract_digest(config),
@@ -147,12 +151,22 @@ class CameraBridgeServer:
             raise ValueError("camera bridge request must be a map")
         if request.get("version") != _PROTOCOL_VERSION:
             raise ValueError("camera bridge protocol version mismatch")
-        if request.get("op") != "next_pair":
-            raise ValueError("unsupported camera bridge operation")
         if request.get("contract_digest") != self.metadata.contract_digest:
             raise ValueError(
                 "camera contract mismatch; restart the persistent camera bridge"
             )
+        response = {
+            "ok": True,
+            "version": _PROTOCOL_VERSION,
+            "metadata": asdict(self.metadata),
+        }
+        operation = request.get("op")
+        if operation == "metadata":
+            return response
+        if operation == "camera_info":
+            return {**response, "camera_info": self.camera_info}
+        if operation != "next_pair":
+            raise ValueError("unsupported camera bridge operation")
         after = request.get("after")
         if not isinstance(after, dict):
             raise ValueError("camera bridge request after must be a map")
@@ -170,20 +184,13 @@ class CameraBridgeServer:
                 and wrist.seq > wrist_after
             ):
                 return {
-                    "ok": True,
-                    "version": _PROTOCOL_VERSION,
-                    "metadata": asdict(self.metadata),
+                    **response,
                     "changed": True,
                     "front": self._encode_front(front),
                     "wrist": self._encode_wrist(wrist),
                 }
             if time.perf_counter() >= deadline:
-                return {
-                    "ok": True,
-                    "version": _PROTOCOL_VERSION,
-                    "metadata": asdict(self.metadata),
-                    "changed": False,
-                }
+                return {**response, "changed": False}
             time.sleep(0.002)
 
     def _raise_reader_errors(self) -> None:
@@ -215,10 +222,7 @@ class CameraBridgeServer:
                 label="front aligned depth",
             )
         return {
-            "seq": sample.seq,
-            "monotonic_s": sample.monotonic_s,
-            "source_stamp_ns": sample.source_stamp_ns,
-            "source_clock": sample.source_clock,
+            **_encode_sample_timestamps(sample),
             "color_bgr": color,
             "depth_mm": depth,
         }
@@ -226,10 +230,7 @@ class CameraBridgeServer:
     def _encode_wrist(self, sample: CameraSample) -> dict[str, Any]:
         wrist = self.config.wrist
         return {
-            "seq": sample.seq,
-            "monotonic_s": sample.monotonic_s,
-            "source_stamp_ns": sample.source_stamp_ns,
-            "source_clock": sample.source_clock,
+            **_encode_sample_timestamps(sample),
             "color_bgr": _encode_array(
                 sample.value,
                 shape=(wrist.height, wrist.width, 3),
@@ -294,6 +295,25 @@ class CameraBridgeReaders:
             raise RuntimeError("camera bridge metadata is not ready")
         return metadata
 
+    def camera_info(self) -> dict[str, Any]:
+        """Read calibration from the same configured bridge."""
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+            client.settimeout(1.0)
+            client.connect(str(self.socket_path))
+            send_packet(
+                client,
+                {
+                    "version": _PROTOCOL_VERSION,
+                    "op": "camera_info",
+                    "contract_digest": self.contract_digest,
+                },
+            )
+            response = receive_packet(client, max_bytes=_MAX_RESPONSE_BYTES)
+        self._decode_metadata(response)
+        if not isinstance(response.get("camera_info"), dict):
+            raise ValueError("camera bridge calibration response must be a map")
+        return response["camera_info"]
+
     def start(self, *, timeout_s: float) -> None:
         if timeout_s <= 0:
             raise ValueError("camera bridge startup timeout must be positive")
@@ -314,7 +334,7 @@ class CameraBridgeReaders:
         if error is not None:
             self.close()
             raise RuntimeError(
-                "persistent camera bridge is unavailable; run `just camera-web`"
+                f"persistent camera bridge is unavailable: {error}. Run `just cameras start`."
             ) from error
 
     def close(self) -> None:
@@ -350,6 +370,25 @@ class CameraBridgeReaders:
             return None
         return front, wrist
 
+    def wait_for_pair(
+        self, *, deadline: float, after_seq: int = -1
+    ) -> tuple[CameraSample, CameraSample]:
+        """Wait for a fresh atomic pair with both sequences beyond after_seq."""
+        while (now := time.monotonic()) < deadline:
+            error = self.exception()
+            if error is not None:
+                raise RuntimeError(f"camera bridge failed: {error}") from error
+            pair = self.latest_pair()
+            now = time.monotonic()
+            if pair is not None and all(
+                sample.seq > after_seq
+                and 0 <= now - sample.monotonic_s <= self.config.max_age_s
+                for sample in pair
+            ):
+                return pair
+            time.sleep(min(0.005, max(0.0, deadline - now)))
+        raise RuntimeError("camera bridge did not deliver a fresh advancing pair")
+
     def _run(self) -> None:
         active_socket: socket.socket | None = None
         try:
@@ -359,6 +398,7 @@ class CameraBridgeReaders:
             with self._lock:
                 self._socket = active_socket
             after = {"front": -1, "wrist": -1}
+            previous_stamps = (0.0, 0.0)
             while not self._stop.is_set():
                 send_packet(
                     active_socket,
@@ -385,18 +425,29 @@ class CameraBridgeReaders:
                     raise ValueError(
                         "camera bridge pair sequence is inconsistent or replayed"
                     )
-                if (
-                    abs(front.source_stamp_ns - wrist.source_stamp_ns) / 1e9
-                    > self.config.max_pair_skew_s
-                ):
+                skew_s = _pair_skew_s(front, wrist)
+                if skew_s > self.config.max_pair_skew_s:
                     raise ValueError(
                         "camera bridge source timestamps exceed pair tolerance"
                     )
+                after = {"front": front.seq, "wrist": wrist.seq}
+                now = time.monotonic()
+                if any(
+                    not 0 <= now - sample.monotonic_s <= self.config.max_age_s
+                    for sample in (front, wrist)
+                ):
+                    continue
+                stamps = (front.monotonic_s, wrist.monotonic_s)
+                if any(
+                    stamp <= previous
+                    for stamp, previous in zip(stamps, previous_stamps, strict=True)
+                ):
+                    raise ValueError("camera bridge capture timestamps did not advance")
+                previous_stamps = stamps
                 with self._lock:
                     self._metadata = metadata
                     self._latest["front"] = front
                     self._latest["wrist"] = wrist
-                after = {"front": front.seq, "wrist": wrist.seq}
                 self._ready.set()
         except BaseException as exc:  # Surfaced through both reader views.
             if not self._stop.is_set():
@@ -565,14 +616,13 @@ def _decode_front(value: Any, config: SystemCamerasConfig) -> CameraSample:
         )
     elif raw_depth is not None:
         raise ValueError("camera bridge returned unconfigured depth")
+    monotonic_s, stamp_ns, clock = _sample_timestamps(payload)
     return CameraSample(
         seq=_plain_int(payload.get("seq"), label="front.seq"),
-        monotonic_s=_finite_float(
-            payload.get("monotonic_s"), label="front.monotonic_s"
-        ),
-        value=RealSenseFrameSet(color_bgr=color, depth_mm=depth),
-        source_stamp_ns=_source_stamp(payload),
-        source_clock="ros_system_time",
+        monotonic_s=monotonic_s,
+        value=RealSenseFrameSet(color, depth, monotonic_s, stamp_ns / 1e9),
+        source_stamp_ns=stamp_ns,
+        source_clock=clock,
     )
 
 
@@ -585,24 +635,49 @@ def _decode_wrist(value: Any, config: SystemCamerasConfig) -> CameraSample:
         dtype=np.dtype(np.uint8),
         label="wrist color",
     )
+    monotonic_s, stamp_ns, clock = _sample_timestamps(payload)
     return CameraSample(
         seq=_plain_int(payload.get("seq"), label="wrist.seq"),
-        monotonic_s=_finite_float(
-            payload.get("monotonic_s"), label="wrist.monotonic_s"
-        ),
+        monotonic_s=monotonic_s,
         value=color,
-        source_stamp_ns=_source_stamp(payload),
-        source_clock="ros_system_time",
+        source_stamp_ns=stamp_ns,
+        source_clock=clock,
     )
 
 
-def _source_stamp(payload: dict[str, Any]) -> int:
+def _encode_sample_timestamps(sample: CameraSample) -> dict[str, Any]:
+    stamp = sample.source_stamp_ns
+    if stamp is None or stamp <= 0 or sample.source_clock not in _SOURCE_CLOCKS:
+        raise ValueError("camera sample must provide a positive source epoch stamp")
+    return {
+        "seq": sample.seq,
+        "monotonic_s": sample.monotonic_s,
+        "source_stamp_ns": stamp,
+        "source_clock": sample.source_clock,
+        "capture_wall_s": stamp / 1e9,
+    }
+
+
+def _sample_timestamps(payload: dict[str, Any]) -> tuple[float, int, str]:
+    monotonic_s = _finite_float(payload.get("monotonic_s"), label="monotonic_s")
     stamp = _plain_int(payload.get("source_stamp_ns"), label="source_stamp_ns")
-    if stamp <= 0 or payload.get("source_clock") != "ros_system_time":
-        raise ValueError(
-            "camera sample must retain a positive ROS system source timestamp"
-        )
-    return stamp
+    clock = payload.get("source_clock")
+    if monotonic_s <= 0 or stamp <= 0 or clock not in _SOURCE_CLOCKS:
+        raise ValueError("camera sample has invalid timestamps or source clock")
+    if "capture_wall_s" in payload:
+        wall_s = _finite_float(payload["capture_wall_s"], label="capture_wall_s")
+        if wall_s <= 0 or abs(wall_s - stamp / 1e9) > 1e-6:
+            raise ValueError("camera wall time differs from its source epoch stamp")
+    return monotonic_s, stamp, clock
+
+
+def _pair_skew_s(front: CameraSample, wrist: CameraSample) -> float:
+    if front.source_clock != wrist.source_clock:
+        raise ValueError("camera pair source clocks differ")
+    if front.source_clock == HOST_CAMERA_CLOCK:
+        return abs(front.monotonic_s - wrist.monotonic_s)
+    assert front.source_stamp_ns is not None and wrist.source_stamp_ns is not None
+    return abs(front.source_stamp_ns - wrist.source_stamp_ns) / 1e9
 
 
 def _sample_payload(value: Any, *, label: str) -> dict[str, Any]:

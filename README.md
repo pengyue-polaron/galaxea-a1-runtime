@@ -7,7 +7,6 @@
 <p align="center">
   <img alt="A1 OptControl" src="https://img.shields.io/badge/Control-A1_OptControl-0F766E">
   <a href="https://huggingface.co/docs/lerobot/v0.6.0/en/integrate_hardware"><img alt="LeRobot 0.6" src="https://img.shields.io/badge/LeRobot-0.6-2C5E8A"></a>
-  <img alt="ROS 2 Jazzy" src="https://img.shields.io/badge/ROS_2-Jazzy-2E7D6B?logo=ros&amp;logoColor=white">
   <img alt="ROS 1 Noetic" src="https://img.shields.io/badge/ROS_1-Noetic-4A5568?logo=ros&amp;logoColor=white">
   <a href="https://arxiv.org/abs/2607.08283"><img alt="arXiv 2607.08283" src="https://img.shields.io/badge/arXiv-2607.08283-B31B1B?logo=arxiv&amp;logoColor=white"></a>
 </p>
@@ -19,7 +18,7 @@
 This repository is the composition root for the Galaxea A1 platform. It owns **A1 OptControl**, kinematics, the fail-closed safety relay, ROS boundaries, data collection, GraspGenX picking, and VLA policy deployment.
 
 - **A1 OptControl**: Native C++17 motion controller replacing the closed-source official tracker by default behind the same fail-closed command relay.
-- **Teleoperation and LeRobot recording**: Pair the A1 with a modified SO-101 leader; `just collect` records synchronized MCAP bags and exports canonical LeRobotDataset v3.0.
+- **Teleoperation and LeRobot recording**: Pair the A1 with a modified SO-101 leader. `just collect` records native raw episodes and exports canonical LeRobotDataset v3.0.
 - **Unified Skills & MCP (ROS-free)**: Expose guarded A1 manipulation skills over the shared `embodied-ops` HTTP (`/api/skills/*`, `/api/camera/{role}.jpg`) and MCP stdio contracts (`just skill-server`, `just skill-mcp`) with zero ROS imports.
 - **Policy and grasp deployment**: Run LingBot, OpenPI pi0.5, and continuous GraspGenX pick-and-place through unified streaming and timed-chunk interfaces.
 - **Live observability**: Monitor cameras, 3D joint feedback, skills, diagnostics, and logs in the unified Web Workspace (`:8767`).
@@ -76,12 +75,11 @@ See [A1 OptControl](docs/CONTROL_AND_KINEMATICS.md) for the controller architect
 
 ## Quick Start
 
-Requires **Python 3.12** (`uv`), **Docker** (for the ROS 1 Noetic hardware driver and ROS 2 camera/telemetry containers), and the 2 Git submodules under `external/`. On CPU-only dev machines, pass `UV_TORCH_BACKEND=cpu just setup` to avoid downloading CUDA wheels.
+Requires **Python 3.12** (`uv`), **Docker** for the ROS 1 Noetic hardware and telemetry services, and the two Git submodules under `external/`. On CPU-only dev machines, pass `UV_TORCH_BACKEND=cpu just setup` to avoid downloading CUDA wheels.
 
 ```bash
 git submodule update --init --recursive
 just setup                         # Or `UV_TORCH_BACKEND=cpu just setup` on headless/CPU hosts
-just ros2-setup
 docker compose -f docker-compose.a1-noetic.yml build a1-noetic
 just check
 ```
@@ -128,13 +126,13 @@ See [ROS-Light & Unified Architecture](docs/DEROS_ARCHITECTURE.md) for the exact
 
 ## Unified Web Workspace & Collection
 
-Build the ROS 2 observation bridge with `just ros2-setup`, enable the unified Web Workspace (`embodied-ops[web]`) with `just web-setup`, and open `http://<runtime-host>:8767` on the trusted LAN.
+Enable the unified Web Workspace (`embodied-ops[web]`) with `just web-setup` and open `http://<runtime-host>:8767` on the trusted LAN.
 
 ```bash
 just collect <experiment> "<exact prompt>"
 ```
 
-Use **Start collection** in the Web Workspace (`:8767`) or `just collect-cli <experiment> "<exact prompt>"` for terminal keys. Live collection writes immutable raw MCAP recordings and exports canonical LeRobotDataset v3.0 in the background via `embodied_ops.export_queue` (`IdleExportWorker`). For read-only monitoring without starting an app, `just cameras start` brings up the persistent camera and telemetry observation stack.
+Use **Start collection** in the Web Workspace (`:8767`) or `just collect-cli <experiment> "<exact prompt>"` for terminal keys. Collection writes native raw episodes from the host camera and telemetry sockets and exports canonical LeRobotDataset v3.0 in the background via `embodied_ops.export_queue` (`IdleExportWorker`). Run `just cameras start` to start the persistent camera service and read-only preview on `:8088`.
 
 ---
 
@@ -145,7 +143,7 @@ Use **Start collection** in the Web Workspace (`:8767`) or `just collect-cli <ex
 | Motion controller | A1 OptControl native C++17 controller with `vendor` fallback |
 | Host runtime | Python 3.12 (`uv`), PyPI `embodied-ops[lerobot-dataset,web]>=0.14.4`, with isolated Python 3.11 OpenPI / GraspGenX backends |
 | Robot framework | Vendored LeRobot 0.6 (`third_party/lerobot`) with LeRobotDataset v3.0 canonical recording |
-| Hardware boundary | ROS 1 Noetic control container (`docker-compose.a1-noetic.yml`) and ROS 2 camera/observation containers (`docker/ros2`, `docker/ros1-bridge`) |
+| Hardware boundary | ROS 1 Noetic control and read-only telemetry adapter, with host-native camera service, recording, and export |
 
 | Package | Source | Responsibility |
 | --- | --- | --- |
@@ -179,13 +177,12 @@ The reference workstation pairs a Galaxea A1 follower with a modified SO-101 lea
 | `galaxea_a1_runtime/apps/` | Teleop, GraspGenX, LingBot, pi0.5, camera, reset, and operator panel apps |
 | `scripts/` | Thin runtime, build, benchmark, and application entrypoints |
 | `configs/` | Tracked system, camera, grasp, pose, and deployment contracts |
-| `docker/` | ROS 1 control and ROS 2 observation and camera containers |
+| `docker/` | ROS 1 Noetic runtime image |
 | `external/`, `third_party/` | Pinned SDK and LeRobot submodules and vendor snapshots |
 
 | Document | Covers |
 | --- | --- |
 | [ROS-Light & Unified Architecture](docs/DEROS_ARCHITECTURE.md) | `embodied-ops` v0.14 unification, ROS boundary, ROS-free Skills/MCP, and OpenArm parity |
-| [ROS 2 Observation & Cameras](docs/ROS2.md) | ROS 2 Jazzy camera pipeline and observation containers |
 | [A1 OptControl](docs/CONTROL_AND_KINEMATICS.md) | Controller architecture, dynamics, VLA streaming, and hardware A/B benchmarks |
 | [Runbook](docs/RUNBOOK.md) | Setup, operation, expected results, and recovery |
 | [Safety](docs/SAFETY.md) | Control paths, fail-closed relay invariants, and debug constraints |

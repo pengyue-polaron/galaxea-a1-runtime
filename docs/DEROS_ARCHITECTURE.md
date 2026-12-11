@@ -3,7 +3,7 @@
 This document explains how `galaxea-a1-runtime` shares the same operational and
 agent-control paradigm as `openarm-runtime` through
 [`embodied-ops`](https://github.com/pengyue-polaron/embodied-ops) (`>=0.14.4`, installed from PyPI) while
-keeping ROS isolated to the hardware driver and existing observation containers.
+keeping ROS 1 at the execution and read-only telemetry boundary.
 
 ## Architecture & Current ROS Boundary
 
@@ -37,8 +37,9 @@ flowchart TD
 | Execution backends | `galaxea_a1_runtime/backend/` (`DryRunA1Backend`, `RealA1Backend`) | **ROS-free** | `embodied_ops.runtime` (`ArmSpec`, `ArmSample`, `RobotSnapshot`, `validate_finite_vector`) | `DryRunA1Backend` runs URDF + `FastLmIkSolver`; `RealA1Backend` speaks UDS gRPC to `A1RuntimeService` |
 | Guarded skills & MCP | `galaxea_a1_runtime/apps/skills/` (`service.py`, `registry.py`, `mcp_bridge.py`) | **ROS-free** | `embodied_ops.skills` (`SkillExecutionGate`, `SkillRegistry`, `SkillHttpServer`, `run_skill_http_server`, `SkillMcpBridge`) | Unified HTTP + MCP stdio control (`just skill-server`, `just skill-mcp`) |
 | Live camera web preview & HTTP reader | `hardware/web_preview.py`, `hardware/direct_cameras.py` (`make_a1_http_camera_reader`) | **ROS-free HTTP** | `embodied_ops.runtime` (`CameraFrame`, `CameraReader`, `FreshCameraReader`, `ThreadedCameraPreviewServer`, `CameraPreviewHttpServer`, strict `HttpCameraReader`) | `A1SkillService` reads `system.web_preview` (`:8088`, `front`→`agent` alias) with `FreshCameraReader` without reopening camera devices |
-| Direct Python cameras | `hardware/direct_cameras.py` (`DirectCameraService`, `create_direct_camera_preview_server`) | **ROS-free** (RealSense + V4L2/OpenCV) | `embodied_ops.runtime` (`CameraReader`, `CameraPreviewHttpServer`) | Opt-in exclusive device owner (`--direct-cameras`) when the ROS 2 camera container is stopped |
-| Live robot server, Web Workspace & export | `apps/robot_service/device.py`, `apps/teleop/{viser_workspace,workflow_portal,export_queue}.py`, `lerobot/direct_recording.py`, `apps/cameras/ros2_pipeline.py` | **ROS 1** (`a1-noetic`) + **ROS 2** (cameras/telemetry) | `embodied_ops.operator_panel`, `embodied_ops.workspace` (`WorkflowProvider`), `embodied_ops.export_queue`, `embodied_ops.datasets` (`AtomicLeRobotEpisode`, `lerobot`) | Active production hardware path on `5090-wsj-gx` (`:8767`) |
+| Camera acquisition | `apps/cameras/service.py`, `hardware/camera_bridge.py`, `hardware/direct_cameras.py` | **ROS-free** (RealSense + V4L2/OpenCV) | `embodied_ops.runtime` (`CameraReader`, `CameraPreviewHttpServer`) | Persistent host camera owner serves raw pairs over local IPC and preview on `:8088`. `--direct-cameras` requests exclusive device ownership for the skills service. |
+| Live robot server and telemetry adapter | `apps/robot_service/device.py`, `apps/observability/legacy.py` | **ROS 1** (`a1-noetic`) | `embodied_ops.runtime` | Robot execution and read-only telemetry snapshots |
+| Web Workspace, raw capture, and export | `apps/teleop/{viser_workspace,workflow_portal,bag_capture,export_queue}.py`, `lerobot/direct_recording.py` | **ROS-free** (host IPC and files) | `embodied_ops.operator_panel`, `embodied_ops.workspace` (`WorkflowProvider`), `embodied_ops.export_queue`, `embodied_ops.datasets` (`AtomicLeRobotEpisode`, `lerobot`) | Host workspace on `:8767` and native raw-to-LeRobot pipeline |
 
 ## Quick Start (Unified Skills & MCP)
 
@@ -74,8 +75,8 @@ just skill-mcp --skill-url http://127.0.0.1:8780
 
 > Camera sources are mutually exclusive: pass at most one of
 > `--camera-preview-url` or `--direct-cameras` (and never combine local camera
-> flags with `--skill-url`). Only pass `--direct-cameras` when the ROS 2 camera
-> container is **stopped** and no other process owns the RealSense/V4L2 devices.
+> flags with `--skill-url`). Use `--direct-cameras` only after stopping the host
+> camera service and any other process that owns the RealSense/V4L2 devices.
 
 ## Shared Paradigm vs. Robot-Specific Differences (A1 vs. OpenArm)
 

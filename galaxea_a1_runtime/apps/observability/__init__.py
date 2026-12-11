@@ -1,1 +1,1 @@
-"""ROS 2 observation services and the read-only vendor boundary."""
+"""Noetic telemetry adapter and its ROS-independent snapshot protocol."""

@@ -281,6 +281,35 @@ def run_static_doctor(repo_root: Path) -> list[Check]:
         camera_web_runtime.is_file(),
         str(camera_web_runtime),
     )
+    try:
+        from galaxea_a1_runtime.apps.cameras.service import check_collection_ready
+        from galaxea_a1_runtime.apps.observability.ipc import TelemetryIpcClient
+
+        add(
+            "host_observability_entrypoints",
+            callable(check_collection_ready) and callable(TelemetryIpcClient.poll),
+            "host Camera Bridge and Noetic telemetry client imports",
+        )
+    except Exception as exc:
+        add("host_observability_entrypoints", False, repr(exc))
+
+    try:
+        from galaxea_a1_runtime.apps.teleop.bag_capture import RawBagRecorder
+        from galaxea_a1_runtime.apps.teleop.bag_export import export_bag
+        from galaxea_a1_runtime.apps.teleop.bag_reader import read_bag
+        from galaxea_a1_runtime.apps.teleop.bag_recover import recover_bag
+
+        add(
+            "native_recording_entrypoints",
+            all(
+                callable(entrypoint)
+                for entrypoint in (RawBagRecorder, read_bag, recover_bag, export_bag)
+            ),
+            "native recorder, reader, recovery and export imports",
+        )
+    except Exception as exc:
+        add("native_recording_entrypoints", False, repr(exc))
+
     lingbot_runtime = (
         repo_root / "scripts" / "apps" / "lingbot" / "a1_lingbot_runtime.sh"
     )

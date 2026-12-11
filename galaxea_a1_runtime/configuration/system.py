@@ -86,11 +86,6 @@ ROS_ABSOLUTE_NAME = re.compile(
 
 
 @dataclass(frozen=True)
-class SystemRos2Config:
-    domain_id: int
-
-
-@dataclass(frozen=True)
 class SystemHostConfig:
     image: str
     a1_serial: str
@@ -195,7 +190,6 @@ class SystemGripperConfig:
 class SystemConfig:
     path: Path
     host: SystemHostConfig
-    ros2: SystemRos2Config
     topics: SystemTopicsConfig
     relay: SystemRelayConfig
     doctor: SystemDoctorConfig
@@ -218,7 +212,6 @@ def load_system_config(path: Path, *, repo_root: Path | None = None) -> SystemCo
         data,
         required={
             "host",
-            "ros2",
             "topics",
             "relay",
             "doctor",
@@ -236,11 +229,6 @@ def load_system_config(path: Path, *, repo_root: Path | None = None) -> SystemCo
         },
         label="system config",
     )
-    ros2 = required_table(data, "ros2")
-    require_exact_keys(ros2, required={"domain_id"}, label="ros2")
-    domain_id = integer(ros2, "domain_id")
-    if not 0 <= domain_id <= 101:
-        raise ValueError("ros2.domain_id must be in 0..101")
     host = required_table(data, "host")
     topics = required_table(data, "topics")
     relay = required_table(data, "relay")
@@ -290,7 +278,6 @@ def load_system_config(path: Path, *, repo_root: Path | None = None) -> SystemCo
     )
     config = SystemConfig(
         path=path,
-        ros2=SystemRos2Config(domain_id=domain_id),
         host=SystemHostConfig(
             image=string(host, "image"), a1_serial=string(host, "a1_serial")
         ),
@@ -591,31 +578,14 @@ def shell_values(config: SystemConfig) -> dict[str, str]:
         "WEB_PREVIEW_STARTUP_TIMEOUT_S": number(config.web_preview.startup_timeout_s),
         "WEB_PREVIEW_SHUTDOWN_TIMEOUT_S": number(config.web_preview.shutdown_timeout_s),
         "OBSERVABILITY_ENABLED": "true" if config.observability.enabled else "false",
-        "FOXGLOVE_BIND": config.observability.bind,
-        "FOXGLOVE_PORT": str(config.observability.port),
         "VISER_PORT": str(config.observability.viser_port),
         "VISER_BIND": config.observability.viser_bind,
-        "FOXGLOVE_STARTUP_TIMEOUT_S": number(config.observability.startup_timeout_s),
-        "FOXGLOVE_SHUTDOWN_TIMEOUT_S": number(config.observability.shutdown_timeout_s),
-        "OBSERVABILITY_FRONT_IMAGE_TOPIC": config.observability.topics.front_image,
-        "OBSERVABILITY_WRIST_IMAGE_TOPIC": config.observability.topics.wrist_image,
-        "OBSERVABILITY_STAGED_JOINT_TOPIC": (
-            config.observability.topics.staged_joint_state
+        "OBSERVABILITY_STARTUP_TIMEOUT_S": number(
+            config.observability.startup_timeout_s
         ),
-        "OBSERVABILITY_HOST_JOINT_TOPIC": config.observability.topics.host_joint_state,
-        "OBSERVABILITY_GRIPPER_FEEDBACK_TOPIC": (
-            config.observability.topics.gripper_feedback_state
+        "OBSERVABILITY_SHUTDOWN_TIMEOUT_S": number(
+            config.observability.shutdown_timeout_s
         ),
-        "OBSERVABILITY_GRIPPER_TARGET_TOPIC": (
-            config.observability.topics.gripper_target_state
-        ),
-        "OBSERVABILITY_GRIPPER_COMMAND_TOPIC": (
-            config.observability.topics.gripper_command_state
-        ),
-        "OBSERVABILITY_WORKFLOW_STATUS_TOPIC": (
-            config.observability.topics.workflow_status
-        ),
-        "OBSERVABILITY_DIAGNOSTICS_TOPIC": config.observability.topics.diagnostics,
         "GRIPPER_MIN_STROKE_MM": number(config.gripper.stroke_min_mm),
         "GRIPPER_MAX_STROKE_MM": number(config.gripper.stroke_max_mm),
         "ROS_MASTER_STARTUP_TIMEOUT_S": number(config.startup.ros_master_timeout_s),
@@ -673,21 +643,10 @@ def bash_config(config: SystemConfig) -> str:
             "WEB_PREVIEW_STARTUP_TIMEOUT_S",
             "WEB_PREVIEW_SHUTDOWN_TIMEOUT_S",
             "OBSERVABILITY_ENABLED",
-            "FOXGLOVE_BIND",
-            "FOXGLOVE_PORT",
             "VISER_PORT",
             "VISER_BIND",
-            "FOXGLOVE_STARTUP_TIMEOUT_S",
-            "FOXGLOVE_SHUTDOWN_TIMEOUT_S",
-            "OBSERVABILITY_FRONT_IMAGE_TOPIC",
-            "OBSERVABILITY_WRIST_IMAGE_TOPIC",
-            "OBSERVABILITY_STAGED_JOINT_TOPIC",
-            "OBSERVABILITY_HOST_JOINT_TOPIC",
-            "OBSERVABILITY_GRIPPER_FEEDBACK_TOPIC",
-            "OBSERVABILITY_GRIPPER_TARGET_TOPIC",
-            "OBSERVABILITY_GRIPPER_COMMAND_TOPIC",
-            "OBSERVABILITY_WORKFLOW_STATUS_TOPIC",
-            "OBSERVABILITY_DIAGNOSTICS_TOPIC",
+            "OBSERVABILITY_STARTUP_TIMEOUT_S",
+            "OBSERVABILITY_SHUTDOWN_TIMEOUT_S",
             "ROS_MASTER_STARTUP_TIMEOUT_S",
             "JOINT_FEEDBACK_STARTUP_TIMEOUT_S",
             "TOPIC_STARTUP_TIMEOUT_S",

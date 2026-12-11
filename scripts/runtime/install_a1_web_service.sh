@@ -4,8 +4,11 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 source "${ROOT}/scripts/runtime/a1_console.sh"
 
-"${ROOT}/.venv/bin/python" -m galaxea_a1_runtime.cli doctor --repo-root "${ROOT}" >/dev/null
-"${ROOT}/.venv/bin/python" -m galaxea_a1_runtime.runtime.web_access init
+config_args=(--repo-root "${ROOT}" --shell)
+if [[ -n "${A1_SYSTEM_CONFIG_PATH:-}" ]]; then
+  config_args+=("${A1_SYSTEM_CONFIG_PATH}")
+fi
+"${ROOT}/.venv/bin/python" -m galaxea_a1_runtime.configuration.system "${config_args[@]}" >/dev/null
 
 if [[ "$(loginctl show-user "$(id -u)" -p Linger --value)" != "yes" ]]; then
   loginctl enable-linger "$(id -un)"
@@ -24,9 +27,9 @@ Description=Galaxea A1 web workspace
 Type=simple
 WorkingDirectory=${ROOT//%/%%}
 Environment="PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin"
-ExecStartPre="${escaped_root}/scripts/runtime/a1_observability_runtime.sh" viser restart
-ExecStart="${escaped_root}/.venv/bin/python" -m galaxea_a1_runtime.cli operator-session --repo-root "${escaped_root}"
-ExecStopPost="${escaped_root}/scripts/runtime/a1_observability_runtime.sh" viser stop
+ExecStart="${escaped_root}/scripts/runtime/a1_observability_runtime.sh" viser service
+ExecStop="${escaped_root}/scripts/runtime/a1_observability_runtime.sh" viser stop
+ExecStopPost="${escaped_root}/scripts/runtime/a1_observability_runtime.sh" viser stop-all
 Restart=on-failure
 RestartSec=5
 KillSignal=SIGINT

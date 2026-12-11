@@ -259,7 +259,7 @@ def validate_collection_config(config: TeleopConfig) -> None:
 
     if not config.system.observability.enabled:
         raise ValueError(
-            "bag-first collection requires observability.enabled for ROS 2 robot streams"
+            "collection requires observability.enabled for the telemetry socket"
         )
     if config.system.cameras.front.backend != "realsense":
         raise ValueError(

@@ -15,15 +15,6 @@ ROOT_DIR = Path(__file__).resolve().parents[3]
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
-from galaxea_a1_runtime.runtime.ros1_env import configure_ros1_python
-
-# The tracked Python 3.12 ROS overlay and A1 SDK provide every collector message
-# dependency. Do not expose Ubuntu's Python 3.10 site-packages: optional imports
-# in Hugging Face datasets can otherwise load ABI-incompatible binary wheels.
-configure_ros1_python(ROOT_DIR, include_system_site=False)
-
-import rospy
-
 from embodied_ops import (
     EpisodeDecision,
     announce_collection_session,
@@ -56,7 +47,6 @@ from galaxea_a1_runtime.apps.teleop.bag_retention import (
     raw_recordings_usage,
     require_raw_capacity,
 )
-from galaxea_a1_runtime.apps.teleop.ros_state import RosTeleopState
 from galaxea_a1_runtime.apps.teleop.reset_config import require_guided_reset
 from galaxea_a1_runtime.configuration.cameras import required_front_roi
 from galaxea_a1_runtime.collection import (
@@ -133,10 +123,6 @@ def _collect(
     if guided:
         announce_progress("destination", "Prompt", 0, None, detail=task, force=True)
 
-    rospy.init_node("a1_teleop_collect", anonymous=False, disable_signals=True)
-    ros_state = RosTeleopState(config)
-    if not guided:
-        _require_collection_feedback(config, ros_state)
     announce_removals(enforce_raw_retention(config))
     usage = raw_recordings_usage(config)
     if usage is not None:
@@ -164,20 +150,16 @@ def _collect(
             )
             step("Resetting A1 and leader before the first episode")
             reset_for_next_episode(config.path)
-            if guided:
-                _require_collection_feedback(config, ros_state)
-            else:
-                ros_state.wait_ready(timeout_s=config.collection.ready_timeout_s)
-            success("Pre-collection Reset complete; fresh ROS state ready.")
+            success("Pre-collection reset complete.")
+        _require_collection_feedback(config, cameras)
         episodes = TeleopEpisodeSession(
             config=config,
             identity=identity,
             task=task,
-            ros_state=ros_state,
             cameras=cameras,
         )
         reset_after_save = config.collection.reset_policy.after_save
-        while not rospy.is_shutdown():
+        while True:
             episodes.apply_retention()
             require_raw_capacity(config)
             status_detail = _collection_status_detail(
@@ -212,7 +194,7 @@ def _collect(
                     force=True,
                 )
                 reset_for_next_episode(config.path)
-                ros_state.wait_ready(timeout_s=config.collection.ready_timeout_s)
+                _require_collection_feedback(config, cameras)
                 continue
             announce_progress(
                 "collection",
@@ -271,14 +253,14 @@ def _collect(
                     force=True,
                 )
                 reset_for_next_episode(config.path)
-                ros_state.wait_ready(timeout_s=config.collection.ready_timeout_s)
+                _require_collection_feedback(config, cameras)
     except (KeyboardInterrupt, EOFError):
         print()
         interrupted = True
     finally:
         cameras.close()
     if episodes is None:
-        return 130 if interrupted or rospy.is_shutdown() else 1
+        return 130 if interrupted else 1
     detail = f"Raw saved: {saved} · Discarded: {discarded}"
     info(detail)
     announce_progress(
@@ -294,13 +276,14 @@ def _collect(
 
 
 def _require_collection_feedback(
-    config: TeleopConfig, ros_state: RosTeleopState
+    config: TeleopConfig, cameras: TeleopCameraSession
 ) -> None:
-    step("Waiting for ROS state")
-    ros_state.wait_ready(timeout_s=config.collection.ready_timeout_s)
-    success("ROS state ready.")
-    step("Verifying recording stream delivery")
-    require_source_topics_delivered(config.system)
+    step("Verifying native recording stream delivery")
+    require_source_topics_delivered(
+        config.system,
+        readers=cameras.camera_bridge,
+        timeout_s=config.collection.ready_timeout_s,
+    )
     success("Recording streams are live.")
 
 

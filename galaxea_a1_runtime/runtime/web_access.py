@@ -1,4 +1,4 @@
-"""Provision and check local credentials for the A1 workspace."""
+"""Manage locally stored workspace credentials for deployments using password auth."""
 
 from __future__ import annotations
 
@@ -19,8 +19,6 @@ from embodied_ops.workspace.credentials import (
     set_password,
     verify_password,
 )
-
-WEB_MOUNT = Path("/run/a1-web")
 
 
 def local_web_directory() -> Path:
@@ -52,7 +50,6 @@ __all__ = [
     "MIN_PASSWORD_LENGTH",
     "PASSWORD_FILE",
     "SECONDARY_PASSWORD_FILE",
-    "WEB_MOUNT",
     "add_secondary_password",
     "change_password",
     "local_web_directory",

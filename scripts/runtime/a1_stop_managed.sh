@@ -5,19 +5,14 @@ set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 source "${ROOT}/scripts/runtime/a1_services.sh"
 source "${ROOT}/scripts/runtime/a1_tmux.sh"
-source "${ROOT}/scripts/runtime/a1_processes.sh"
 
 process_exclusions=()
 container_exclusions=()
 if [[ "${1:-}" == "--keep-camera-monitor" ]]; then
-  process_exclusions+=("a1-camera-web")
+  process_exclusions+=("a1-camera-web" "${A1_WORKSPACE_PROCESS}")
   container_exclusions+=(
-    "a1-ros2-cameras"
     "${A1_OBSERVABILITY_ROSCORE_CONTAINER}"
     "${A1_OBSERVABILITY_TELEMETRY_CONTAINER}"
-    "${A1_OBSERVABILITY_VISER_CONTAINER}"
-    "${A1_OBSERVABILITY_NATIVE_CONTAINER}"
-    "${A1_OBSERVABILITY_BRIDGE_CONTAINER}"
   )
   shift
 fi
