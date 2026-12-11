@@ -4,6 +4,7 @@ set -eo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 source "${ROOT}/scripts/runtime/a1_config.sh"
 BASE_RUNTIME="${ROOT}/scripts/runtime/a1_runtime.sh"
+ROBOT_SERVICE="${ROOT}/scripts/runtime/a1_robot_service.sh"
 CAMERA_RUNTIME="${ROOT}/scripts/apps/cameras/a1_camera_web_runtime.sh"
 CONFIG_PATH=""
 COLLECTION_TASK=""
@@ -144,6 +145,7 @@ stop_robot_service_pid_file() {
 }
 
 stop_robot_service() {
+  "${ROBOT_SERVICE}" stop || return
   stop_robot_service_pid_file "${ROBOT_SERVICE_PID_FILE}" "A1 Robot service"
   stop_robot_service_pid_file \
     "${LEGACY_ROBOT_SERVICE_PID_FILE}" \
@@ -151,13 +153,18 @@ stop_robot_service() {
 }
 
 stop_runtime() {
-  stop_bridge
-  stop_robot_service
-  a1_remove_runtime_containers \
-    "${RELAY_CONTAINER}" \
-    "${TRACKER_CONTAINER}" \
-    "${DRIVER_CONTAINER}"
-  a1_stop_observability_roscore_if_unused
+  local status=0
+  stop_bridge || status=1
+  stop_robot_service || status=1
+  a1_stop_native_runtime "${OBSERVABILITY_SHUTDOWN_TIMEOUT_S}" || status=1
+  if [[ "${A1_DRIVER_BACKEND}" == ros1 ]]; then
+    a1_remove_runtime_containers \
+      "${RELAY_CONTAINER}" \
+      "${TRACKER_CONTAINER}" \
+      "${DRIVER_CONTAINER}"
+    a1_stop_observability_roscore_if_unused
+  fi
+  (( status == 0 )) || return "${status}"
   a1_success "A1 teleop runtime stopped."
 }
 
@@ -177,6 +184,10 @@ start_services() {
   local tracking_mode="${1:-standard}"
   a1_info "Config: ${CONFIG_PATH}"
   check_host_inputs
+  if [[ "${A1_DRIVER_BACKEND}" != ros1 ]]; then
+    start_native_services
+    return
+  fi
   a1_preflight_container_runtime
   "${BASE_RUNTIME}" stop >/dev/null 2>&1 || true
   stop_runtime >/dev/null 2>&1 || true
@@ -220,40 +231,21 @@ start_services() {
   a1_wait_topic "${RELAY_CONTAINER}" "${RELAY_STATUS_TOPIC}"
 
   a1_step "6/6 A1 Robot service"
-  start_robot_service
+  "${ROBOT_SERVICE}" start
 
   a1_success "Teleop services ready."
 }
 
-start_robot_service() {
-  stop_robot_service
-  local log_file="${LOG_DIR}/robot_service.log"
-  : > "${log_file}"
-  setsid env \
-    PYTHONUNBUFFERED=1 \
-    PYTHONPATH="${ROOT}/third_party/A1_SDK/install/lib/python3/dist-packages:${ROOT}/.cache/ros1_python_overlay:${PYTHONPATH:-}" \
-    "${PYTHON_BIN}" -m galaxea_a1_runtime.apps.robot_service.server \
-      --system-config "${SYSTEM_CONFIG_PATH}" \
-      >> "${log_file}" 2>&1 < /dev/null &
-  echo "$!" > "${ROBOT_SERVICE_PID_FILE}"
-
-  local pid deadline
-  pid="$(cat "${ROBOT_SERVICE_PID_FILE}")"
-  deadline=$((SECONDS + ${A1_ROBOT_SERVICE_SERVER_STARTUP_TIMEOUT_S%.*}))
-  while (( SECONDS < deadline )); do
-    if ! robot_service_is_live "${pid}"; then
-      a1_fail "A1 Robot service exited during startup. Log: ${log_file}"
-      tail -n 120 "${log_file}" >&2 || true
-      exit 2
-    fi
-    if grep -Fq "A1 Robot service ready at ${A1_ROBOT_SERVICE_ENDPOINT}" "${log_file}"; then
-      return 0
-    fi
-    sleep 0.1
-  done
-  a1_fail "A1 Robot service did not become ready within ${A1_ROBOT_SERVICE_SERVER_STARTUP_TIMEOUT_S} seconds. Log: ${log_file}"
-  tail -n 120 "${log_file}" >&2 || true
-  exit 2
+start_native_services() {
+  stop_bridge || return
+  stop_robot_service || return
+  a1_step "Starting native A1 runtime"
+  a1_ensure_native_runtime "${A1_SMOOTH_PROFILE:-teleop}" || return
+  if ! a1_start_viser || ! "${ROBOT_SERVICE}" start; then
+    stop_runtime || true
+    return 1
+  fi
+  a1_success "Native teleop services ready."
 }
 
 start_bridge() {
@@ -268,7 +260,7 @@ start_bridge() {
   : > "${log_file}"
   setsid env \
     PYTHONUNBUFFERED=1 \
-    PYTHONPATH="${ROOT}/third_party/A1_SDK/install/lib/python3/dist-packages:${ROOT}/.cache/ros1_python_overlay:${PYTHONPATH:-}" \
+    PYTHONPATH="${ROOT}:${PYTHONPATH:-}" \
     "${PYTHON_BIN}" "${ROOT}/scripts/apps/teleop/so100_joint_bridge.py" \
       --config "${CONFIG_PATH}" \
       >> "${log_file}" 2>&1 < /dev/null &
@@ -367,12 +359,17 @@ collect() {
       "${collector_args[@]}"
 }
 
+run_reset_app() {
+  PYTHONPATH="${ROOT}:${PYTHONPATH:-}" \
+    "${PYTHON_BIN}" "${ROOT}/scripts/apps/teleop/a1_so100_reset.py" \
+    --config "${CONFIG_PATH}" "$@"
+}
+
 reset_live() {
+  run_reset_app --validate-only
   a1_step "Pausing teleop for reset"
   stop_bridge
-  if ! PYTHONPATH="${ROOT}/third_party/A1_SDK/install/lib/python3/dist-packages:${ROOT}/.cache/ros1_python_overlay:${PYTHONPATH:-}" \
-    uv run --project "${ROOT}" python "${ROOT}/scripts/apps/teleop/a1_so100_reset.py" \
-      --config "${CONFIG_PATH}"; then
+  if ! run_reset_app; then
     a1_info "Teleop remains stopped after the reset failure."
     return 1
   fi
@@ -381,20 +378,24 @@ reset_live() {
 }
 
 reset() {
+  run_reset_app --validate-only
   cleanup_reset() {
     stop_runtime >/dev/null 2>&1 || true
   }
   trap cleanup_reset EXIT
   start_services
-  PYTHONPATH="${ROOT}/third_party/A1_SDK/install/lib/python3/dist-packages:${ROOT}/.cache/ros1_python_overlay:${PYTHONPATH:-}" \
-    uv run --project "${ROOT}" python "${ROOT}/scripts/apps/teleop/a1_so100_reset.py" \
-      --config "${CONFIG_PATH}"
+  run_reset_app
 }
 
 status() {
-  a1_info "Teleop containers"
-  docker ps -a --format '{{.Names}}\t{{.Status}}' |
-    grep -E "^${PREFIX}-" || a1_info "No ${PREFIX}-* containers."
+  if [[ "${A1_DRIVER_BACKEND}" == ros1 ]]; then
+    a1_info "Teleop containers"
+    docker ps -a --format '{{.Names}}\t{{.Status}}' |
+      grep -E "^${PREFIX}-" || a1_info "No ${PREFIX}-* containers."
+  else
+    a1_process_status "${A1_NATIVE_PROCESS}" || true
+    a1_native_status_fields || true
+  fi
   echo
   local bridge_pid=""
   if [[ -f "${BRIDGE_PID_FILE}" ]]; then
@@ -405,31 +406,30 @@ status() {
   else
     a1_info "Teleop bridge is not running."
   fi
-  local service_pid=""
-  if [[ -f "${ROBOT_SERVICE_PID_FILE}" ]]; then
-    service_pid="$(cat "${ROBOT_SERVICE_PID_FILE}")"
+  "${ROBOT_SERVICE}" status || true
+  if [[ "${A1_DRIVER_BACKEND}" == ros1 ]]; then
+    doctor
   fi
-  if [[ "${service_pid}" =~ ^[1-9][0-9]*$ ]] && robot_service_is_live "${service_pid}"; then
-    a1_success "A1 Robot service running (pid=${service_pid}, endpoint=${A1_ROBOT_SERVICE_ENDPOINT})."
-  else
-    a1_info "A1 Robot service is not running."
-  fi
-  echo
-  doctor
 }
 
 logs() {
-  for name in "${DRIVER_CONTAINER}" "${TRACKER_CONTAINER}" "${RELAY_CONTAINER}" \
-    "${OBSERVABILITY_CONTAINER}" "${ROSCORE_CONTAINER}"; do
-    a1_info "Logs: ${name}"
-    docker logs --tail "${A1_LOG_TAIL:-120}" "${name}" 2>&1 || true
-  done
+  if [[ "${A1_DRIVER_BACKEND}" == ros1 ]]; then
+    local name
+    for name in "${DRIVER_CONTAINER}" "${TRACKER_CONTAINER}" "${RELAY_CONTAINER}" \
+      "${OBSERVABILITY_CONTAINER}" "${ROSCORE_CONTAINER}"; do
+      a1_info "Logs: ${name}"
+      docker logs --tail "${A1_LOG_TAIL:-120}" "${name}" 2>&1 || true
+    done
+  else
+    a1_info "Logs: ${A1_NATIVE_PROCESS}"
+    tail -n "${A1_LOG_TAIL:-120}" "${A1_NATIVE_LOG}" 2>/dev/null || true
+  fi
   a1_info "Logs: ${A1_WORKSPACE_PROCESS}"
   tail -n "${A1_LOG_TAIL:-120}" "${A1_WORKSPACE_LOG}" 2>/dev/null || true
   a1_info "Logs: teleop bridge"
   tail -n "${A1_LOG_TAIL:-120}" "${LOG_DIR}/bridge.log" 2>/dev/null || true
   a1_info "Logs: A1 Robot service"
-  tail -n "${A1_LOG_TAIL:-120}" "${LOG_DIR}/robot_service.log" 2>/dev/null || true
+  "${ROBOT_SERVICE}" logs
 }
 
 case "${1:-help}" in
@@ -476,13 +476,13 @@ case "${1:-help}" in
     a1_usage "$0 [--config PATH] [--task TEXT] <start|services|bridge|collect|reset|stop|doctor|status|logs>"
     cat <<EOF
   start [standard|high]  Start staged joint teleop services and SO leader bridge
-  services  Start ROS master, A1 driver, staged joint tracker, locked relay
+  services  Start the selected A1 driver, locked relay, and Robot service
   bridge    Start only the SO leader bridge
   collect   Start teleop, then run the interactive recorder
   reset     Reset A1 and SO leader using ${RESET_CONFIG_PATH}
-  stop      Stop bridge and teleop containers
+  stop      Stop bridge and teleop services
   doctor    Run the base runtime doctor
-  status    Containers and bridge process state
+  status    Runtime and bridge process state
   logs      Runtime and bridge logs
 
 Config:

@@ -29,6 +29,7 @@ a1_load_shell_config env \
   PYTHONPATH="${ROOT}:${PYTHONPATH:-}" "${PYTHON_BIN}" \
   -m galaxea_a1_runtime.apps.tfp.config "${config_args[@]}"
 export A1_SYSTEM_CONFIG_PATH="${SYSTEM_CONFIG_PATH}"
+export A1_DRIVER_BACKEND=ros1
 
 run_root_module() {
   local module="$1"

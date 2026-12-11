@@ -23,6 +23,7 @@ case "${mode}" in
     A1_SYSTEM_CONFIG_PATH="$("${python}" -m "${module}" validate --system-path --task "${task}" "$@")"
     export A1_SYSTEM_CONFIG_PATH
     export A1_RUNTIME_PREFIX=a1-kitchen-pi05
+    export A1_DRIVER_BACKEND=ros1
     # Use the same tracked process state as the interactive runtime.
     source "${root}/scripts/runtime/a1_processes.sh"
     mkdir -p "${A1_PROCESS_STATE_ROOT}"

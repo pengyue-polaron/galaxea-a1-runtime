@@ -284,11 +284,19 @@ def run_static_doctor(repo_root: Path) -> list[Check]:
     try:
         from galaxea_a1_runtime.apps.cameras.service import check_collection_ready
         from galaxea_a1_runtime.apps.observability.ipc import TelemetryIpcClient
+        from galaxea_a1_runtime.runtime.native_client import NativeA1Client
 
         add(
             "host_observability_entrypoints",
-            callable(check_collection_ready) and callable(TelemetryIpcClient.poll),
-            "host Camera Bridge and Noetic telemetry client imports",
+            all(
+                callable(entrypoint)
+                for entrypoint in (
+                    check_collection_ready,
+                    TelemetryIpcClient.poll,
+                    NativeA1Client.status,
+                )
+            ),
+            "host Camera Bridge, telemetry, and native control client imports",
         )
     except Exception as exc:
         add("host_observability_entrypoints", False, repr(exc))

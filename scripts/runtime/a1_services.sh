@@ -1,9 +1,16 @@
 #!/usr/bin/env bash
-# Shared, app-agnostic Docker/ROS service primitives for A1 runtime entrypoints.
+# Shared host and ROS service primitives for A1 runtime entrypoints.
 # Callers own lifecycle, tracker selection, UI, and failure cleanup policy.
 
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/a1_processes.sh"
 
+export A1_DRIVER_BACKEND="${A1_DRIVER_BACKEND:-native}"
+A1_DRIVER_BACKEND="${A1_DRIVER_BACKEND,,}"
+A1_DRIVER_BACKEND="${A1_DRIVER_BACKEND#"${A1_DRIVER_BACKEND%%[![:space:]]*}"}"
+A1_DRIVER_BACKEND="${A1_DRIVER_BACKEND%"${A1_DRIVER_BACKEND##*[![:space:]]}"}"
+export A1_PROCESS_STATE_ROOT
+A1_NATIVE_PROCESS="a1-native-runtime"
+A1_NATIVE_LOG="${A1_PROCESS_STATE_ROOT}/${A1_NATIVE_PROCESS}.log"
 A1_ROS_PREFIX='source /opt/ros/noetic/setup.bash && source "${A1_SDK_ROOT}/install/setup.bash"'
 A1_MANAGED_CONTAINER_LABEL='io.galaxea.a1-runtime.managed=true'
 A1_CONTAINER_PYTHONPATH='/workspace:/opt/embodied_ops'
@@ -19,6 +26,160 @@ a1_require_runtime_value() {
     a1_fail "Required runtime value ${name} is unset."
     return 2
   fi
+}
+
+a1_native_runtime_current() {
+  local binary="${ROOT}/.cache/native/a1_native_runtime"
+  local receipt="${ROOT}/.cache/native/a1_native_inputs"
+  [[ -x "${binary}" && -f "${receipt}" && ! "${binary}" -nt "${receipt}" ]] || return 1
+  [[ "$(<"${receipt}")" == "${SYSTEM_CONFIG_PATH}"$'\n'"${A1_NATIVE_URDF}" ]] || return 1
+  local input
+  for input in "${SYSTEM_CONFIG_PATH}" "${A1_NATIVE_URDF}" \
+    "${ROOT}/scripts/runtime/build_native_runtime.sh" "${ROOT}/scripts/runtime/native/"*.{cpp,hpp} \
+    "${ROOT}/galaxea_a1_runtime/configuration/"*.py "${ROOT}/galaxea_a1_runtime/kinematics/"*.py \
+    "${ROOT}/galaxea_a1_runtime/constants.py"; do
+    [[ -f "${input}" && ! "${input}" -nt "${binary}" ]] || return 1
+  done
+}
+
+a1_native_status_fields() {
+  PYTHONPATH="${ROOT}:${PYTHONPATH:-}" "${PYTHON_BIN:-${ROOT}/.venv/bin/python}" -c '
+from galaxea_a1_runtime.runtime.native_client import NativeA1Client, NativeA1Error
+try:
+    status = NativeA1Client().status()
+except NativeA1Error as exc:
+    raise SystemExit(str(exc)) from exc
+print(int(status["readonly"]), status["relay_state"], status["profile"])
+'
+}
+
+a1_with_driver_lock() (
+  mkdir -p -m 700 "${A1_PROCESS_STATE_ROOT}" || return
+  exec 8>"${A1_PROCESS_STATE_ROOT}/driver.lock" || return
+  flock -x 8 || return
+  "$@"
+)
+
+_a1_ensure_native_runtime() {
+  local profile="${1:-normal}"
+  local readonly_mode="${A1_NATIVE_READONLY:-0}"
+  if [[ "${readonly_mode}" != 0 && "${readonly_mode}" != 1 ]]; then
+    a1_fail "A1_NATIVE_READONLY must be 0 or 1."
+    return 2
+  fi
+  if [[ ! -c "${SERIAL}" ]]; then
+    a1_fail "A1 serial path is not a character device: ${SERIAL}"
+    return 2
+  fi
+  if a1_process_is_running "${A1_NATIVE_PROCESS}"; then
+    local running mode state active_profile
+    running="$(a1_native_status_fields)" || return
+    read -r mode state active_profile <<<"${running}"
+    if [[ "${mode}" == "${readonly_mode}" && "${active_profile}" == "${profile}" ]] &&
+      a1_native_runtime_current && a1_telemetry_socket_ready; then
+      return 0
+    fi
+    if [[ "${state}" != LOCKED ]]; then
+      a1_fail "Native A1 relay is ${state}. Run just stop before replacing the driver."
+      return 2
+    fi
+    a1_process_stop "${A1_NATIVE_PROCESS}" "${OBSERVABILITY_SHUTDOWN_TIMEOUT_S}" || return
+  fi
+
+  local ros_drivers=""
+  if command -v docker >/dev/null 2>&1; then
+    ros_drivers="$(docker ps --filter "label=${A1_MANAGED_CONTAINER_LABEL}" --filter 'name=-driver$' --format '{{.Names}}' 2>/dev/null || true)"
+  fi
+  if [[ -n "${ros_drivers}" ]]; then
+    a1_fail "A ROS driver already owns A1: ${ros_drivers}. Run just stop before switching backends."
+    return 2
+  fi
+  if ! a1_native_runtime_current; then
+    a1_info "Building the native A1 runtime."
+    "${ROOT}/scripts/runtime/build_native_runtime.sh" --system-config "${SYSTEM_CONFIG_PATH}" || return
+  fi
+  local args=(
+    --device "${SERIAL}" --urdf "${A1_NATIVE_URDF}" --profile "${profile}"
+    --control-socket "${A1_PROCESS_STATE_ROOT}/a1-native-control.sock"
+    --telemetry-socket "${A1_PROCESS_STATE_ROOT}/a1-telemetry.sock"
+  )
+  if [[ "${readonly_mode}" == 1 ]]; then
+    args+=(--readonly)
+  fi
+  if ! a1_process_start "${A1_NATIVE_PROCESS}" "${ROOT}" "${A1_NATIVE_LOG}" \
+    "${ROOT}/.cache/native/a1_native_runtime" "${args[@]}" 8>&- 9>&- </dev/null; then
+    tail -n 30 "${A1_NATIVE_LOG}" >&2 || true
+    return 1
+  fi
+  local deadline=$((SECONDS + ${JOINT_FEEDBACK_STARTUP_TIMEOUT_S%.*}))
+  until a1_native_status_fields >/dev/null 2>&1 && a1_telemetry_socket_ready; do
+    if ! a1_process_is_running "${A1_NATIVE_PROCESS}" || (( SECONDS >= deadline )); then
+      tail -n 30 "${A1_NATIVE_LOG}" >&2 || true
+      _a1_stop_native_runtime "${OBSERVABILITY_SHUTDOWN_TIMEOUT_S}" || true
+      a1_fail "Native A1 control and telemetry did not become ready."
+      return 1
+    fi
+    sleep 0.1
+  done
+}
+
+a1_ensure_native_runtime() {
+  a1_with_driver_lock _a1_ensure_native_runtime "$@"
+}
+
+_a1_ensure_native_telemetry() {
+  if a1_process_is_running "${A1_NATIVE_PROCESS}" || a1_telemetry_socket_ready; then
+    return 0
+  fi
+  A1_NATIVE_READONLY=1 _a1_ensure_native_runtime
+}
+
+_a1_stop_native_runtime() {
+  a1_process_stop "${A1_NATIVE_PROCESS}" "$1" || return
+  local control="${A1_PROCESS_STATE_ROOT}/a1-native-control.sock"
+  local telemetry="${A1_PROCESS_STATE_ROOT}/a1-telemetry.sock"
+  [[ -S "${control}" || -S "${telemetry}" ]] || return 0
+  python3 - "${control}" "${telemetry}" <<'PY'
+import fcntl
+import os
+from pathlib import Path
+import socket
+import stat
+import sys
+
+# The native listener locks the directory while it binds its sockets.
+paths = [Path(arg) for arg in sys.argv[1:]]
+fd = os.open(paths[0].parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+try:
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    for path in paths:
+        try:
+            original = path.lstat()
+        except FileNotFoundError:
+            continue
+        if not stat.S_ISSOCK(original.st_mode) or original.st_uid != os.geteuid():
+            continue
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as probe:
+            probe.settimeout(0.2)
+            try:
+                probe.connect(str(path))
+            except (FileNotFoundError, TimeoutError, BlockingIOError):
+                pass
+            except ConnectionRefusedError:
+                try:
+                    current = path.lstat()
+                except FileNotFoundError:
+                    continue
+                if (original.st_dev, original.st_ino) == (current.st_dev, current.st_ino):
+                    path.unlink(missing_ok=True)
+finally:
+    os.close(fd)
+PY
+}
+
+a1_stop_native_runtime() {
+  [[ -d "${A1_PROCESS_STATE_ROOT}" ]] || return 0
+  a1_with_driver_lock _a1_stop_native_runtime "$@"
 }
 
 a1_preflight_container_host() {
@@ -205,13 +366,25 @@ a1_workspace_is_ready() {
     "http://$(a1_workspace_probe_host):${VISER_PORT}/" >/dev/null
 }
 
-a1_telemetry_is_ready() {
-  a1_container_is_running "${A1_OBSERVABILITY_TELEMETRY_CONTAINER}" &&
-    A1_PROCESS_STATE_ROOT="${A1_PROCESS_STATE_ROOT}" PYTHONPATH="${ROOT}" \
-      "${ROOT}/.venv/bin/python" -c '
+a1_telemetry_socket_ready() {
+  PYTHONPATH="${ROOT}:${PYTHONPATH:-}" \
+    "${PYTHON_BIN:-${ROOT}/.venv/bin/python}" -c '
 from galaxea_a1_runtime.apps.observability.ipc import TelemetryIpcClient
 raise SystemExit(TelemetryIpcClient().poll() is None)
 ' >/dev/null 2>&1
+}
+
+a1_ros_telemetry_is_ready() {
+  a1_container_is_running "${A1_OBSERVABILITY_TELEMETRY_CONTAINER}" &&
+    a1_telemetry_socket_ready
+}
+
+a1_telemetry_is_ready() {
+  if [[ "${A1_DRIVER_BACKEND}" == ros1 ]]; then
+    a1_ros_telemetry_is_ready
+  else
+    a1_telemetry_socket_ready
+  fi
 }
 
 a1_observability_locked() (
@@ -267,13 +440,17 @@ a1_ensure_roscore() {
   done
 }
 
-a1_start_driver() (
+a1_start_driver() {
+  a1_with_driver_lock _a1_start_driver "$@"
+}
+
+_a1_start_driver() {
   local container="$1"
   a1_require_runtime_value SERIAL || return
-  local state_root="${A1_PROCESS_STATE_ROOT:-${XDG_RUNTIME_DIR:-/tmp}/galaxea-a1-runtime-${UID}}"
-  mkdir -p "${state_root}" || return
-  exec 9>"${state_root}/driver.lock" || return
-  flock -x 9 || return
+  if a1_process_is_running "${A1_NATIVE_PROCESS}" || a1_native_status_fields >/dev/null 2>&1; then
+    a1_fail "Native A1 runtime already owns the robot. Run just stop before switching backends."
+    return 2
+  fi
   local owners
   owners="$(docker ps --filter "label=${A1_MANAGED_CONTAINER_LABEL}" --filter 'name=-driver$' --format '{{.Names}}')" || return
   if [[ -n "${owners}" ]]; then
@@ -282,7 +459,7 @@ a1_start_driver() (
   fi
   a1_container_run driver "${container}" \
     "${A1_ROS_PREFIX} && exec roslaunch signal_arm single_arm_node.launch single_arm_serial_port_path:=${SERIAL}"
-)
+}
 
 a1_require_running_container() {
   if (( $# != 2 )); then
@@ -364,7 +541,7 @@ a1_start_command_relay() {
 
 _a1_start_telemetry() {
   a1_ensure_roscore "${A1_OBSERVABILITY_ROSCORE_CONTAINER}" || return
-  if a1_telemetry_is_ready; then
+  if a1_ros_telemetry_is_ready; then
     return 0
   fi
 
@@ -392,7 +569,7 @@ _a1_start_telemetry() {
     exec ${run_as_user} "\${python}" /workspace/scripts/apps/observability/legacy.py --config ${container_config}
   " || return
   local deadline=$((SECONDS + ${OBSERVABILITY_STARTUP_TIMEOUT_S%.*}))
-  until a1_telemetry_is_ready; do
+  until a1_ros_telemetry_is_ready; do
     if ! a1_require_running_container "${container}" "Noetic telemetry IPC" ||
       (( SECONDS >= deadline )); then
       docker logs --tail 30 "${container}" >&2 || true
@@ -411,7 +588,14 @@ a1_start_telemetry() {
 }
 
 _a1_start_viser() {
-  _a1_start_telemetry || return
+  if [[ "${A1_DRIVER_BACKEND}" == ros1 ]]; then
+    _a1_start_telemetry || return
+  elif ! a1_process_is_running "${A1_NATIVE_PROCESS}" &&
+    ! a1_telemetry_socket_ready && [[ -c "${SERIAL}" ]]; then
+    if ! a1_with_driver_lock _a1_ensure_native_telemetry; then
+      a1_warn "Native A1 telemetry is unavailable. Starting Workspace independently."
+    fi
+  fi
   if a1_workspace_is_ready; then
     return 0
   fi

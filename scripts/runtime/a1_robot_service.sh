@@ -3,7 +3,7 @@ set -eo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 source "${ROOT}/scripts/runtime/a1_config.sh"
-source "${ROOT}/scripts/runtime/a1_processes.sh"
+source "${ROOT}/scripts/runtime/a1_services.sh"
 
 SYSTEM_CONFIG_PATH="${A1_SYSTEM_CONFIG_PATH:-}"
 PYTHON_BIN="${ROOT}/.venv/bin/python"
@@ -34,12 +34,33 @@ start_service() {
     a1_fail "A1 Robot service endpoint is already occupied: ${A1_ROBOT_SERVICE_ENDPOINT}"
     return 2
   fi
+  local python_path="${ROOT}:${PYTHONPATH:-}"
+  if [[ "${A1_DRIVER_BACKEND}" == ros1 ]]; then
+    python_path="${ROOT}/third_party/A1_SDK/install/lib/python3/dist-packages:${ROOT}/.cache/ros1_python_overlay:${python_path}"
+  else
+    PYTHONPATH="${python_path}" "${PYTHON_BIN}" - "${SYSTEM_CONFIG_PATH}" <<'PY' || return
+from pathlib import Path
+import sys
+
+from galaxea_a1_protocol.contracts import RuntimeLifecycleError
+
+from galaxea_a1_runtime.apps.robot_service.device import A1RuntimeDevice
+from galaxea_a1_runtime.configuration.system import load_system_config
+
+device = A1RuntimeDevice(system=load_system_config(Path(sys.argv[1])))
+try:
+    device.connect()
+    device.disconnect()
+except RuntimeLifecycleError as exc:
+    raise SystemExit(str(exc)) from exc
+PY
+  fi
   a1_process_start \
     "${PROCESS_NAME}" "${ROOT}" "${LOG_FILE}" \
     env PYTHONUNBUFFERED=1 \
-      PYTHONPATH="${ROOT}/third_party/A1_SDK/install/lib/python3/dist-packages:${ROOT}/.cache/ros1_python_overlay:${PYTHONPATH:-}" \
+      PYTHONPATH="${python_path}" \
       "${PYTHON_BIN}" -m galaxea_a1_runtime.apps.robot_service.server \
-      --system-config "${SYSTEM_CONFIG_PATH}"
+      --system-config "${SYSTEM_CONFIG_PATH}" </dev/null || return
 
   local deadline=$((SECONDS + ${A1_ROBOT_SERVICE_SERVER_STARTUP_TIMEOUT_S%.*}))
   while (( SECONDS < deadline )); do

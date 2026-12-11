@@ -260,16 +260,25 @@ those dependencies live outside their usual paths. The runtime uses the
 exported model directly. Rebuild after editing the System configuration or
 URDF. To select a different URDF, pass `--urdf PATH` to the build and runtime.
 
-The native runtime can replace the serial driver, tracker, relay, and legacy
-telemetry publisher. Stop those owners before opening the serial device. Use
-`--readonly` to read feedback without TX. The control and telemetry listeners use
-the Runtime process directory and socket mode `0600`. Explicit socket paths
-require an owner-only parent directory.
+Teleop, collection, A1 reset, and Workspace default to `A1_DRIVER_BACKEND=native`
+and run as host processes. The launcher builds the native runtime when its
+binary or build inputs change. Teleop starts the driver `LOCKED` with the
+`teleop` profile. `A1_SMOOTH_PROFILE` selects another native profile.
+`A1_NATIVE_READONLY=1` opens the serial device without TX and disables arming.
+Workspace can start read-only telemetry on its own when the serial device is
+present. It runs independently when the device is absent.
+
+Run `just stop` before switching backends. Set `A1_DRIVER_BACKEND=ros1` for the
+Docker/Noetic fallback. Native control and telemetry use
+`a1-native-control.sock` and `a1-telemetry.sock` in the Runtime process
+directory. Both sockets are mode `0600` and their parent is owner-only.
 
 For writable sessions, submit an aligned `command` from one client process
 before requesting `arm` from that process. The lease is tied to the client's
-Unix peer PID. Keep commands fresh during motion. Active gate loss latches a
-fault and requires a fresh aligned command and another arm request. An
+Unix peer PID. The Robot service owns that lease for teleop and reset.
+Keep commands within the System relay input age during motion. A native relay
+fault ends the Robot service command session. Run `just stop` before restarting
+services after a latched fault. An
 explicit `function` requires the active lease and returns the relay to
 `LOCKED` after a successful write. SIGINT and SIGTERM clear the enable state
 and stop serial writes. Function codes retain their raw vendor meanings.
@@ -346,14 +355,14 @@ on `:8088`. The tracked pair tolerance is 20 ms and source freshness is 500 ms.
 Clock steps fail closed and require a camera restart. After changing camera
 configuration, stop and start `just cameras` to reload the contract.
 
-The A1 driver, trackers, safety relay, and robot service use ROS 1. The Noetic
-adapter serves read-only versioned snapshots over `a1-telemetry.sock`. The
-workspace runs in the host `.venv`. Both sockets are private to the runtime user.
+The native runtime serves versioned snapshots over `a1-telemetry.sock`. The
+Noetic adapter serves the same socket with the ROS 1 backend. Workspace runs in
+the host `.venv`. Both sockets are private to the runtime user.
 
-Use `just viser start` to start the viewing and telemetry processes without
-starting the driver, tracker, relay, or camera owner. `just viser status`,
-`just viser logs`, `just viser restart`, and `just viser stop` manage the
-viewer. Use the runtime host's LAN address from another device.
+`just viser start` reuses a running native driver or starts read-only telemetry
+when the serial device is present. `just viser status`, `just viser logs`,
+`just viser restart`, and `just viser stop` manage the viewer. Use the runtime
+host's LAN address from another device.
 
 To open the session and select its prompt:
 
@@ -413,23 +422,20 @@ current-user Operator Session for that collection; it does not open another LAN
 HTTP server. `Ctrl+C` stops the exact active run through the same supervised
 boundary.
 
-Standalone mode is intentionally partial: camera images are available when the
-persistent Camera Bridge is running, while joints, relay status, motor status,
-and TF remain unavailable until their owning execution runtime exists. This may
-show red relay/motor diagnostics with the arm off; it does not open or probe the
-arm. Camera intrinsics are available from the camera service, and the workspace
-shows camera images in 2D panels.
+In standalone mode, Workspace shows camera images and intrinsics from the
+persistent Camera Bridge. Joint, relay, motor, and TF data become available when
+the telemetry socket serves fresh feedback.
 
-The shared observation stack survives `just stop`. Use `just cameras stop` to
-close the camera owner and `just viser stop` to close the workspace and Noetic
-telemetry adapter. Restart the affected camera and observation
+Workspace and the camera bridge survive `just stop`. That command stops the
+native driver and its telemetry socket. Use `just cameras stop` to close the
+camera owner and `just viser stop` to close Workspace. Restart the affected camera and observation
 processes when changing their shared System configuration. Custom System files
 require the `observability.viser_bind` and `observability.viser_port` keys and
 should remove the former `operator_panel.services` table.
 
 ### Persistent web workspace
 
-After building the observation images, install Node.js 22.12+ (or Node.js 20.19+ on
+Install Node.js 22.12+ (or Node.js 20.19+ on
 the 20.x line) and npm. Then build the workspace and install the per-user service:
 
 ```bash
@@ -568,7 +574,7 @@ rollout before that target is published and reports the offending axes and bound
 Run it only with a clear workspace. After any partial startup failure, use
 `just stop` before retrying.
 
-Optional read-only ROS bag capture while an A1 runtime is already running:
+Optional read-only ROS bag capture while a ROS 1 A1 runtime is already running:
 
 ```bash
 just rosbag start SESSION_NAME
@@ -768,9 +774,8 @@ not imply hardware sampling-time accuracy.
 Use a new experiment for this capture contract. Historical LeRobot v3 timing
 sidecars remain readable.
 
-The collector loads ROS1 from the tracked Python 3.12 overlay and A1 SDK without
-adding Ubuntu's system Python packages. This keeps LeRobot resume isolated from
-ABI-incompatible optional packages such as the system SciPy build.
+The collector reads telemetry and camera snapshots over the host sockets in
+both driver modes.
 
 Do not hand-edit a dataset while collecting. The exact feature contract and
 atomic append behavior are documented in

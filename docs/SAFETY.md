@@ -13,7 +13,9 @@ apply; report and diagnose actual startup or hardware failures.
 
 The host camera service owns the configured camera devices. Live consumers
 reject stale or invalid synchronized pairs. Source clock steps stop the
-synchronizer. ROS 1 owns the driver, tracker, and relay control path below.
+synchronizer. Native teleop and reset use the same configured joint, status,
+gripper, and alignment limits through the native relay. ROS 1 uses the topic
+control path below.
 
 Normal EEF-policy applications solve their reviewed Cartesian target into a
 named joint target through the tracked URDF IK adapter, then
@@ -74,6 +76,8 @@ subscribers and does not require the relay to be `LOCKED`. Acquiring the exclusi
 command lease separately requires fresh feedback and a fresh `LOCKED` relay, refuses a
 competing `ACTIVE`/`ARMING` owner, and only then creates staged-control resources. The
 first command stages the current named-joint hold before enabling motion.
+The native adapter stages that hold from fresh measured joints and gripper
+stroke during lease acquisition, then waits for `ACTIVE` before returning.
 That first paired command copies the current observed gripper as well as every
 current joint; leader-relative mapping, configured bias, and leader gripper
 normalization begin only on the following frame.
@@ -287,9 +291,9 @@ additional gripper bit latches `FAULT`.
   existing staged tracker and relay path. Stop sends `SIGINT` to the owning
   process group so normal fail-closed cleanup runs. The panel stays alive after
   an incomplete stop and requires `just stop` before another attempt.
-- The A1-only Web/CLI reset validates System and pose before process creation,
-  owns ROS master, driver, joint tracker, and relay startup for its lifetime,
-  and stops those resources on success, failure, or interruption.
+- The A1-only Web/CLI reset validates System and pose before process creation.
+  It owns the native runtime and Robot service, or the ROS 1 staged runtime
+  when selected, and stops its services on success, failure, or interruption.
 - Collection reads camera and telemetry sockets into native raw parts. Offline
   export reads those files in host Python. The tracked raw retention policy
   governs disposal of native recordings.

@@ -10,11 +10,7 @@ ROOT = Path(__file__).resolve().parents[3]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from galaxea_a1_runtime.runtime.ros1_env import configure_ros1_python
-
-configure_ros1_python(ROOT)
-
-from galaxea_a1_runtime.apps.reset.cli import main  # noqa: E402
+from galaxea_a1_runtime.apps.reset.cli import main
 
 
 if __name__ == "__main__":

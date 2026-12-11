@@ -26,7 +26,9 @@ start_observability() {
     a1_fail "Observability is disabled by System config."
     return 2
   fi
-  a1_preflight_container_host || return
+  if [[ "${A1_DRIVER_BACKEND}" == ros1 ]]; then
+    a1_preflight_container_host || return
+  fi
   _a1_start_viser || return
   a1_success "A1 Workspace is ready on ${VISER_BIND}:${VISER_PORT}."
 }
@@ -34,6 +36,9 @@ start_observability() {
 stop_observability() {
   local result=0
   a1_process_stop "${A1_WORKSPACE_PROCESS}" "${OBSERVABILITY_SHUTDOWN_TIMEOUT_S}" || result=1
+  if [[ "${A1_DRIVER_BACKEND}" != ros1 ]]; then
+    return "${result}"
+  fi
   if a1_container_is_running "${A1_OBSERVABILITY_TELEMETRY_CONTAINER}"; then
     docker stop --time "${OBSERVABILITY_SHUTDOWN_TIMEOUT_S%.*}" \
       "${A1_OBSERVABILITY_TELEMETRY_CONTAINER}" >/dev/null || result=1
@@ -51,7 +56,10 @@ restart_observability() {
 }
 
 stop_all_observability() {
-  stop_observability && a1_stop_observability_roscore_if_unused
+  stop_observability || return
+  if [[ "${A1_DRIVER_BACKEND}" == ros1 ]]; then
+    a1_stop_observability_roscore_if_unused
+  fi
 }
 
 status_observability() {
@@ -64,10 +72,12 @@ status_observability() {
     result=1
   fi
   if a1_telemetry_is_ready; then
-    a1_success "Noetic telemetry IPC is ready."
+    a1_success "A1 telemetry IPC is ready."
   else
-    a1_info "Noetic telemetry IPC is unavailable."
-    result=1
+    a1_info "A1 telemetry IPC is unavailable."
+    if [[ "${A1_DRIVER_BACKEND}" == ros1 || -c "${SERIAL}" ]]; then
+      result=1
+    fi
   fi
   return "${result}"
 }
@@ -91,10 +101,15 @@ case "${action}" in
   logs)
     a1_info "Logs for ${A1_WORKSPACE_PROCESS}"
     tail -n "${A1_LOG_TAIL:-120}" "${A1_WORKSPACE_LOG}" 2>/dev/null || true
-    for name in "${A1_OBSERVABILITY_TELEMETRY_CONTAINER}" "${A1_OBSERVABILITY_ROSCORE_CONTAINER}"; do
-      a1_info "Logs for ${name}"
-      docker logs --tail "${A1_LOG_TAIL:-120}" "${name}" 2>&1 || true
-    done
+    if [[ "${A1_DRIVER_BACKEND}" == ros1 ]]; then
+      for name in "${A1_OBSERVABILITY_TELEMETRY_CONTAINER}" "${A1_OBSERVABILITY_ROSCORE_CONTAINER}"; do
+        a1_info "Logs for ${name}"
+        docker logs --tail "${A1_LOG_TAIL:-120}" "${name}" 2>&1 || true
+      done
+    else
+      a1_info "Logs for ${A1_NATIVE_PROCESS}"
+      tail -n "${A1_LOG_TAIL:-120}" "${A1_NATIVE_LOG}" 2>/dev/null || true
+    fi
     ;;
   help|-h|--help) a1_usage "$0 viser <start|restart|stop|stop-all|status|logs>" ;;
   *) a1_fail "Unknown observability command: ${action}"; exit 2 ;;

@@ -22,7 +22,9 @@ if (( $# != 0 )); then
 fi
 
 status=0
+process_exclusions+=("${A1_NATIVE_PROCESS}")
 a1_process_stop_all_managed 5 "${process_exclusions[@]}" || status=1
+a1_stop_native_runtime 5 || status=1
 a1_tmux_stop_all_managed || status=1
 a1_remove_all_managed_containers "${container_exclusions[@]}" || status=1
 if (( status != 0 )); then

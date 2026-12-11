@@ -7,12 +7,15 @@ src="${root}/scripts/runtime/native"
 python_bin="${A1_BUILD_PYTHON:-${root}/.venv/bin/python}"
 eigen_dir="${EIGEN_INCLUDE_DIR:-/usr/include/eigen3}"
 urdf=""
-if [[ $# == 2 && $1 == --urdf ]]; then
-  urdf="$(realpath -- "$2")"
-elif [[ $# != 0 ]]; then
-  printf '%s\n' "usage: $0 [--urdf PATH]" >&2
-  exit 2
-fi
+system_config="${root}/configs/system/a1.toml"
+while (( $# > 0 )); do
+  case "$1" in
+    --urdf) urdf="$(realpath -- "${2:?--urdf requires a path}")" ;;
+    --system-config) system_config="$(realpath -- "${2:?--system-config requires a path}")" ;;
+    *) printf '%s\n' "usage: $0 [--urdf PATH] [--system-config PATH]" >&2; exit 2 ;;
+  esac
+  shift 2
+done
 if [[ ! -x "$python_bin" && -z "${A1_BUILD_PYTHON:-}" ]]; then
   python_bin=python3
 fi
@@ -21,7 +24,7 @@ build="$(mktemp -d "$out/.build.XXXXXX")"
 trap 'rm -r -- "$build"' EXIT
 
 cd "$root"
-"$python_bin" -B - "$root" "$urdf" "$build/a1_native_config.hpp" <<'PY'
+"$python_bin" -B - "$root" "$urdf" "$build/a1_native_config.hpp" "$system_config" "$build/a1_native_inputs" <<'PY'
 import json
 import sys
 import xml.etree.ElementTree as ET
@@ -37,9 +40,10 @@ from galaxea_a1_runtime.kinematics.control_params import (
 from galaxea_a1_runtime.kinematics.dynamics import A1DynamicsModel
 
 root = Path(sys.argv[1])
-system_path = root / "configs/system/a1.toml"
+system_path = Path(sys.argv[4])
 cfg = load_system_config(system_path, repo_root=root)
 urdf = Path(sys.argv[2]) if sys.argv[2] else cfg.eef_ik.urdf
+Path(sys.argv[5]).write_text(f"{system_path}\n{urdf}\n", encoding="utf-8")
 params = DEFAULT_A1_CONTROL_PARAMS
 if 0 not in cfg.relay.allowed_control_modes:
     raise ValueError("native MIT mode 0 must be allowed by the relay configuration")
@@ -123,4 +127,6 @@ PY
   -DA1_PROTOCOL_SELFTEST_NO_MAIN "$src/a1_native_runtime.cpp" \
   "$src/a1_protocol_selftest.cpp" -lutil -o "$build/a1_native_runtime"
 "$build/a1_native_runtime" --self-test
+touch "$build/a1_native_inputs"
 mv -f -- "$build/a1_native_runtime" "$out/a1_native_runtime"
+mv -f -- "$build/a1_native_inputs" "$out/a1_native_inputs"

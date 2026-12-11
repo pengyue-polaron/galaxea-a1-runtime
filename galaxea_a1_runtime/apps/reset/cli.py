@@ -6,6 +6,7 @@ from pathlib import Path
 
 from galaxea_a1_runtime.apps.reset.config import load_a1_home_pose
 from galaxea_a1_runtime.apps.reset.progress import ResetProgress
+from galaxea_a1_runtime.apps.reset.runner import run_a1_home
 from galaxea_a1_runtime.configuration.paths import SYSTEM_CONFIG
 from galaxea_a1_runtime.configuration.system import load_system_config
 from galaxea_a1_runtime.console import ArgumentParser, success
@@ -27,11 +28,9 @@ def main(argv: list[str] | None = None) -> int:
         success(f"Valid A1 reset pose: {pose.path}")
         return 0
 
-    from galaxea_a1_runtime.apps.reset.runner import A1HomeRunner
-
     progress = ResetProgress(("A1",))
     try:
-        A1HomeRunner(pose, progress).run()
+        run_a1_home(pose, progress, system)
     except BaseException:
         progress.finish(success=False)
         raise

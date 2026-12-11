@@ -2,13 +2,15 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
-source "${ROOT}/scripts/runtime/a1_console.sh"
+source "${ROOT}/scripts/runtime/a1_config.sh"
+source "${ROOT}/scripts/runtime/a1_services.sh"
 
 PYTHON_BIN="${ROOT}/.venv/bin/python"
 if [[ ! -x "${PYTHON_BIN}" ]]; then
   PYTHON_BIN="python3"
 fi
 BASE_RUNTIME="${ROOT}/scripts/runtime/a1_joint_runtime.sh"
+ROBOT_SERVICE="${ROOT}/scripts/runtime/a1_robot_service.sh"
 RESET_APP="${ROOT}/scripts/apps/reset/a1_reset.py"
 SYSTEM_CONFIG_PATH="${ROOT}/configs/system/a1.toml"
 SYSTEM_CONFIG_SET=false
@@ -57,10 +59,18 @@ a1_step "Validating the tracked A1 reset before runtime startup."
   --validate-only
 
 runtime_started=false
+robot_service_started=false
 cleanup_reset_runtime() {
   local status=$?
   trap - EXIT HUP INT TERM
-  if [[ "${runtime_started}" == "true" ]]; then
+  if [[ "${A1_DRIVER_BACKEND}" != ros1 ]]; then
+    if [[ "${robot_service_started}" == true ]]; then
+      "${ROBOT_SERVICE}" stop || status=1
+    fi
+    if [[ "${runtime_started}" == true ]]; then
+      a1_stop_native_runtime "${OBSERVABILITY_SHUTDOWN_TIMEOUT_S}" || status=1
+    fi
+  elif [[ "${runtime_started}" == "true" ]]; then
     a1_cleanup "Locking and stopping the A1 reset runtime."
     if ! A1_SYSTEM_CONFIG_PATH="${SYSTEM_CONFIG_PATH}" \
       "${BASE_RUNTIME}" stop; then
@@ -78,9 +88,23 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 a1_step "Starting the staged A1 reset runtime."
-runtime_started=true
 runtime_start_ms=$(date +%s%3N)
-A1_SYSTEM_CONFIG_PATH="${SYSTEM_CONFIG_PATH}" "${BASE_RUNTIME}" services
+export A1_SYSTEM_CONFIG_PATH="${SYSTEM_CONFIG_PATH}"
+if [[ "${A1_DRIVER_BACKEND}" == ros1 ]]; then
+  runtime_started=true
+  "${BASE_RUNTIME}" services
+else
+  a1_load_shell_config env PYTHONPATH="${ROOT}:${PYTHONPATH:-}" "${PYTHON_BIN}" \
+    -m galaxea_a1_runtime.configuration.system --repo-root "${ROOT}" --shell "${SYSTEM_CONFIG_PATH}"
+  if "${ROBOT_SERVICE}" status >/dev/null; then
+    a1_fail "The A1 Robot service is already owned by another workflow."
+    exit 2
+  fi
+  a1_ensure_native_runtime "${A1_SMOOTH_PROFILE:-normal}"
+  runtime_started=true
+  "${ROBOT_SERVICE}" start
+  robot_service_started=true
+fi
 printf '[INFO] Reset runtime startup: %.3f s\n' "$(awk "BEGIN {print ($(date +%s%3N) - ${runtime_start_ms}) / 1000}")"
 
 a1_step "Moving A1 to the tracked reset pose."

@@ -234,6 +234,7 @@ with original ROS header stamps and monotonic receive times.
 Teleop observability runs alongside the execution runtime:
 
 ```text
+Native A1 driver and relay -> a1-telemetry.sock
 ROS 1 state/status/command topics
   -> validating Noetic telemetry adapter -> a1-telemetry.sock
 Host camera service -> a1-camera-bridge.sock + :8088 Camera Web Preview
@@ -297,9 +298,9 @@ health and validated runtime workflows. Repository configuration and Prompt
 maintenance use the unified A1 CLI instead of Web mutation endpoints.
 
 The A1-only reset entrypoint is self-contained: its thin app lifecycle wrapper
-validates the System and pose before starting the app-agnostic joint runtime,
-runs the shared staged reset implementation, and stops its owned ROS services
-on every exit path. The Web panel and unified CLI use this same command.
+validates the System and pose before starting the selected backend, runs the
+shared reset trajectory, and stops its owned services on every exit path.
+The Web panel and unified CLI use this same command.
 
 One exclusive subprocess owner runs a workflow. Interactive buttons remain
 locked until the child explicitly announces its next accepted input set; one
