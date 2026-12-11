@@ -846,34 +846,38 @@ bool write_controls(A1SerialPort& serial, OptControl& controller, const Target& 
     return false;
   }
 
-  std::array<std::uint8_t, a1_serial::kMotorCount * a1_serial::ControlFrame{}.size()> output{};
-  std::size_t used = 0;
-  const auto append = [&](const a1_serial::ControlFrame& frame) {
-    std::copy(frame.begin(), frame.end(), output.begin() + used);
-    used += frame.size();
+  const auto send_one = [&](const a1_serial::ControlFrame& frame) -> bool {
+    if (stop_requested) return true;
+    // Match vendor SerialInterface::writeData: one 17-byte write() per motor frame so each
+    // USB-CDC bulk transfer stays strictly <= 64-byte Full-Speed MaxPacketSize.
+    if (serial.write_all(frame.data(), frame.size(), Clock::now() + kPeriod) !=
+        A1SerialPort::Result::ok) {
+      ++snapshot.tx_errors;
+      return false;
+    }
+    ++snapshot.tx_frames;
+    return true;
   };
   for (int i = 0; i < DOF; ++i) {
-    append(a1_serial::encode_arm_mit(static_cast<std::uint8_t>(i + 1), {
+    const auto frame = a1_serial::encode_arm_mit(static_cast<std::uint8_t>(i + 1), {
         static_cast<float>(pos[i]), static_cast<float>(vel[i]), static_cast<float>(torque[i]),
         static_cast<float>(kp[i]), static_cast<float>(kd[i])
-    }));
-  }
-  if (command.gripper) {
-    append(a1_serial::encode_gripper_g2_position(static_cast<float>(*command.gripper)));
-  }
-  if (stop_requested) return true;
-  if (serial.write_all(output.data(), used, Clock::now() + kPeriod) != A1SerialPort::Result::ok) {
-    ++snapshot.tx_errors;
-    return false;
+    });
+    if (!send_one(frame)) return false;
   }
   const double now = seconds(Clock::now());
-  snapshot.tx_frames += used / a1_serial::ControlFrame{}.size();
-  snapshot.forwarded = pos.cast<float>().cast<double>();
-  snapshot.forwarded_time = now;
-  if (command.gripper) {
+  const bool send_gripper =
+      command.gripper &&
+      (snapshot.gripper_time == 0.0 || now - snapshot.gripper_time >= 0.02 ||
+       std::abs(static_cast<float>(*command.gripper) - snapshot.forwarded_gripper) > 1e-4f);
+  if (send_gripper) {
+    const auto frame = a1_serial::encode_gripper_g2_position(static_cast<float>(*command.gripper));
+    if (!send_one(frame)) return false;
     snapshot.forwarded_gripper = static_cast<float>(*command.gripper);
     snapshot.gripper_time = now;
   }
+  snapshot.forwarded = pos.cast<float>().cast<double>();
+  snapshot.forwarded_time = now;
   return true;
 }
 

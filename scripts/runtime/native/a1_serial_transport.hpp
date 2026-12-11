@@ -161,10 +161,14 @@ private:
     }
 
     void close_port() noexcept {
-        if (exclusive_) {
-            ::ioctl(fd_, TIOCNXCL);
+        if (fd_ >= 0) {
+            ::tcflush(fd_, TCOFLUSH);
+            if (exclusive_) {
+                ::ioctl(fd_, TIOCNXCL);
+            }
+            ::close(fd_);
+            fd_ = -1;
         }
-        ::close(fd_);
     }
 
     int fd_ = -1;
