@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import argparse
+from bisect import bisect_left, bisect_right
 from collections import defaultdict
-from dataclasses import dataclass
+from contextlib import closing, contextmanager
+from dataclasses import dataclass, replace
+from itertools import groupby, pairwise
 import json
+from operator import itemgetter
 from pathlib import Path
-import shutil
-import tempfile
-import time
+from time import monotonic, sleep
+from uuid import uuid4
 
 import numpy as np
 from embodied_ops.collection import LeadingStillnessTrimmer
@@ -17,9 +20,12 @@ from embodied_ops.collection import LeadingStillnessTrimmer
 from galaxea_a1_runtime.apps.teleop.bag_contract import (
     CAPTURE_CONTRACT,
     MANIFEST_NAME,
+    collection_export_lock,
     config_fingerprint,
     file_digest,
+    lock_recording,
     source_topics,
+    sync_path,
 )
 from galaxea_a1_runtime.apps.teleop.bag_reader import read_bag
 from galaxea_a1_runtime.apps.teleop.dataset_contract import direct_dataset_identity
@@ -31,15 +37,16 @@ from galaxea_a1_runtime.collection import (
     validate_experiment_name,
     find_joint_action_step_violation,
 )
-from galaxea_a1_runtime.collection.bag_alignment import align_records
+from galaxea_a1_runtime.collection.bag_alignment import AlignedSample, align_records
 from galaxea_a1_runtime.collection.lerobot_frame import build_lerobot_frame
 from galaxea_a1_runtime.configuration.cameras import required_front_roi
 from galaxea_a1_runtime.hardware.image_geometry import crop_image
 from galaxea_a1_runtime.lerobot.direct_recording import (
     DirectLeRobotEpisode,
+    inspect_direct_dataset,
     validate_direct_dataset_provenance,
 )
-from galaxea_a1_runtime.lerobot.timing import reject_duplicate_bag
+from galaxea_a1_runtime.lerobot.timing import reject_duplicate_bag, source_interval
 from galaxea_a1_runtime.schema import JOINT_ACTION_NAMES_RAD
 from galaxea_a1_runtime.teleop.config import (
     default_config_path,
@@ -47,9 +54,19 @@ from galaxea_a1_runtime.teleop.config import (
     validate_collection_config,
 )
 
-EXPORT_SCRATCH_PREFIX = "a1-bag-export-"
-# An interrupted export can leave multi-GB scratch directories behind.
-STALE_SCRATCH_AGE_S = 600.0
+IMAGE_ROLES = ("front", "wrist", "depth")
+NS_PER_SECOND = 1_000_000_000
+AUTO_REVIEW_FRAME_PERIODS = 3
+
+
+class DatasetExportBusy(RuntimeError):
+    """An export to this dataset currently owns the lock."""
+
+
+class RequiresCameraReview(ValueError):
+    def __init__(self, detail: str, camera_timing: dict):
+        super().__init__(detail)
+        self.camera_timing = camera_timing
 
 
 @dataclass(frozen=True)
@@ -58,6 +75,14 @@ class ExportResult:
     stored_frames: int
     trimmed_frames: int
     root: Path
+    camera_timing: dict
+
+
+@dataclass(frozen=True)
+class _PlannedEpisode:
+    source: dict
+    samples: list[AlignedSample]
+    result: ExportResult
 
 
 def export_provenance(config, experiment):
@@ -121,26 +146,95 @@ def image_array(item):
     return image[..., ::-1].copy() if encoding == "rgb8" else image
 
 
-def export_bag(episode: Path, *, config, experiment: str | None = None) -> ExportResult:
-    """Serialize appends across collection and offline conversion processes."""
+@contextmanager
+def _dataset_lock(config, experiment, *, wait_s: float = 0):
     import fcntl
 
-    validate_collection_config(config)
-    manifest = json.loads((episode / MANIFEST_NAME).read_text())
-    experiment = validate_experiment_name(experiment or manifest["experiment"])
     lock_root = config.collection.dataset_root.parent / ".bag-export-locks"
     lock_root.mkdir(parents=True, exist_ok=True)
     with (lock_root / f"{experiment}.lock").open("a") as lock:
-        try:
-            fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as exc:
-            raise RuntimeError(f"another exporter owns dataset {experiment}") from exc
-        return _export_bag(episode, config=config, experiment=experiment)
+        deadline = monotonic() + wait_s
+        while True:
+            try:
+                fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError as exc:
+                if monotonic() >= deadline:
+                    raise DatasetExportBusy(
+                        f"another exporter owns dataset {experiment}"
+                    ) from exc
+                sleep(0.1)
+        yield
 
 
-def _export_bag(
-    episode: Path, *, config, experiment: str | None = None
+def _repair_transaction(identity) -> None:
+    target = identity.target_root
+    stage = sorted(target.parent.glob(f".{target.name}.staging-*"))
+    backups = sorted(target.parent.glob(f".{target.name}.backup-*"))
+    if not stage and not backups:
+        return
+    if any(p.is_symlink() or not p.is_dir() for p in [*stage, *backups]):
+        raise ValueError(f"invalid transaction leftovers beside {target}")
+    if backups and not target.exists():
+        if len(backups) != 1:
+            raise ValueError(f"ambiguous committed dataset backups beside {target}")
+        backup = backups.pop()
+        inspect_direct_dataset(replace(identity, target_root=backup))
+        backup.rename(target)
+    if stage or backups:
+        quarantine = (
+            target.parent / ".interrupted-exports" / f"{target.name}-{uuid4().hex}"
+        )
+        quarantine.mkdir(parents=True)
+        for item in [*stage, *backups]:
+            item.rename(quarantine / item.name)
+        sync_path(quarantine)
+        sync_path(quarantine.parent)
+    sync_path(target.parent)
+
+
+def repair_dataset_transaction(config, *, experiment: str) -> None:
+    experiment = validate_experiment_name(experiment)
+    with _dataset_lock(config, experiment, wait_s=config.collection.ready_timeout_s):
+        _repair_transaction(direct_dataset_identity(config, experiment))
+
+
+def export_bag(
+    episode: Path,
+    *,
+    config,
+    experiment: str | None = None,
+    slice_seconds: tuple[float, float] | None = None,
+    automatic: bool = False,
 ) -> ExportResult:
+    return _export(
+        episode,
+        config=config,
+        experiment=experiment,
+        intervals=[slice_seconds],
+        automatic=automatic,
+    )[0]
+
+
+def export_slices(
+    episode: Path,
+    *,
+    config,
+    experiment: str | None,
+    intervals: list[tuple[float, float]],
+) -> list[ExportResult]:
+    if not intervals:
+        raise ValueError("at least one slice is required")
+    return _export(
+        episode,
+        config=config,
+        experiment=experiment,
+        intervals=intervals,
+        automatic=False,
+    )
+
+
+def _export(episode, *, config, experiment, intervals, automatic) -> list[ExportResult]:
     validate_collection_config(config)
     episode = episode.resolve(strict=True)
     manifest = json.loads((episode / MANIFEST_NAME).read_text())
@@ -164,102 +258,268 @@ def _export_bag(
     experiment = validate_experiment_name(experiment or manifest["experiment"])
     identity = direct_dataset_identity(config, experiment)
     provenance = export_provenance(config, experiment)
-    validate_direct_dataset_provenance(identity, provenance)
-    reject_duplicate_bag(identity.target_root, manifest["bag_id"])
-    records = defaultdict(list)
-    for item in read_bag(episode):
-        records[item["role"]].append(item)
-    if set(records) != set(manifest["topics"]):
-        raise ValueError("bag is missing required collection streams")
-    trimmer = LeadingStillnessTrimmer(config.collection.leading_stillness)
-    samples = []
-    sampled = 0
-    for sample in align_records(
-        records, config=config, start_ns=manifest["start_ns"], end_ns=manifest["end_ns"]
+    sources = sorted(
+        (_slice_source(manifest, episode, selection) for selection in intervals),
+        key=source_interval,
+    )
+    bounds = [source_interval(source) for source in sources]
+    if any(left[1] > right[0] for left, right in pairwise(bounds)):
+        raise ValueError("batch slices overlap")
+    with (
+        collection_export_lock(config.collection.dataset_root.parent),
+        _dataset_lock(config, experiment),
+        lock_recording(config.collection.dataset_root.parent, manifest["bag_id"]),
     ):
-        sampled += 1
-        samples.extend(trimmer.push(sample, sample.action))
-    result = ExportResult(
-        sampled, len(samples), trimmer.result.trimmed_frames, identity.target_root
+        _repair_transaction(identity)
+        validate_direct_dataset_provenance(identity, provenance)
+        if automatic:
+            committed = _committed_result(identity.target_root, sources[0])
+            if committed is not None:
+                return [committed]
+        for source in sources:
+            reject_duplicate_bag(identity.target_root, source)
+        plans = _plan_exports(episode, config, identity.target_root, sources, automatic)
+        _write_exports(episode, config, identity, provenance, plans)
+        return [plan.result for plan in plans]
+
+
+def _slice_source(manifest: dict, episode: Path, selection) -> dict:
+    source = {**manifest, "raw_episode_path": str(episode)}
+    if selection is not None:
+        origin, end = source_interval(manifest)
+        start_s, end_s = selection
+        if not 0 <= start_s < end_s <= (end - origin) / NS_PER_SECOND:
+            raise ValueError("slice seconds must be ordered and within the recording")
+        source["slice"] = {
+            "start_ns": origin + round(start_s * NS_PER_SECOND),
+            "end_ns": origin + round(end_s * NS_PER_SECOND),
+        }
+    return source
+
+
+def _plan_exports(episode, config, root, sources, automatic) -> list[_PlannedEpisode]:
+    system = config.system
+    padding = 2 * round(
+        NS_PER_SECOND
+        * max(
+            system.cameras.max_age_s,
+            system.joint_safety.max_feedback_age_s,
+            system.eef.max_feedback_age_s,
+        )
     )
-    if not samples:
-        return result
-    violation = find_joint_action_step_violation(
-        (s.action for s in samples),
-        action_names=JOINT_ACTION_NAMES_RAD,
-        max_step_rad=config.bridge.max_joint_action_step_rad,
-    )
-    if violation:
-        raise ValueError(f"recorded action discontinuity: {violation.describe()}")
-    needed = {
-        (role, index) for sample in samples for role, index in sample.images.items()
-    }
-    source = {
-        **manifest,
-        "raw_episode_path": str(episode),
-        "files_sha256": {
-            str(p.relative_to(episode)): file_digest(p)
-            for p in sorted(episode.rglob("*"))
-            if p.is_file() and p.name != "recorder.log"
-        },
-    }
-    crop = required_front_roi(config.system.cameras)
-    # Only scratch decoding is ephemeral; raw bags and committed datasets are immutable.
-    scratch = Path(tempfile.mkdtemp(prefix=EXPORT_SCRATCH_PREFIX))
-    try:
-        available = set()
-        for item in read_bag(episode, images=True):
-            key = item["role"], item["index"]
-            if key not in needed:
-                continue
-            image = image_array(item)
-            if item["role"] in ("front", "depth") and crop is not None:
-                image = crop_image(image, crop, label=item["role"])
-            np.save(scratch / f"{key[0]}-{key[1]}.npy", image, allow_pickle=False)
-            available.add(key)
-        if available != needed:
-            raise ValueError("bag image decode did not supply all selected frames")
-        with DirectLeRobotEpisode(
-            identity=identity, task=manifest["task"], provenance=provenance
-        ) as writer:
-            for sample in samples:
-                images = {
-                    role: np.load(scratch / f"{role}-{index}.npy", allow_pickle=False)
-                    for role, index in sample.images.items()
-                }
-                writer.add_frame(
-                    build_lerobot_frame(
-                        state=sample.state,
-                        action=sample.action,
-                        front_bgr=images["front"],
-                        wrist_bgr=images["wrist"],
-                        task=manifest["task"],
-                        front_depth_mm=images.get("depth"),
-                    )
+    sliced = "slice" in sources[0]
+    receive_window = None
+    if sliced:
+        receive_window = (
+            source_interval(sources[0])[0] - padding,
+            source_interval(sources[-1])[1] + padding + 1,
+        )
+    records = defaultdict(list)
+    for item in read_bag(episode, receive_window=receive_window):
+        records[item["role"]].append(item)
+    if set(records) != set(sources[0]["topics"]):
+        raise ValueError("bag is missing required collection streams")
+
+    plans = []
+    for source in sources:
+        start, end = source_interval(source)
+        if sliced:
+            # Keep bracketing feedback and causal commands around the cut.
+            # Camera pixels always come from inside the selected interval.
+            selected = {}
+            for role, stream in records.items():
+                left = bisect_left(
+                    stream, start - padding, key=itemgetter("receive_ns")
                 )
-            writer.attach_timing([s.timing for s in samples], source)
-            writer.commit()
-    finally:
-        shutil.rmtree(scratch, ignore_errors=True)
-    return result
+                right = bisect_right(
+                    stream, end + padding, key=itemgetter("receive_ns")
+                )
+                selected[role] = stream[left:right]
+                if role in IMAGE_ROLES:
+                    selected[role] = [
+                        item
+                        for item in selected[role]
+                        if start <= item["source_ns"] < end
+                    ]
+        else:
+            selected = records
+
+        trimmer = LeadingStillnessTrimmer(config.collection.leading_stillness)
+        samples = []
+        sampled = 0
+        for row in align_records(selected, config=config, start_ns=start, end_ns=end):
+            sampled += 1
+            samples.extend(trimmer.push(row, row.action))
+        camera_timing = _camera_timing(selected, samples, start, end)
+        if samples and automatic:
+            _require_camera_review(camera_timing, config.collection.fps, system.cameras)
+        violation = find_joint_action_step_violation(
+            (s.action for s in samples),
+            action_names=JOINT_ACTION_NAMES_RAD,
+            max_step_rad=config.bridge.max_joint_action_step_rad,
+        )
+        if violation:
+            raise ValueError(f"recorded action discontinuity: {violation.describe()}")
+        result = ExportResult(
+            sampled, len(samples), trimmer.result.trimmed_frames, root, camera_timing
+        )
+        plans.append(
+            _PlannedEpisode({**source, "camera_timing": camera_timing}, samples, result)
+        )
+    return plans
 
 
-def remove_stale_export_scratch() -> list[Path]:
-    """Delete scratch directories left by interrupted exports."""
+def _write_exports(episode, config, identity, provenance, plans) -> None:
+    nonempty = [plan for plan in plans if plan.samples]
+    if not nonempty:
+        return
+    fingerprints = {
+        str(path.relative_to(episode)): file_digest(path)
+        for path in sorted(episode.rglob("*"))
+        if path.is_file() and path.name != "recorder.log"
+    }
+    timeline = [sample for plan in nonempty for sample in plan.samples]
+    crop = required_front_roi(config.system.cameras)
+    with closing(_stream_frames(episode, timeline, crop)) as images:
+        for index, plan in enumerate(nonempty):
+            with DirectLeRobotEpisode(
+                identity=identity, task=plan.source["task"], provenance=provenance
+            ) as writer:
+                for sample in plan.samples:
+                    selected = next(images)
+                    writer.add_frame(
+                        build_lerobot_frame(
+                            state=sample.state,
+                            action=sample.action,
+                            front_bgr=selected["front"],
+                            wrist_bgr=selected["wrist"],
+                            task=writer.task,
+                            front_depth_mm=selected.get("depth"),
+                        )
+                    )
+                if index == len(nonempty) - 1 and next(images, None) is not None:
+                    raise ValueError("decoded more frames than the export planned")
+                writer.attach_timing(
+                    [sample.timing for sample in plan.samples],
+                    {**plan.source, "files_sha256": fingerprints},
+                )
+                writer.commit()
 
-    removed: list[Path] = []
-    root = Path(tempfile.gettempdir())
-    for entry in root.glob(f"{EXPORT_SCRATCH_PREFIX}*"):
-        if entry.is_symlink() or not entry.is_dir():
+
+def _camera_timing(records, samples, start_ns, end_ns) -> dict:
+    duration_s = (end_ns - start_ns) / NS_PER_SECOND
+    timing = {}
+    for role in IMAGE_ROLES:
+        if role not in records:
             continue
-        try:
-            if time.time() - entry.stat().st_mtime < STALE_SCRATCH_AGE_S:
-                continue
-            shutil.rmtree(entry, ignore_errors=True)
-        except OSError:
+        stamps = [
+            item["source_ns"]
+            for item in records[role]
+            if start_ns <= item["source_ns"] < end_ns
+        ]
+        widest = max(pairwise(stamps), key=lambda pair: pair[1] - pair[0], default=None)
+        timing[role] = {
+            "source_frames": len(stamps),
+            "source_fps": len(stamps) / duration_s,
+            "max_source_gap_ns": widest[1] - widest[0] if widest else None,
+            "max_source_gap_at_s": (widest[0] - start_ns) / NS_PER_SECOND
+            if widest
+            else None,
+            "reused_output_frames": sum(s.timing[f"{role}_reused"] for s in samples),
+            "longest_reuse_run": max(
+                (
+                    sum(1 for _ in items)
+                    for reused, items in groupby(
+                        s.timing[f"{role}_reused"] for s in samples
+                    )
+                    if reused
+                ),
+                default=0,
+            ),
+            "max_grid_offset_ns": max(
+                (abs(s.timing[f"{role}_offset_ns"]) for s in samples), default=None
+            ),
+        }
+    timing["max_pair_skew_ns"] = max(
+        (s.timing["camera_pair_skew_ns"] for s in samples), default=None
+    )
+    return timing
+
+
+def _require_camera_review(camera_timing: dict, fps: float, cameras) -> None:
+    limit_ns = AUTO_REVIEW_FRAME_PERIODS * NS_PER_SECOND / fps
+    findings = []
+    for role in IMAGE_ROLES:
+        if role not in camera_timing:
             continue
-        removed.append(entry)
-    return removed
+        metrics = camera_timing[role]
+        source_fps = cameras.wrist.fps if role == "wrist" else cameras.front.fps
+        gap_limit = AUTO_REVIEW_FRAME_PERIODS * NS_PER_SECOND / source_fps
+        gap = metrics["max_source_gap_ns"] or 0
+        label = {"front": "Agent View", "wrist": "Wrist View", "depth": "Depth"}[role]
+        if gap > gap_limit:
+            detail = f"{label} gap {gap / 1e6:.0f} ms at {metrics['max_source_gap_at_s']:.1f}s"
+            findings.append((gap / gap_limit, detail))
+        elif metrics["longest_reuse_run"] >= AUTO_REVIEW_FRAME_PERIODS:
+            detail = (
+                f"{label}: {metrics['longest_reuse_run']} consecutive reused frames"
+            )
+            findings.append(
+                (metrics["longest_reuse_run"] / AUTO_REVIEW_FRAME_PERIODS, detail)
+            )
+        elif (metrics["max_grid_offset_ns"] or 0) > limit_ns:
+            detail = f"{label}: large offset from the training clock"
+            findings.append((metrics["max_grid_offset_ns"] / limit_ns, detail))
+    if findings:
+        raise RequiresCameraReview(max(findings)[1], camera_timing)
+
+
+def _committed_result(root: Path, source: dict) -> ExportResult | None:
+    import pyarrow.parquet as pq
+
+    for path in (root / "meta/timing").glob("episode-*.json"):
+        prior = json.loads(path.read_text())
+        if prior.get("bag_id") == source["bag_id"] and source_interval(
+            prior
+        ) == source_interval(source):
+            count = pq.ParquetFile(path.with_suffix(".parquet")).metadata.num_rows
+            return ExportResult(count, count, 0, root, prior.get("camera_timing", {}))
+    return None
+
+
+def _stream_frames(episode, samples, crop):
+    """Read selected images once and release the cache at each frame's last use."""
+    last_use = {}
+    last_indices: dict[str, int] = {}
+    for sample_index, sample in enumerate(samples):
+        for role, index in sample.images.items():
+            last_use[(role, index)] = sample_index
+            last_indices[role] = max(index, last_indices.get(role, 0))
+    cache = {}
+    with closing(read_bag(episode, image_end_indices=last_indices)) as stream:
+        for sample_index, sample in enumerate(samples):
+            keys = set(sample.images.items())
+            while not keys <= cache.keys():
+                item = next(stream, None)
+                if item is None:
+                    raise ValueError(
+                        "bag image decode did not supply all selected frames"
+                    )
+                role, index = item["role"], item["index"]
+                key = (role, index)
+                if key not in last_use:
+                    continue
+                image = image_array(item)
+                if crop is not None and role in ("front", "depth"):
+                    image = crop_image(image, crop, label=role)
+                cache[key] = image
+            yield {role: cache[(role, index)] for role, index in keys}
+            for key in keys:
+                if last_use[key] == sample_index:
+                    del cache[key]
+                    del last_use[key]
+        if next(stream, None) is not None:
+            raise ValueError("bag image reader exceeded its selected frame range")
 
 
 def main():
@@ -275,19 +535,57 @@ def main():
         "--experiment",
         help="optional new destination experiment for reproducible re-export",
     )
-    args = parser.parse_args()
-    config = load_teleop_config(args.config, repo_root=repo)
-    result = export_bag(args.episode, config=config, experiment=args.experiment)
-    print(
-        json.dumps(
-            {
-                "dataset": str(result.root),
-                "sampled_frames": result.sampled_frames,
-                "stored_frames": result.stored_frames,
-                "trimmed_frames": result.trimmed_frames,
-            }
-        )
+    parser.add_argument(
+        "--start-s", type=float, help="slice start in seconds from recording start"
     )
+    parser.add_argument(
+        "--end-s", type=float, help="slice end in seconds from recording start"
+    )
+    parser.add_argument(
+        "--slice",
+        type=float,
+        nargs=2,
+        action="append",
+        metavar=("START_S", "END_S"),
+        help="add a slice relative to recording start; repeat for a batch",
+    )
+    args = parser.parse_args()
+    if (args.start_s is None) != (args.end_s is None):
+        parser.error("--start-s and --end-s must be passed together")
+    if args.slice and args.start_s is not None:
+        parser.error("--slice cannot be combined with --start-s or --end-s")
+    interval = None if args.start_s is None else (args.start_s, args.end_s)
+    config = load_teleop_config(args.config, repo_root=repo)
+    if args.slice:
+        intervals = sorted((start, end) for start, end in args.slice)
+        results = export_slices(
+            args.episode, config=config, experiment=args.experiment, intervals=intervals
+        )
+        print(
+            json.dumps(
+                {
+                    "slices": [
+                        {"start_s": start, "end_s": end, **_export_report(result)}
+                        for (start, end), result in zip(intervals, results, strict=True)
+                    ]
+                }
+            )
+        )
+        return
+    result = export_bag(
+        args.episode, config=config, experiment=args.experiment, slice_seconds=interval
+    )
+    print(json.dumps(_export_report(result)))
+
+
+def _export_report(result: ExportResult) -> dict:
+    return {
+        "dataset": str(result.root),
+        "sampled_frames": result.sampled_frames,
+        "stored_frames": result.stored_frames,
+        "trimmed_frames": result.trimmed_frames,
+        "camera_timing": result.camera_timing,
+    }
 
 
 if __name__ == "__main__":

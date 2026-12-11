@@ -72,6 +72,16 @@ SPEED_PROFILES: dict[str, MotionLimits] = {
         max_ang_vel=2.40,
         stream_omega=36.0,
     ),
+    "teleop": MotionLimits(
+        max_vel=np.array([3.2, 2.8, 2.8, 4.2, 4.2, 5.2], dtype=np.float64),
+        max_acc=np.array([12.0, 10.5, 10.5, 16.0, 16.0, 20.0], dtype=np.float64),
+        max_jerk=np.array([220.0, 200.0, 200.0, 280.0, 280.0, 320.0], dtype=np.float64),
+        max_lin_vel=0.80,
+        max_lin_acc=3.80,
+        max_lin_jerk=40.0,
+        max_ang_vel=2.20,
+        stream_omega=24.0,
+    ),
     "turbo": MotionLimits(
         max_vel=np.array([4.2, 3.4, 3.4, 5.5, 5.5, 6.5], dtype=np.float64),
         max_acc=np.array([14.5, 11.0, 11.0, 20.0, 20.0, 25.0], dtype=np.float64),

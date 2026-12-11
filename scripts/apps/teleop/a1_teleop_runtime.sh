@@ -175,6 +175,7 @@ check_host_inputs() {
 }
 
 start_services() {
+  local tracking_mode="${1:-standard}"
   a1_info "Config: ${CONFIG_PATH}"
   check_host_inputs
   a1_preflight_container_runtime
@@ -195,9 +196,24 @@ start_services() {
   a1_start_driver "${DRIVER_CONTAINER}"
   a1_wait_valid_joint_feedback "${DRIVER_CONTAINER}" "${JOINT_STATES_TOPIC}"
 
-  a1_step "4/6 Joint tracker"
-  a1_container_run tracker "${TRACKER_CONTAINER}" \
-    "${A1_ROS_PREFIX} && exec roslaunch /workspace/scripts/runtime/joint_tracker_staged.launch staged_command_topic:=${STAGED_TOPIC} joint_states_topic:=${JOINT_STATES_TOPIC} target_topic:=${JOINT_TARGET_TOPIC} ee_pose_topic:=${EEF_POSE_TOPIC} tracker_node:=${JOINT_TRACKER_NODE_NAME}"
+  local tracker_backend="${A1_TRACKER_BACKEND:-smooth}"
+  local smooth_profile="${A1_SMOOTH_PROFILE:-teleop}"
+  a1_step "4/6 Joint tracker (backend=${tracker_backend}, profile=${smooth_profile}, mode=${tracking_mode})"
+  if [[ "${tracker_backend}" == "smooth" ]]; then
+    if [[ ! -x "${ROOT}/.cache/smooth_controller/a1_smooth_controller" || ! -f "${ROOT}/.cache/smooth_controller/a1_model.txt" ]]; then
+      a1_info "Building A1 OptControl native controller..."
+      "${ROOT}/scripts/runtime/build_smooth_controller.sh" "${SYSTEM_CONFIG_PATH}"
+    fi
+    local relative_config="${SYSTEM_CONFIG_PATH#${ROOT}/}"
+    a1_container_run tracker "${TRACKER_CONTAINER}" \
+      "${A1_ROS_PREFIX} && exec /workspace/scripts/runtime/run_smooth_tracker.sh ${STAGED_TOPIC} ${JOINT_STATES_TOPIC} ${JOINT_TARGET_TOPIC} ${EEF_TARGET_TOPIC} ${EEF_POSE_TOPIC} ${JOINT_TRACKER_NODE_NAME} ${tracking_mode} /workspace/${relative_config} ${smooth_profile}"
+  elif [[ "${tracker_backend}" == "vendor" ]]; then
+    a1_container_run tracker "${TRACKER_CONTAINER}" \
+      "${A1_ROS_PREFIX} && exec roslaunch /workspace/scripts/runtime/joint_tracker_staged.launch staged_command_topic:=${STAGED_TOPIC} joint_states_topic:=${JOINT_STATES_TOPIC} target_topic:=${JOINT_TARGET_TOPIC} ee_pose_topic:=${EEF_POSE_TOPIC} tracker_node:=${JOINT_TRACKER_NODE_NAME} tracking_mode:=${tracking_mode}"
+  else
+    a1_fail "Unknown A1_TRACKER_BACKEND: ${tracker_backend} (expected smooth or vendor)"
+    exit 2
+  fi
   a1_wait_topic "${TRACKER_CONTAINER}" "${EEF_POSE_TOPIC}"
 
   a1_step "5/6 Command relay"
@@ -330,8 +346,8 @@ collect() {
       a1_fail "Persistent Camera Bridge became unavailable during collection cleanup."
     fi
   }
+  "${CAMERA_RUNTIME}" --config "${SYSTEM_CONFIG_PATH}" collection-ready
   trap cleanup_collect EXIT
-  "${CAMERA_RUNTIME}" --config "${SYSTEM_CONFIG_PATH}"
   start_services
   if [[ "${GUIDED_COLLECTION}" != true ]]; then
     start_bridge
@@ -417,8 +433,13 @@ logs() {
 
 case "${1:-help}" in
   start)
+    tracking_mode="${2:-standard}"
+    if [[ $# -gt 2 || ( "${tracking_mode}" != standard && "${tracking_mode}" != high ) ]]; then
+      a1_fail "Expected start [standard|high]."
+      exit 2
+    fi
     "${CAMERA_RUNTIME}" --config "${SYSTEM_CONFIG_PATH}"
-    start_services
+    start_services "${tracking_mode}"
     start_bridge
     ;;
   services)
@@ -453,7 +474,7 @@ case "${1:-help}" in
   *)
     a1_usage "$0 [--config PATH] [--task TEXT] <start|services|bridge|collect|reset|stop|doctor|status|logs>"
     cat <<EOF
-  start     Start staged joint teleop services and SO leader bridge
+  start [standard|high]  Start staged joint teleop services and SO leader bridge
   services  Start ROS master, A1 driver, staged joint tracker, locked relay
   bridge    Start only the SO leader bridge
   collect   Start teleop, then run the interactive recorder

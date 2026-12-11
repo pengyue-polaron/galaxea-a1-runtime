@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 from pathlib import Path
@@ -17,11 +18,12 @@ from galaxea_a1_runtime.apps.teleop.bag_contract import (
     CAPTURE_CONTRACT,
     COLOR_ROLES,
     MANIFEST_NAME,
-    config_fingerprint,
     completed_part,
+    config_fingerprint,
     source_topics,
     sync_path,
 )
+from galaxea_a1_runtime.configuration.system import load_system_config
 from galaxea_a1_runtime.observability import legacy_observation_topics
 from galaxea_a1_runtime.runtime.ros2 import ROS2_IMAGE
 
@@ -29,20 +31,38 @@ FINALIZE_TIMEOUT_S = 30
 BAG_PART_DURATION_S = 30
 PART_SYNC_INTERVAL_S = 1.0
 STORAGE_CONFIG_NAME = "storage-config.yaml"
-# Lossless MCAP chunk compression; measured ~2x on recorded raw camera streams.
-STORAGE_CONFIG = "compression: Zstd\ncompressionLevel: Fastest\n"
+# Lossless chunk compression for depth, JPEG and telemetry.
+STORAGE_CONFIG = "compression: Zstd\ncompressionLevel: Default\n"
 PREFLIGHT_ATTEMPTS = 3
 PREFLIGHT_TIMEOUT_S = 6.0
 PREFLIGHT_RETRY_S = 3.0
 
 
 def require_source_topics_delivered(system) -> None:
-    """Fail before collection when ROS 2 robot telemetry is not being delivered."""
+    """Verify camera and robot streams from the recorder's ROS 2 namespace."""
 
+    _require_topics_delivered(
+        system, source_topics(system), attempts=PREFLIGHT_ATTEMPTS, label="Recording"
+    )
+
+
+def require_camera_topics_delivered(system) -> None:
+    """Check the recording streams without starting any robot processes."""
+
+    topics = {
+        role: topic
+        for role, topic in source_topics(system).items()
+        if role in (*COLOR_ROLES, "depth")
+    }
+    _require_topics_delivered(system, topics, attempts=1, label="Recording camera")
+
+
+def _require_topics_delivered(
+    system, topics: dict[str, str], *, attempts: int, label: str
+) -> None:
     repo = Path(__file__).resolve().parents[3]
-    topics = source_topics(system)
     details = "probe did not run"
-    for attempt in range(PREFLIGHT_ATTEMPTS):
+    for attempt in range(attempts):
         with tempfile.TemporaryDirectory(prefix="a1-telemetry-preflight-") as scratch:
             manifest = Path(scratch) / "preflight.json"
             manifest.write_text(json.dumps({"topics": topics}))
@@ -82,12 +102,9 @@ def require_source_topics_delivered(system) -> None:
             return
         output = (result.stderr or result.stdout).strip().splitlines()
         details = output[-1] if output else f"probe exited {result.returncode}"
-        if attempt + 1 < PREFLIGHT_ATTEMPTS:
+        if attempt + 1 < attempts:
             time.sleep(PREFLIGHT_RETRY_S)
-    raise RuntimeError(
-        "robot telemetry topics are not delivered to ROS 2; restart the observation "
-        f"stack (just cameras stop, then just cameras start) and retry ({details})"
-    )
+    raise RuntimeError(f"{label} streams are unavailable in ROS 2 ({details})")
 
 
 class BagCapture:
@@ -119,6 +136,7 @@ class BagCapture:
             },
             "topics": source_topics(config.system),
             "clock": "ros_system_time",
+            "automatic_export": True,
             "status": "preparing",
             "disposition": "interrupted",
         }
@@ -270,10 +288,12 @@ class BagCapture:
         finalized = False
         try:
             if self.process is not None:
-                # Preserve a bounded tail for interpolation beyond the last grid point.
+                # Allow queued JPEGs and feedback after the operator's end boundary
+                # to reach the bag before flushing the recorder.
                 if disposition == "save" and self.process.poll() is None:
                     time.sleep(
                         max(
+                            self.config.system.cameras.max_age_s,
                             self.config.system.joint_safety.max_feedback_age_s,
                             self.config.system.eef.max_feedback_age_s,
                         )
@@ -290,11 +310,14 @@ class BagCapture:
                         capture_output=True,
                     )
                     self.process.wait(timeout=10)
+                self._sync_completed_parts()
+                parts = tuple((self.root / "bag").glob("*.mcap"))
                 closed = (
                     self.process.returncode == 0
                     and (self.root / "bag/metadata.yaml").is_file()
+                    and bool(parts)
+                    and all(part in self._synced_parts for part in parts)
                 )
-                self._sync_completed_parts()
                 if closed:
                     sync_path(self.root / "bag/metadata.yaml")
                     sync_path(self.root / "bag")
@@ -308,3 +331,18 @@ class BagCapture:
             raise RuntimeError(
                 f"rosbag2 did not finalize; raw data retained at {self.root}"
             )
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Check the collection camera streams.")
+    parser.add_argument("--system-config", required=True, type=Path)
+    args = parser.parse_args()
+    try:
+        require_camera_topics_delivered(load_system_config(args.system_config))
+    except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as exc:
+        parser.exit(1, f"{exc}\n")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

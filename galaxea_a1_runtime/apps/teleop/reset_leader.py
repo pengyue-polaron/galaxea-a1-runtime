@@ -3,14 +3,18 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from math import ceil, isfinite
+from math import ceil, isfinite, remainder
 import time
 
-from galaxea_a1_runtime.apps.teleop.reset_config import HomePose, LeaderMotion
+from galaxea_a1_runtime.apps.teleop.reset_config import (
+    HomePose,
+    LEADER_MAX_TORQUE_LIMIT_RAW,
+    LeaderMotion,
+)
 from galaxea_a1_runtime.apps.reset.progress import ResetProgress
 from galaxea_a1_runtime.console import warning
 from galaxea_a1_runtime.teleop.config_schema import (
-    DEFAULT_LEADER_JOINT_KEYS,
+    DEFAULT_GRIPPER_INPUT_KEY,
     LEADER_DEGREE_PERIOD,
 )
 from lerobot_teleoperator_galaxea_a1_so_leader import (
@@ -35,6 +39,12 @@ def reset_leader_home(
     leader_home = home.leader
     motion = home.leader_motion
     leader_config = leader_home.config
+    target = {
+        key: value
+        for key, value in leader_home.action.items()
+        if key not in leader_home.passive_joint_keys
+    }
+    motors = [key.removesuffix(".pos") for key in target]
     leader = GalaxeaA1SOLeader(
         GalaxeaA1SOLeaderConfig(
             id=leader_config.id,
@@ -43,23 +53,74 @@ def reset_leader_home(
         )
     )
     reset_error: BaseException | None = None
+    prior_limits: dict[str, int] = {}
     try:
         check_stop()
         leader.connect(calibrate=False)
-        current = {key: float(value) for key, value in leader.get_action().items()}
-        target = leader_home.action
-        missing = sorted(key for key in target if key not in current)
-        if missing:
-            raise RuntimeError(f"leader action missing keys: {missing}")
-        start = {key: current[key] for key in target}
-        trace("reset_plan", {"positions": start, "targets": target})
+
+        def read_positions() -> dict[str, float]:
+            positions = leader.bus.sync_read("Present_Position", motors)
+            if set(positions) != set(motors) or not all(
+                isfinite(value) for value in positions.values()
+            ):
+                raise RuntimeError("Leader reset feedback is incomplete or invalid")
+            return {f"{motor}.pos": float(positions[motor]) for motor in motors}
+
+        start = read_positions()
+        seam_held = seam_held_joints(start, target, motion)
+        trace(
+            "reset_plan",
+            {
+                "positions": start,
+                "targets": target,
+                "passive_joint_keys": leader_home.passive_joint_keys,
+                "seam_held_joint_keys": seam_held,
+            },
+        )
+        if seam_held:
+            warning(
+                "Leader reset leaves joints untorqued at the encoder seam: "
+                + ", ".join(
+                    f"{key} {start[key]:.2f}° ~ {target[key]:.2f}° "
+                    f"(wrapped error {seam_held[key]:.2f}°)"
+                    for key in sorted(seam_held)
+                )
+            )
+            # The single-turn servo cannot cross the seam. These joints are
+            # already within the path tolerance of the target, so hold them
+            # untorqued and drop them from every later read, goal, and check.
+            target = {
+                key: value for key, value in target.items() if key not in seam_held
+            }
+            motors = [key.removesuffix(".pos") for key in target]
+            start = {key: start[key] for key in target}
         require_unambiguous_reset_path(start, target)
+        check_stop()
+        torque_flags = leader.bus.sync_read("Torque_Enable", normalize=False)
+        if set(torque_flags) != set(leader.bus.motors) or any(torque_flags.values()):
+            raise RuntimeError("Leader torque must be off before applying reset limits")
+        limits = leader.bus.sync_read("Torque_Limit", motors, normalize=False)
+        if set(limits) != set(motors) or any(
+            type(value) is not int or not 0 <= value <= LEADER_MAX_TORQUE_LIMIT_RAW
+            for value in limits.values()
+        ):
+            raise RuntimeError("Leader torque limit readback is incomplete or invalid")
+        prior_limits = {
+            motor: value
+            for motor, value in limits.items()
+            if value > motion.torque_limit_raw
+        }
+        applied_limits = dict.fromkeys(prior_limits, motion.torque_limit_raw)
+        write_torque_limits(
+            leader, applied_limits, retries=leader_config.motor_write_retries
+        )
+        trace("reset_torque_limits", {"limits": limits | applied_limits})
         progress.update("Leader", 0)
         # Replace any previous goal while torque is still disabled.
         leader.send_feedback(start)
         held_goal = {
             f"{name}.pos": float(value)
-            for name, value in leader.bus.sync_read("Goal_Position").items()
+            for name, value in leader.bus.sync_read("Goal_Position", motors).items()
         }
         if set(held_goal) != set(start) or not all(
             isfinite(value) for value in held_goal.values()
@@ -73,7 +134,8 @@ def reset_leader_home(
             )
         torque_feedback = start
         trace("hold_verified", {"goals": held_goal})
-        for motor, device in leader.bus.motors.items():
+        for motor in motors:
+            device = leader.bus.motors[motor]
             check_stop()
             trace(
                 "enable_torque",
@@ -83,14 +145,21 @@ def reset_leader_home(
                 motors=motor, num_retry=leader_config.motor_write_retries
             )
             check_stop()
-            torque_feedback = leader.get_action()
+            torque_feedback = read_positions()
             trace(
                 "torque_enabled",
                 {"motor": motor, "id": device.id, "positions": torque_feedback},
             )
             require_reset_envelope(torque_feedback, start, start, motion)
         move_leader_to_goal(
-            leader, start, target, motion, progress, check_stop=check_stop, trace=trace
+            leader,
+            start,
+            target,
+            motion,
+            progress,
+            read_positions=read_positions,
+            check_stop=check_stop,
+            trace=trace,
         )
     except BaseException as exc:
         reset_error = exc
@@ -98,7 +167,11 @@ def reset_leader_home(
     finally:
         if leader.is_connected:
             try:
-                shut_down_leader(leader, retries=leader_config.motor_write_retries)
+                shut_down_leader(
+                    leader,
+                    retries=leader_config.motor_write_retries,
+                    prior_limits=prior_limits,
+                )
             except RuntimeError as exc:
                 if reset_error is None:
                     raise
@@ -106,7 +179,20 @@ def reset_leader_home(
     progress.update("Leader", 100)
 
 
-def shut_down_leader(leader: GalaxeaA1SOLeader, *, retries: int) -> None:
+def write_torque_limits(
+    leader: GalaxeaA1SOLeader, limits: dict[str, int], *, retries: int
+) -> None:
+    bus = leader.bus
+    for motor, limit in limits.items():
+        bus.write("Torque_Limit", motor, limit, normalize=False, num_retry=retries)
+        applied = bus.read("Torque_Limit", motor, normalize=False, num_retry=retries)
+        if applied != limit:
+            raise RuntimeError(f"Leader torque limit readback failed for {motor}")
+
+
+def shut_down_leader(
+    leader: GalaxeaA1SOLeader, *, retries: int, prior_limits: dict[str, int]
+) -> None:
     bus = leader.bus
     failed_writes = []
     problems = []
@@ -127,6 +213,12 @@ def shut_down_leader(leader: GalaxeaA1SOLeader, *, retries: int) -> None:
                     problems.append(f"{motor}: torque still enabled")
             except (OSError, RuntimeError, ValueError) as exc:
                 problems.append(f"{motor}: torque state unreadable ({exc})")
+        if not problems:
+            for motor, limit in prior_limits.items():
+                try:
+                    write_torque_limits(leader, {motor: limit}, retries=retries)
+                except (OSError, RuntimeError, ValueError) as exc:
+                    problems.append(f"{motor}: could not restore torque limit ({exc})")
     finally:
         try:
             bus.disconnect(disable_torque=False)
@@ -145,6 +237,7 @@ def move_leader_to_goal(
     motion: LeaderMotion,
     progress: ResetProgress,
     *,
+    read_positions: Callable[[], dict[str, float]],
     check_stop: Callable[[], None],
     trace: ResetTrace,
 ) -> None:
@@ -157,14 +250,11 @@ def move_leader_to_goal(
             target,
             motion,
             progress,
+            read_positions=read_positions,
             check_stop=check_stop,
             trace=trace,
         )
-        final = {
-            key: float(value)
-            for key, value in leader.get_action().items()
-            if key in target
-        }
+        final = read_positions()
         trace("final_positions", {"attempt": attempt, "positions": final})
         require_reset_envelope(final, current, target, motion)
         errors = mapping_errors(final, target)
@@ -185,14 +275,22 @@ def move_leader_to_goal(
 
 
 def goal_failures(
-    errors: dict[str, float], motion: LeaderMotion
+    errors: dict[str, float],
+    motion: LeaderMotion,
+    *,
+    joint_tolerance_units: float | None = None,
 ) -> dict[str, tuple[float, float]]:
+    joint_tolerance = (
+        motion.goal_tolerance_units
+        if joint_tolerance_units is None
+        else joint_tolerance_units
+    )
     failures = {}
     for key, error in errors.items():
         tolerance = (
             motion.gripper_goal_tolerance_units
             if key == "gripper.pos"
-            else motion.goal_tolerance_units
+            else joint_tolerance
         )
         if error > tolerance:
             failures[key] = (error, tolerance)
@@ -213,6 +311,7 @@ def move_leader_smooth(
     motion: LeaderMotion,
     progress: ResetProgress,
     *,
+    read_positions: Callable[[], dict[str, float]],
     check_stop: Callable[[], None],
     trace: ResetTrace,
 ) -> None:
@@ -228,7 +327,7 @@ def move_leader_smooth(
     def send_checked(command: dict[str, float]) -> None:
         nonlocal previous
         check_stop()
-        feedback = leader.get_action()
+        feedback = read_positions()
         trace("position_step", {"positions": feedback, "next_goals": command})
         require_reset_envelope(feedback, start, target, motion)
         require_unambiguous_reset_path(previous, feedback)
@@ -251,11 +350,32 @@ def move_leader_smooth(
         time.sleep(1.0 / motion.hz)
 
 
+def seam_held_joints(
+    start: dict[str, float], target: dict[str, float], motion: LeaderMotion
+) -> dict[str, float]:
+    """Return arm joints whose linear path wraps the encoder but whose wrapped
+    error is within the path tolerance, mapped to that wrapped error."""
+    held = {}
+    for joint, goal in target.items():
+        if joint == DEFAULT_GRIPPER_INPUT_KEY:
+            continue
+        delta = goal - start[joint]
+        wrapped = abs(remainder(delta, LEADER_DEGREE_PERIOD))
+        if (
+            abs(delta) >= LEADER_DEGREE_PERIOD / 2
+            and wrapped <= motion.path_tolerance_units
+        ):
+            held[joint] = wrapped
+    return held
+
+
 def require_unambiguous_reset_path(
     start: dict[str, float], target: dict[str, float]
 ) -> None:
-    for joint in DEFAULT_LEADER_JOINT_KEYS:
-        delta = abs(target[joint] - start[joint])
+    for joint, goal in target.items():
+        if joint == DEFAULT_GRIPPER_INPUT_KEY:
+            continue
+        delta = abs(goal - start[joint])
         if delta >= LEADER_DEGREE_PERIOD / 2:
             raise RuntimeError(
                 f"Leader reset path is ambiguous for {joint}: "
@@ -277,7 +397,9 @@ def require_reset_envelope(
             raise RuntimeError(f"Leader feedback unavailable for {key}")
         low, high = sorted((start[key], goal))
         deviations[key] = max(low - position, position - high, 0.0)
-    failures = goal_failures(deviations, motion)
+    failures = goal_failures(
+        deviations, motion, joint_tolerance_units=motion.path_tolerance_units
+    )
     if failures:
         raise RuntimeError(
             f"Leader moved outside the reset path ({format_goal_failures(failures)})"

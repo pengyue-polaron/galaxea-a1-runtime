@@ -8,6 +8,11 @@ from pathlib import Path
 from embodied_ops import print_dataset_report, standard_dataset_report
 
 from galaxea_a1_runtime.apps.teleop.collection_task import normalize_collection_task
+from galaxea_a1_runtime.apps.teleop.bag_retention import (
+    announce_removals,
+    enforce_raw_retention,
+    require_raw_capacity,
+)
 from galaxea_a1_runtime.apps.teleop.dataset_contract import direct_dataset_identity
 from galaxea_a1_runtime.apps.teleop.metadata import collection_lifecycle_provenance
 from galaxea_a1_runtime.apps.teleop.reset_config import require_guided_reset
@@ -77,6 +82,14 @@ def main(argv: list[str] | None = None) -> int:
         config = load_teleop_config(config_path, repo_root=root)
         if args.guided:
             require_guided_reset(config)
+        if args.allow_absent:
+            from galaxea_a1_runtime.apps.teleop.bag_export import (
+                repair_dataset_transaction,
+            )
+
+            repair_dataset_transaction(config, experiment=args.experiment)
+            announce_removals(enforce_raw_retention(config))
+            require_raw_capacity(config)
         report = dataset_report(
             config,
             experiment=args.experiment,

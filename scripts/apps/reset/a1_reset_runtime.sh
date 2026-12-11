@@ -79,7 +79,9 @@ trap 'exit 143' TERM
 
 a1_step "Starting the staged A1 reset runtime."
 runtime_started=true
+runtime_start_ms=$(date +%s%3N)
 A1_SYSTEM_CONFIG_PATH="${SYSTEM_CONFIG_PATH}" "${BASE_RUNTIME}" services
+printf '[INFO] Reset runtime startup: %.3f s\n' "$(awk "BEGIN {print ($(date +%s%3N) - ${runtime_start_ms}) / 1000}")"
 
 a1_step "Moving A1 to the tracked reset pose."
 "${PYTHON_BIN}" "${RESET_APP}" \

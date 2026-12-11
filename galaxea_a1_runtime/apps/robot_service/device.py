@@ -290,7 +290,7 @@ class _RosA1Session:
                 )
             ]
             target_pub = self._rospy.Publisher(
-                topics.joint_target, JointState, queue_size=10
+                topics.joint_target, JointState, queue_size=1, tcp_nodelay=True
             )
             motion_pub = self._rospy.Publisher(
                 topics.motion_enable, Bool, queue_size=1, latch=True
@@ -507,15 +507,17 @@ class _JointCommandPublisher:
         self.publish_active_target()
 
     def publish_active_target(self) -> None:
+        # Serialize timer refreshes with command updates so a previous target
+        # cannot be published after a newer target.
         with self._lock:
             target = self._active_target
-        if target is None:
-            return
-        message = self.joint_state_type()
-        message.header.stamp = self.rospy.Time.now()
-        message.name = list(self.system.joint_safety.names)
-        message.position = list(target)
-        self.target_pub.publish(message)
+            if target is None:
+                return
+            message = self.joint_state_type()
+            message.header.stamp = self.rospy.Time.now()
+            message.name = list(self.system.joint_safety.names)
+            message.position = list(target)
+            self.target_pub.publish(message)
 
     def publish_gripper(self, normalized: float) -> None:
         stroke = denormalize_stroke(

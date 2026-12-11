@@ -14,6 +14,7 @@ import threading
 import time
 from dataclasses import replace
 from pathlib import Path
+from queue import Empty, Full, Queue
 from typing import Any
 
 from galaxea_a1_runtime.configuration.system import load_system_config
@@ -60,8 +61,7 @@ def driver_parameters(camera: Any, color_module: str) -> dict[str, Any]:
         f"{color_module}.enable_auto_exposure": camera.auto_exposure,
         f"{color_module}.enable_auto_white_balance": camera.auto_white_balance,
         f"{color_module}.global_time_enabled": True,
-        # Reliable writers allow rosbag2 to retain raw images. The live
-        # synchronizer requests sensor QoS to avoid waiting for old frames.
+        # Match the reliable, bounded subscriptions in SynchronizedCameras.
         "color_qos": "DEFAULT",
         "depth_qos": "DEFAULT",
         "diagnostics_period": 1.0,
@@ -85,13 +85,84 @@ def driver_parameters(camera: Any, color_module: str) -> dict[str, Any]:
     return params
 
 
+class _RecordingJPEG:
+    """Encode one camera in order without holding up the ROS executor."""
+
+    def __init__(self, node, name, publisher, message_type, bridge, queue_size):
+        self._node = node
+        self._name = name
+        self._publisher = publisher
+        self._message_type = message_type
+        self._bridge = bridge
+        self._frames = Queue(maxsize=queue_size)
+        self._stop = threading.Event()
+        self._lock = threading.Lock()
+        self._counts = {"queued": 0, "published": 0, "overflow": 0, "failed": 0}
+        self._thread = threading.Thread(target=self._run, name=f"{name}-recording-jpeg")
+        self._thread.start()
+
+    def submit(self, frame) -> None:
+        if not self._publisher.get_subscription_count():
+            return
+        with self._lock:
+            try:
+                self._frames.put_nowait(frame)
+            except Full:
+                self._counts["overflow"] += 1
+            else:
+                self._counts["queued"] += 1
+
+    def status(self) -> dict[str, int]:
+        with self._lock:
+            return {**self._counts, "pending": self._frames.qsize()}
+
+    def close(self) -> None:
+        self._stop.set()
+        self._thread.join()
+
+    def _run(self) -> None:
+        while not self._stop.is_set():
+            try:
+                frame = self._frames.get(timeout=0.1)
+            except Empty:
+                continue
+            try:
+                self._publish(frame)
+            except Exception as error:
+                with self._lock:
+                    self._counts["failed"] += 1
+                    first_failure = self._counts["failed"] == 1
+                if first_failure:
+                    self._node.get_logger().error(
+                        f"{self._name}: collection JPEG publication failed: {error}"
+                    )
+            else:
+                with self._lock:
+                    self._counts["published"] += 1
+
+    def _publish(self, frame) -> None:
+        import cv2
+
+        bgr = self._bridge.imgmsg_to_cv2(frame, desired_encoding="bgr8")
+        ok, encoded = cv2.imencode(
+            ".jpg", bgr, [cv2.IMWRITE_JPEG_QUALITY, RECORDING_JPEG_QUALITY]
+        )
+        if not ok:
+            raise RuntimeError("OpenCV did not encode the frame")
+        jpeg = self._message_type()
+        jpeg.header = frame.header
+        jpeg.format = "bgr8; jpeg compressed bgr8"
+        jpeg.data = encoded.tobytes()
+        self._publisher.publish(jpeg)
+
+
 class SynchronizedCameras:
     """One atomic cache filled exclusively by upstream ApproximateTimeSynchronizer."""
 
     def __init__(self, node: Any, config: Any):
         from cv_bridge import CvBridge
         from message_filters import ApproximateTimeSynchronizer, SimpleFilter
-        from rclpy.qos import qos_profile_sensor_data
+        from rclpy.qos import QoSProfile
         from sensor_msgs.msg import CompressedImage, Image
         from std_msgs.msg import String
 
@@ -113,13 +184,11 @@ class SynchronizedCameras:
         self._subscriptions: list[Any] = []
         self._status_type = String
         self._status = node.create_publisher(String, SYNC_DIAGNOSTICS_TOPIC, 1)
-        self._jpeg_type = CompressedImage
-        self._jpeg_publishers = {
-            name: node.create_publisher(
-                CompressedImage, recording_color_topic(name), 10
-            )
-            for name in ("front", "wrist")
-        }
+        # Limit backlog to one freshness window in DDS, sync and JPEG queues.
+        queue_size = max(
+            2, math.ceil(max(config.front.fps, config.wrist.fps) * config.max_age_s)
+        )
+        qos = QoSProfile(depth=queue_size)
         streams = [("front", image_topic("front")), ("wrist", image_topic("wrist"))]
         if config.front.depth:
             streams.append(
@@ -135,13 +204,9 @@ class SynchronizedCameras:
                     lambda message, key=name, target=filtered: self._receive(
                         key, target, message
                     ),
-                    qos_profile_sensor_data,
+                    qos,
                 )
             )
-        # Cache at most one freshness window, not an unbounded queue.
-        queue_size = max(
-            2, math.ceil(max(config.front.fps, config.wrist.fps) * config.max_age_s)
-        )
         self.synchronizer = ApproximateTimeSynchronizer(
             self._filters,
             queue_size=queue_size,
@@ -150,6 +215,22 @@ class SynchronizedCameras:
         )
         self.synchronizer.registerCallback(self._synchronized)
         self._timer = node.create_timer(1.0, self._publish_status)
+        publishers = {
+            name: node.create_publisher(
+                CompressedImage, recording_color_topic(name), qos
+            )
+            for name in ("front", "wrist")
+        }
+        self._recording_jpeg = {
+            name: _RecordingJPEG(
+                node, name, publisher, CompressedImage, CvBridge(), queue_size
+            )
+            for name, publisher in publishers.items()
+        }
+
+    def close(self) -> None:
+        for encoder in self._recording_jpeg.values():
+            encoder.close()
 
     @staticmethod
     def stamp_ns(message: Any) -> int:
@@ -174,26 +255,10 @@ class SynchronizedCameras:
         self._last_stamp[name] = stamp
         if self.received[name] <= self.config.warmup_frames:
             return
-        publisher = self._jpeg_publishers.get(name)
-        if publisher is not None and publisher.get_subscription_count():
-            self._publish_recording_jpeg(message, publisher)
+        encoder = self._recording_jpeg.get(name)
+        if encoder is not None:
+            encoder.submit(message)
         target.signalMessage(message)
-
-    def _publish_recording_jpeg(self, message: Any, publisher: Any) -> None:
-        import cv2
-
-        bgr = self._cv.imgmsg_to_cv2(message, desired_encoding="bgr8")
-        ok, encoded = cv2.imencode(
-            ".jpg", bgr, [cv2.IMWRITE_JPEG_QUALITY, RECORDING_JPEG_QUALITY]
-        )
-        if not ok:
-            self.node.get_logger().error("Could not encode a collection JPEG frame")
-            return
-        jpeg = self._jpeg_type()
-        jpeg.header = message.header
-        jpeg.format = "bgr8; jpeg compressed bgr8"
-        jpeg.data = encoded.tobytes()
-        publisher.publish(jpeg)
 
     def _synchronized(self, front: Any, wrist: Any, depth: Any = None) -> None:
         try:
@@ -264,6 +329,10 @@ class SynchronizedCameras:
         message.data = json.dumps(
             {
                 "received": self.received,
+                "recording_jpeg": {
+                    name: encoder.status()
+                    for name, encoder in self._recording_jpeg.items()
+                },
                 "matched_pairs": self.pairs,
                 "rejected_inputs": self.rejected,
                 "reason": self.last_reason,
@@ -328,10 +397,13 @@ def main() -> int:
             if error is not None:
                 raise RuntimeError("ROS 2 camera pipeline failed") from error
     finally:
-        preview.close()
-        bridge.close()
-        node.destroy_node()
-        rclpy.try_shutdown()
+        try:
+            preview.close()
+            bridge.close()
+        finally:
+            cameras.close()
+            node.destroy_node()
+            rclpy.try_shutdown()
     return 0
 
 

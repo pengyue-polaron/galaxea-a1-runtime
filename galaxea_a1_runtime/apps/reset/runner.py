@@ -54,6 +54,7 @@ class A1HomeRunner:
         motion = self.pose.motion
         rate = rospy.Rate(motion.hz)
         self.enable_pub.publish(Bool(data=False))
+        started = time.monotonic()
         try:
             current = self.wait_for_joints(timeout_s=motion.tracker_alignment_timeout_s)
             self.progress.update("A1", 0)
@@ -65,10 +66,22 @@ class A1HomeRunner:
             )
             self.enable_pub.publish(Bool(data=True))
             self.wait_for_relay_active(timeout_s=motion.relay_enable_timeout_s)
+            aligned = time.monotonic()
             self.close_gripper()
+            gripper_closed = time.monotonic()
             self.move_smooth(current, rate)
+            moved = time.monotonic()
             final = self.hold_target(rate)
+            held = time.monotonic()
             self.close_gripper()
+            print(
+                f"[INFO] Reset timing: alignment={aligned - started:.2f}s "
+                f"gripper_before={gripper_closed - aligned:.2f}s "
+                f"motion={moved - gripper_closed:.2f}s "
+                f"hold={held - moved:.2f}s "
+                f"gripper_after={time.monotonic() - held:.2f}s",
+                flush=True,
+            )
             error = max_vector_error(final, self.pose.positions)
             if error > motion.goal_tolerance_rad:
                 raise RuntimeError(

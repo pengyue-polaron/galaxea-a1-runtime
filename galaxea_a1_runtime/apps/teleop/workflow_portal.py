@@ -18,6 +18,7 @@ from galaxea_a1_runtime.apps.teleop.collection_task import (
     register_collection_prompt,
     register_collection_task,
 )
+from galaxea_a1_runtime.apps.teleop.export_queue import export_overview
 from galaxea_a1_runtime.apps.teleop.reset_config import (
     load_home_pose,
     require_guided_reset,
@@ -173,7 +174,21 @@ def add_workflow_routes(app, system, *, repo_root: Path) -> None:
             {"positions": positions}, headers={"Cache-Control": "no-store"}
         )
 
+    def read_exports() -> dict:
+        config = load_teleop_config(repo_root / TELEOP_CONFIG, repo_root=repo_root)
+        return export_overview(config)
+
+    async def exports(_request):
+        try:
+            payload = await asyncio.to_thread(read_exports)
+        except (OSError, ValueError):
+            return web.json_response(
+                {"error": "Export status is unavailable."}, status=503
+            )
+        return web.json_response(payload, headers={"Cache-Control": "no-store"})
+
     app.router.add_get("/api/leader/reset", leader_reset)
+    app.router.add_get("/api/collection/exports", exports)
     for path in ("/api/catalog", "/api/devices", "/api/status"):
         app.router.add_get(path, read)
     for path in ("/api/collect", "/api/start", "/api/input", "/api/stop"):

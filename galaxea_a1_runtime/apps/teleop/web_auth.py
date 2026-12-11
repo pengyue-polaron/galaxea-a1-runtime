@@ -17,7 +17,8 @@ from galaxea_a1_runtime.runtime.web_access import (
     MAX_PASSWORD_LENGTH,
     MIN_PASSWORD_LENGTH,
     PASSWORD_FILE,
-    set_password,
+    SECONDARY_PASSWORD_FILE,
+    change_password,
     verify_password,
 )
 
@@ -138,17 +139,24 @@ class WorkspaceAuth:
         if self.password_check.locked():
             raise web.HTTPTooManyRequests(text="Wait before trying again")
         async with self.password_check:
-            verify = partial(verify_password, self.directory, password)
-            if not await asyncio.to_thread(verify):
-                await asyncio.sleep(0.5)
-                return False
-            if replacement is not None:
-                await asyncio.to_thread(set_password, self.directory, replacement)
-            return True
+            check = (
+                partial(verify_password, self.directory, password)
+                if replacement is None
+                else partial(change_password, self.directory, password, replacement)
+            )
+            if await asyncio.to_thread(check):
+                return True
+            await asyncio.sleep(0.5)
+            return False
 
     def _password_generation(self) -> str:
         try:
-            return sha256((self.directory / PASSWORD_FILE).read_bytes()).hexdigest()
+            primary = (self.directory / PASSWORD_FILE).read_bytes()
+            try:
+                secondary = (self.directory / SECONDARY_PASSWORD_FILE).read_bytes()
+            except FileNotFoundError:
+                return sha256(primary).hexdigest()
+            return sha256(primary + b"\0" + secondary).hexdigest()
         except OSError:
             return ""
 

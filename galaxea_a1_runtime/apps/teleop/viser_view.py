@@ -32,6 +32,8 @@ from galaxea_a1_runtime.runtime.ros_feedback import ordered_joint_positions
 from galaxea_a1_runtime.runtime.ros2 import camera_info_topic
 
 _PLOT_SAMPLES = 300
+# Operator Session stop waits up to 12 s for the collector to exit before replying.
+_STOP_TIMEOUT_S = 15.0
 _GRIPPER_NAME = ("gripper_stroke_mm",)
 _PHASE_ACTIONS = {
     "ready": A1_COLLECTION_INTERACTION.start_action_ids,
@@ -43,8 +45,10 @@ _PHASE_ACTIONS = {
 
 class CollectionSession:
     def __init__(self, system: SystemConfig) -> None:
-        self.client = OperatorSessionClient(
-            timeout_s=system.observability.operator_session_timeout_s
+        timeout_s = system.observability.operator_session_timeout_s
+        self.client = OperatorSessionClient(timeout_s=timeout_s)
+        self.stop_client = OperatorSessionClient(
+            timeout_s=max(timeout_s, _STOP_TIMEOUT_S)
         )
         self.enabled = system.operator_panel.control_enabled
 
@@ -67,7 +71,7 @@ class CollectionSession:
         ):
             raise ValueError("The collection gate changed. Review the current session.")
         if action == "stop":
-            self.client.stop(run_id=prepare_collection_stop(snapshot))
+            self.stop_client.stop(run_id=prepare_collection_stop(snapshot))
             return
 
         phase = snapshot.get("input_phase")

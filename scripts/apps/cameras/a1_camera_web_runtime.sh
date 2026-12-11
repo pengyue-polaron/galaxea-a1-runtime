@@ -10,7 +10,7 @@ source "${ROOT}/scripts/runtime/a1_processes.sh"
 if [[ "${1:-}" == "--config" ]]; then
   if [[ -z "${2:-}" ]]; then
     a1_fail "--config requires a path."
-    a1_usage "$0 [--config <path>] [stop|status|logs]" >&2
+    a1_usage "$0 [--config <path>] [start|collection-ready|stop|status|logs]" >&2
     exit 2
   fi
   CONFIG_PATH="$2"
@@ -171,8 +171,33 @@ show_status() {
   return 1
 }
 
+probe_recording_cameras() {
+  local probe=(
+    "${PYTHON_BIN}" -m galaxea_a1_runtime.apps.teleop.bag_capture
+    --system-config "${SYSTEM_CONFIG_PATH}"
+  )
+  PYTHONPATH="${ROOT}:${PYTHONPATH:-}" "${probe[@]}"
+}
+
+ensure_collection_viewer() {
+  ensure_viewer
+  a1_step "Verifying collection camera streams"
+  local details
+  if ! details="$(probe_recording_cameras 2>&1)"; then
+    a1_warn "Refreshing the managed Camera Bridge for collection: ${details}"
+    stop_viewer
+    ensure_viewer
+    if ! details="$(probe_recording_cameras 2>&1)"; then
+      a1_fail "${details}"
+      return 2
+    fi
+  fi
+  a1_success "Collection camera streams are live."
+}
+
 case "${1:-}" in
   ""|start) ensure_viewer ;;
+  collection-ready) ensure_collection_viewer ;;
   stop) stop_viewer ;;
   status) show_status ;;
   logs)
@@ -183,11 +208,11 @@ case "${1:-}" in
     fi
     ;;
   help|-h|--help)
-    a1_usage "$0 [--config <path>] [start|stop|status|logs]"
+    a1_usage "$0 [--config <path>] [start|collection-ready|stop|status|logs]"
     ;;
   *)
     a1_fail "Unknown cameras command: ${1:-}"
-    a1_usage "$0 [--config <path>] [start|stop|status|logs]" >&2
+    a1_usage "$0 [--config <path>] [start|collection-ready|stop|status|logs]" >&2
     exit 2
     ;;
 esac

@@ -27,7 +27,6 @@ import rospy
 from embodied_ops import (
     EpisodeDecision,
     announce_collection_session,
-    announce_collection_summary,
 )
 from embodied_ops.operator_panel import announce_input, announce_progress
 
@@ -49,16 +48,14 @@ from galaxea_a1_runtime.apps.teleop.interaction import (
     normalize_collection_recording_decision,
 )
 from galaxea_a1_runtime.apps.teleop.bag_capture import require_source_topics_delivered
-from galaxea_a1_runtime.apps.teleop.bag_export import (
-    export_provenance,
-    remove_stale_export_scratch,
-)
+from galaxea_a1_runtime.apps.teleop.bag_contract import collection_export_lock
+from galaxea_a1_runtime.apps.teleop.bag_export import export_provenance
 from galaxea_a1_runtime.apps.teleop.bag_retention import (
     announce_removals,
     enforce_raw_retention,
     raw_recordings_usage,
+    require_raw_capacity,
 )
-from galaxea_a1_runtime.apps.teleop.export_queue import ExportStats
 from galaxea_a1_runtime.apps.teleop.ros_state import RosTeleopState
 from galaxea_a1_runtime.apps.teleop.reset_config import require_guided_reset
 from galaxea_a1_runtime.configuration.cameras import required_front_roi
@@ -72,7 +69,6 @@ from galaxea_a1_runtime.console import (
     step,
     style,
     success,
-    warning,
 )
 from galaxea_a1_runtime.lerobot.direct_recording import (
     validate_direct_dataset_provenance,
@@ -102,6 +98,15 @@ def run(
     experiment: str,
     task: str | None = None,
     guided: bool = False,
+) -> int:
+    with collection_export_lock(
+        config.collection.dataset_root.parent, wait_s=config.collection.ready_timeout_s
+    ):
+        return _collect(config, experiment=experiment, task=task, guided=guided)
+
+
+def _collect(
+    config: TeleopConfig, *, experiment: str, task: str | None, guided: bool
 ) -> int:
     if guided:
         require_guided_reset(config)
@@ -137,10 +142,8 @@ def run(
     if usage is not None:
         used, cap = usage
         info(f"Raw recordings: {used / 1e9:.1f} GB / cap {cap / 1e9:.1f} GB")
-    for stale in remove_stale_export_scratch():
-        info(f"Removed stale export scratch: {stale}")
-
     discarded = 0
+    saved = 0
     interrupted = False
     auto_start = guided
     episodes: TeleopEpisodeSession | None = None
@@ -175,13 +178,10 @@ def run(
         )
         reset_after_save = config.collection.reset_policy.after_save
         while not rospy.is_shutdown():
-            episodes.poll_exports()
             episodes.apply_retention()
-            _raise_export_failure(episodes)
+            require_raw_capacity(config)
             status_detail = _collection_status_detail(
-                episode_index=episode_index,
-                task=task,
-                stats=episodes.export_stats(),
+                episode_index=episode_index, task=task, saved=saved
             )
             if auto_start:
                 auto_start = False
@@ -214,13 +214,6 @@ def run(
                 reset_for_next_episode(config.path)
                 ros_state.wait_ready(timeout_s=config.collection.ready_timeout_s)
                 continue
-            episodes.poll_exports()
-            _raise_export_failure(episodes)
-            status_detail = _collection_status_detail(
-                episode_index=episode_index,
-                task=task,
-                stats=episodes.export_stats(),
-            )
             announce_progress(
                 "collection",
                 "Collection episode",
@@ -256,12 +249,11 @@ def run(
                 reset_after_save=reset_after_save,
                 choose_reset_after_stop=_choose_reset_after_stop if guided else None,
             )
-            episodes.poll_exports()
-            _raise_export_failure(episodes)
             if completion.decision == EpisodeDecision.QUIT:
                 break
             if completion.decision == EpisodeDecision.SAVE:
                 episode_index += 1
+                saved += 1
             elif completion.decision == EpisodeDecision.DISCARD:
                 discarded += 1
             if completion.reset_required:
@@ -274,7 +266,7 @@ def run(
                     detail=_collection_status_detail(
                         episode_index=episode_index,
                         task=task,
-                        stats=episodes.export_stats(),
+                        saved=saved,
                     ),
                     force=True,
                 )
@@ -287,40 +279,15 @@ def run(
         cameras.close()
     if episodes is None:
         return 130 if interrupted or rospy.is_shutdown() else 1
-    if not interrupted and not rospy.is_shutdown():
-        _raise_export_failure(episodes)
-        pending = episodes.drain_exports()
-        episodes.poll_exports()
-        stats = episodes.export_stats()
-        if pending:
-            warning(
-                f"{pending} dataset exports did not finish; "
-                "raw bags are retained for a later bag-export"
-            )
-        _raise_export_failure(episodes)
-    else:
-        stats = episodes.export_stats()
-        if stats.pending:
-            warning(
-                f"{stats.pending} dataset exports are still running; "
-                "raw bags are retained and can be exported later"
-            )
-    episodes.close_exports()
-    announce_collection_summary(
-        saved=stats.exported,
-        discarded=discarded + stats.rejected,
-        saved_frames=stats.stored_frames,
-    )
+    detail = f"Raw saved: {saved} · Discarded: {discarded}"
+    info(detail)
     announce_progress(
         "collection",
         "Collection episode",
         episode_index,
         None,
         phase="completed",
-        detail=(
-            f"exported={stats.exported} · "
-            f"discarded={discarded + stats.rejected} · frames={stats.stored_frames}"
-        ),
+        detail=detail,
         force=True,
     )
     return 0
@@ -332,9 +299,9 @@ def _require_collection_feedback(
     step("Waiting for ROS state")
     ros_state.wait_ready(timeout_s=config.collection.ready_timeout_s)
     success("ROS state ready.")
-    step("Verifying robot telemetry delivery")
+    step("Verifying recording stream delivery")
     require_source_topics_delivered(config.system)
-    success("Robot telemetry streams are live.")
+    success("Recording streams are live.")
 
 
 def _wait_for_episode_start(
@@ -377,24 +344,8 @@ def _choose_reset_after_stop() -> bool:
                 return response.reset_required_override
 
 
-def _raise_export_failure(episodes: TeleopEpisodeSession) -> None:
-    exc = episodes.export_failure()
-    if exc is None:
-        return
-    raise RuntimeError(
-        "background dataset export failed; collection stopped for inspection "
-        f"(raw bag retained): {exc}"
-    )
-
-
-def _collection_status_detail(
-    *, episode_index: int, task: str, stats: ExportStats
-) -> str:
-    exporting = f" · {stats.pending} exporting" if stats.pending else ""
-    return (
-        f"Episode {episode_index} · {stats.exported} exported{exporting} · "
-        f"{stats.stored_frames} frames · {task}"
-    )
+def _collection_status_detail(*, episode_index: int, task: str, saved: int) -> str:
+    return f"Episode {episode_index} · {saved} raw saved · {task}"
 
 
 def reset_for_next_episode(teleop_config: Path) -> None:

@@ -82,11 +82,14 @@ def normalize_condition_action(
 def validate_policy_action(
     raw8: Sequence[float],
     config: EefActionTransformConfig,
+    *,
+    clip_xyz: bool = True,
 ) -> np.ndarray:
     """Apply the tracked workspace policy to a finite absolute model action."""
 
     action = _as_action8(raw8, label="EEF policy action")
-    action[:3] = np.clip(action[:3], config.xyz_min, config.xyz_max)
+    if clip_xyz:
+        action[:3] = np.clip(action[:3], config.xyz_min, config.xyz_max)
     _validate_xyz(action[:3], config)
     action[3:7] = normalize_quat(
         action[3:7], min_norm=config.min_quat_norm, label="EEF policy action"

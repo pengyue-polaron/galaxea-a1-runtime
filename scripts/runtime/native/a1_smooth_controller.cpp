@@ -107,6 +107,29 @@ int runSelfTest(const DynamicsModel& model) {
   bool sc_ok = planner.isSelfCollisionFree(q_home, sc_h);
   std::cout << "SELF_COLLISION_HOME: ok=" << sc_ok << " min_dist=" << (sc_h * 1000.0) << "mm\n";
   if (!sc_ok) return 6;
+  // Stream tracker stability regression guard (zero overshoot & zero limit-cycle under saturation)
+  for (const std::string& prof : {"teleop", "normal"}) {
+    MotionLimits lim = model.profile(prof);
+    const bool is_tp = (prof == "teleop");
+    Vec6 p = Vec6::Zero(), v = Vec6::Zero(), a = Vec6::Zero();
+    Vec6 tgt;
+    tgt << 1.5, 1.5, -1.5, 1.5, 1.0, 1.5;
+    double max_ov = 0.0;
+    for (int k = 0; k < 1500; ++k) {
+      SmoothControllerNode::stepStreamBraking(tgt, p, v, a, lim, model.lower, model.upper, 0.002, is_tp);
+      for (int i = 0; i < DOF; ++i) {
+        double ov = (tgt[i] >= 0.0) ? (p[i] - tgt[i]) : (tgt[i] - p[i]);
+        max_ov = std::max(max_ov, ov);
+      }
+    }
+    double final_err = (p - tgt).cwiseAbs().maxCoeff();
+    std::cout << "STREAM_STEP[" << prof << "]: max_overshoot=" << (max_ov * 180.0 / M_PI)
+              << "deg final_err=" << (final_err * 180.0 / M_PI) << "deg\n";
+    if (max_ov > 0.02 || final_err > 0.005) {
+      std::cerr << "STREAM_STEP_FAIL for " << prof << "\n";
+      return 3;
+    }
+  }
   std::cout << "CPP_SELF_TEST_PASS\n";
   return 0;
 }

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import signal
+import statistics
 import threading
 import time
 from collections.abc import Callable, Mapping
@@ -15,6 +16,10 @@ from lerobot_robot_galaxea_a1 import GalaxeaA1Config
 from lerobot_teleoperator_galaxea_a1_so_leader import GalaxeaA1SOLeaderConfig
 
 from galaxea_a1_runtime.apps.teleop.leader_feedback import report_leader_feedback
+from galaxea_a1_runtime.apps.teleop.leader_gravity import (
+    So101GravityCompensator,
+    leader_gravity_enabled_from_env,
+)
 from galaxea_a1_runtime.console import info
 from galaxea_a1_runtime.apps.teleop.processors import make_a1_teleop_processors
 from galaxea_a1_runtime.teleop.config_schema import TeleopConfig
@@ -116,8 +121,12 @@ def run_teleop_session(
 
     if not math.isfinite(hz) or hz <= 0:
         raise ValueError("teleoperation rate must be finite and positive")
+    gravity_comp: So101GravityCompensator | None = None
     try:
         teleop.connect(calibrate=False)
+        if leader_gravity_enabled_from_env() and hasattr(teleop, "bus"):
+            gravity_comp = So101GravityCompensator()
+            gravity_comp.enable(teleop.bus)
         robot.connect(calibrate=False)
         return _control_loop(
             teleop=teleop,
@@ -127,11 +136,17 @@ def run_teleop_session(
             stop_requested=stop_requested,
             on_live=on_live,
             on_leader_read=on_leader_read,
+            gravity_comp=gravity_comp,
             monotonic=monotonic,
             sleep=sleep,
         )
     finally:
-        _disconnect_devices(robot=robot, teleop=teleop, sleep=sleep)
+        _disconnect_devices(
+            robot=robot,
+            teleop=teleop,
+            gravity_comp=gravity_comp,
+            sleep=sleep,
+        )
 
 
 def _control_loop(
@@ -143,6 +158,7 @@ def _control_loop(
     stop_requested: threading.Event,
     on_live: Callable[[], None],
     on_leader_read: Callable[[Mapping[str, object]], None],
+    gravity_comp: So101GravityCompensator | None = None,
     monotonic: Callable[[], float],
     sleep: Callable[[float], None],
 ) -> int:
@@ -153,27 +169,52 @@ def _control_loop(
     frames = 0
     last_log = monotonic()
     frames_at_last_log = 0
+    observation_ms = []
+    leader_read_ms = []
+    leader_to_ack_ms = []
     announced_live = False
     while not stop_requested.is_set():
         started = monotonic()
         observation = dict(robot.get_observation())
+        read_started = monotonic()
         leader_positions = teleop.get_action()
+        if gravity_comp is not None and gravity_comp.active:
+            gravity_comp.update(leader_positions)
+            leader_positions = gravity_comp.calibrated_action(leader_positions)
+        read_completed = monotonic()
         on_leader_read(leader_positions)
         teleop_action = dict(
             teleop_action_processor((dict(leader_positions), observation))
         )
         robot_action = dict(robot_action_processor((teleop_action, observation)))
         robot.send_action(robot_action)
+        now = monotonic()
         frames += 1
-        if not announced_live:
+        if announced_live:
+            observation_ms.append((read_started - started) * 1000)
+            leader_read_ms.append((read_completed - read_started) * 1000)
+            leader_to_ack_ms.append((now - read_completed) * 1000)
+        else:
             on_live()
             announced_live = True
 
-        now = monotonic()
         if now - last_log >= 2.0:
+            latencies = []
+            for label, samples in (
+                ("A1 observation", observation_ms),
+                ("leader serial read", leader_read_ms),
+                ("leader read to A1 command ack", leader_to_ack_ms),
+            ):
+                if samples:
+                    p95 = sorted(samples)[math.ceil(0.95 * len(samples)) - 1]
+                    latencies.append(
+                        f"{label} {statistics.median(samples):.2f}/{p95:.2f}"
+                    )
+                    samples.clear()
             info(
                 "LeRobot teleop processor loop "
                 f"{(frames - frames_at_last_log) / (now - last_log):.1f} Hz"
+                + (f" | timing p50/p95 ms: {', '.join(latencies)}" if latencies else "")
             )
             last_log = now
             frames_at_last_log = frames
@@ -187,15 +228,21 @@ def _disconnect_devices(
     *,
     robot: RobotDevice,
     teleop: TeleoperatorDevice,
+    gravity_comp: So101GravityCompensator | None = None,
     sleep: Callable[[float], None],
 ) -> None:
-    """Lock the robot first, then release the serial leader owner."""
+    """Lock the robot first, disable leader PWM, then release the serial leader owner."""
 
     errors: list[BaseException] = []
     if robot.is_connected:
         try:
             robot.disconnect()
             sleep(0.1)
+        except BaseException as exc:
+            errors.append(exc)
+    if gravity_comp is not None and gravity_comp.active:
+        try:
+            gravity_comp.disable()
         except BaseException as exc:
             errors.append(exc)
     if teleop.is_connected:

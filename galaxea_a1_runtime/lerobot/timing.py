@@ -33,6 +33,29 @@ def write_timing(root, *, episode, rows, source):
     manifest.write_text(json.dumps(source, indent=2, sort_keys=True) + "\n")
 
 
+def source_interval(source: dict) -> tuple[int, int]:
+    start, end = source["start_ns"], source["end_ns"]
+    if type(start) is not int or type(end) is not int or not 0 < start < end:
+        raise ValueError("invalid source recording bounds")
+    if "slice" not in source:
+        return start, end
+    interval = source["slice"]
+    if not isinstance(interval, dict) or set(interval) != {"start_ns", "end_ns"}:
+        raise ValueError("invalid source slice")
+    left, right = interval["start_ns"], interval["end_ns"]
+    if (
+        type(left) is not int
+        or type(right) is not int
+        or not start <= left < right <= end
+    ):
+        raise ValueError("source slice exceeds recording bounds")
+    return left, right
+
+
+def _overlaps(left: tuple[int, int], right: tuple[int, int]) -> bool:
+    return max(left[0], right[0]) < min(left[1], right[1])
+
+
 def validate_timing(root: Path, *, info, provenance):
     if "capture_contract" not in provenance:
         return
@@ -45,7 +68,7 @@ def validate_timing(root: Path, *, info, provenance):
         for row in pq.read_table(file, columns=["episode_index"]).to_pylist():
             episode = int(row["episode_index"])
             counts[episode] = counts.get(episode, 0) + 1
-    ids = set()
+    intervals: dict[str, list[tuple[int, int]]] = {}
     image_roles = ["front", "wrist"]
     if "observation.images.front_depth" in info["features"]:
         image_roles.append("depth")
@@ -76,9 +99,13 @@ def validate_timing(root: Path, *, info, provenance):
         if not rows or len(rows) != counts.get(episode):
             raise ValueError("timing rows do not match LeRobot episode frames")
         bag_id = source.get("bag_id")
-        if not isinstance(bag_id, str) or not bag_id or bag_id in ids:
-            raise ValueError("invalid or duplicate source bag identity")
-        ids.add(bag_id)
+        if not isinstance(bag_id, str) or not bag_id:
+            raise ValueError("invalid source bag identity")
+        interval = source_interval(source)
+        previous = intervals.setdefault(bag_id, [])
+        if any(_overlaps(interval, other) for other in previous):
+            raise ValueError("overlapping episodes from the same source bag")
+        previous.append(interval)
         if not source.get("files_sha256"):
             raise ValueError("episode lacks raw bag content hashes")
         if (
@@ -95,7 +122,7 @@ def validate_timing(root: Path, *, info, provenance):
         first_grid = rows[0]["grid_index"]
         if first_grid < 0:
             raise ValueError("negative sample grid index")
-        origin = source["start_ns"]
+        origin, end = interval
         for i, row in enumerate(rows):
             if (
                 row["episode_index"] != episode
@@ -104,10 +131,7 @@ def validate_timing(root: Path, *, info, provenance):
             ):
                 raise ValueError("non-contiguous episode timing indices")
             expected = origin + row["grid_index"] * 1_000_000_000 // info["fps"]
-            if (
-                row["sample_time_ns"] != expected
-                or not origin <= expected < source["end_ns"]
-            ):
+            if row["sample_time_ns"] != expected or not origin <= expected < end:
                 raise ValueError("training clock differs from physical-time grid")
             for key, value in row.items():
                 if key.endswith("_source_ns"):
@@ -125,6 +149,8 @@ def validate_timing(root: Path, *, info, provenance):
                     or row[f"{role}_offset_ns"] != row[f"{role}_source_ns"] - expected
                 ):
                     raise ValueError("invalid camera source timing")
+                if "slice" in source and not origin <= row[f"{role}_source_ns"] < end:
+                    raise ValueError("image timestamp is outside the selected slice")
                 if abs(row[f"{role}_offset_ns"]) > round(
                     limits["max_camera_age_s"] * 1e9
                 ):
@@ -181,7 +207,13 @@ def validate_timing(root: Path, *, info, provenance):
         raise ValueError("unexpected episode timing files")
 
 
-def reject_duplicate_bag(root: Path, bag_id: str):
+def reject_duplicate_bag(root: Path, source: dict) -> None:
+    interval = source_interval(source)
     for file in (root / "meta/timing").glob("*.json"):
-        if json.loads(file.read_text()).get("bag_id") == bag_id:
-            raise ValueError(f"bag {bag_id} was already exported into this dataset")
+        prior = json.loads(file.read_text())
+        if prior.get("bag_id") == source["bag_id"] and _overlaps(
+            interval, source_interval(prior)
+        ):
+            raise ValueError(
+                f"overlapping interval already exported from bag {source['bag_id']}"
+            )

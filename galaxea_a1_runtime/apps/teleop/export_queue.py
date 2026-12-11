@@ -1,138 +1,236 @@
-"""Background dataset export queue for finalized collection bags."""
+"""Durable automatic export jobs derived from finalized recording manifests."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import argparse
+import json
 import os
 from pathlib import Path
-import threading
+import signal
+import subprocess
+import sys
+from time import monotonic
 
-from galaxea_a1_runtime.apps.teleop.bag_export import ExportResult, export_bag
+from embodied_ops.artifacts import atomic_write_json
 
+from galaxea_a1_runtime.apps.teleop.bag_contract import (
+    MANIFEST_NAME,
+    CollectionExportBusy,
+    sync_path,
+)
+from galaxea_a1_runtime.apps.teleop.bag_retention import raw_recordings, recordings_root
+from galaxea_a1_runtime.console import info, warning
+from galaxea_a1_runtime.teleop.config import default_config_path, load_teleop_config
+
+_POLL_S = 3.0
 _EXPORT_NICE = 5
 
 
-@dataclass(frozen=True)
-class QueuedExport:
-    episode_index: int
-    bag_root: Path
-    elapsed_s: float
+def _result_path(config, bag: Path) -> Path:
+    return (
+        config.collection.dataset_root.parent
+        / ".bag-export-results"
+        / bag.name
+        / "result.json"
+    )
 
 
-@dataclass(frozen=True)
-class ExportOutcome:
-    episode_index: int
-    sampled_frames: int
-    stored_frames: int
-    trimmed_frames: int
-    elapsed_s: float
-    dataset_root: str | None
+def _request_path(config, bag: Path) -> Path:
+    return _result_path(config, bag).with_name("requested.json")
 
 
-@dataclass(frozen=True)
-class ExportStats:
-    exported: int
-    rejected: int
-    stored_frames: int
-    pending: int
+def _write_job_file(path: Path, record: dict) -> None:
+    atomic_write_json(path, record)
+    for entry in (path, path.parent, path.parent.parent, path.parent.parent.parent):
+        sync_path(entry)
 
 
-class ExportQueue:
-    """Serialize exports in recording order; never write to stdout here."""
+def enqueue_saved_recording(config, bag: Path) -> None:
+    root = recordings_root(config).resolve()
+    bag = bag.resolve(strict=True)
+    if bag.parent.parent != root:
+        raise ValueError(
+            "queued recording must be inside the configured raw recordings directory"
+        )
+    manifest = json.loads((bag / MANIFEST_NAME).read_text())
+    if (
+        manifest.get("bag_id") != bag.name
+        or manifest.get("experiment") != bag.parent.name
+        or manifest.get("status") != "finalized"
+        or manifest.get("disposition") != "save"
+    ):
+        raise ValueError("only finalized, operator-saved recordings can be queued")
+    if _result_path(config, bag).is_file():
+        raise ValueError("this recording already has an export result")
+    _write_job_file(_request_path(config, bag), {"bag_id": bag.name})
 
-    def __init__(self, config) -> None:
-        self._config = config
-        self._condition = threading.Condition()
-        self._pending: list[QueuedExport] = []
-        self._active: QueuedExport | None = None
-        self._outcomes: list[ExportOutcome] = []
-        self._failure: BaseException | None = None
-        self._stopping = False
-        self._exported = 0
-        self._rejected = 0
-        self._stored_frames = 0
-        thread = threading.Thread(target=self._run, name="a1-bag-export", daemon=True)
-        thread.start()
 
-    def submit(self, item: QueuedExport) -> None:
-        with self._condition:
-            if self._failure is not None:
-                raise RuntimeError("dataset export already failed for this session")
-            self._pending.append(item)
-            self._condition.notify_all()
+def _automatic_bags(config) -> list[tuple[Path, dict]]:
+    root = recordings_root(config)
+    if not root.is_dir():
+        return []
+    return [
+        (bag, manifest)
+        for bag, manifest in raw_recordings(root)
+        if (
+            manifest.get("automatic_export") is True
+            or _request_path(config, bag).is_file()
+        )
+        and manifest.get("bag_id") == bag.name
+        and manifest.get("status") == "finalized"
+        and manifest.get("disposition") == "save"
+        and type(manifest.get("end_ns")) is int
+    ]
 
-    def failure(self) -> BaseException | None:
-        with self._condition:
-            return self._failure
 
-    def stats(self) -> ExportStats:
-        with self._condition:
-            return ExportStats(
-                exported=self._exported,
-                rejected=self._rejected,
-                stored_frames=self._stored_frames,
-                pending=len(self._pending) + (1 if self._active is not None else 0),
+def pending_exports(config) -> list[Path]:
+    pending = [
+        (manifest["end_ns"], bag)
+        for bag, manifest in _automatic_bags(config)
+        if not _result_path(config, bag).is_file()
+    ]
+    return [bag for _, bag in sorted(pending)]
+
+
+def export_overview(config) -> dict:
+    bags = _automatic_bags(config)
+    if not bags:
+        return {"pending": 0, "latest": None}
+    bag, manifest = max(bags, key=lambda item: item[1]["end_ns"])
+    result = _result_path(config, bag)
+    latest = {"task": manifest.get("task"), "state": "queued"}
+    if result.is_file():
+        saved = json.loads(result.read_text())
+        latest.update(
+            state=saved["state"],
+            detail=saved.get("detail"),
+            stored_frames=saved.get("stored_frames"),
+        )
+    return {
+        "pending": sum(not _result_path(config, path).is_file() for path, _ in bags),
+        "latest": latest,
+    }
+
+
+class IdleExportWorker:
+    """Allow the workspace to run one independent export while idle."""
+
+    def __init__(self, repo_root: Path) -> None:
+        self._repo = repo_root
+        self._process: subprocess.Popen | None = None
+        self._interrupt_sent = False
+        self._next_scan = 0.0
+
+    def tick(self, *, idle: bool) -> None:
+        if self._process is not None:
+            if self._process.poll() is None:
+                if not idle and not self._interrupt_sent:
+                    self._interrupt_sent = True
+                    self._process.send_signal(signal.SIGINT)
+                return
+            self._process = None
+        if not idle or monotonic() < self._next_scan:
+            return
+        self._next_scan = monotonic() + _POLL_S
+        try:
+            config = load_teleop_config(
+                default_config_path(self._repo), repo_root=self._repo
             )
-
-    def protected_paths(self) -> tuple[Path, ...]:
-        with self._condition:
-            paths = [item.bag_root for item in self._pending]
-            if self._active is not None:
-                paths.append(self._active.bag_root)
-            return tuple(paths)
-
-    def take_outcomes(self) -> tuple[ExportOutcome, ...]:
-        with self._condition:
-            outcomes = tuple(self._outcomes)
-            self._outcomes.clear()
-            return outcomes
-
-    def drain(self) -> int:
-        with self._condition:
-            while (self._pending or self._active is not None) and self._failure is None:
-                self._condition.wait(0.5)
-            return len(self._pending) + (1 if self._active is not None else 0)
+            pending = pending_exports(config)
+            if pending:
+                self._process = subprocess.Popen(
+                    [
+                        sys.executable,
+                        "-m",
+                        __name__,
+                        "--config",
+                        str(config.path),
+                        "--job",
+                        str(pending[0]),
+                    ],
+                    cwd=self._repo,
+                    start_new_session=True,
+                )
+                self._interrupt_sent = False
+        except (OSError, ValueError) as exc:
+            warning(f"Could not start a pending export: {exc}")
 
     def close(self) -> None:
-        with self._condition:
-            self._stopping = True
-            self._condition.notify_all()
-
-    def _run(self) -> None:
-        # Linux nice is per-thread; encoder workers inherit the lower priority.
-        os.nice(_EXPORT_NICE)
-        while True:
-            with self._condition:
-                while not self._pending and not self._stopping:
-                    self._condition.wait()
-                if not self._pending and self._stopping:
-                    return
-                item = self._pending.pop(0)
-                self._active = item
-                self._condition.notify_all()
+        if self._process is None or self._process.poll() is not None:
+            return
+        if not self._interrupt_sent:
+            self._process.send_signal(signal.SIGINT)
+        try:
+            self._process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            self._process.terminate()
             try:
-                result: ExportResult = export_bag(item.bag_root, config=self._config)
-            except BaseException as exc:
-                with self._condition:
-                    self._failure = exc
-                    self._active = None
-                    self._condition.notify_all()
-                return
-            with self._condition:
-                self._active = None
-                if result.stored_frames:
-                    self._exported += 1
-                    self._stored_frames += result.stored_frames
-                else:
-                    self._rejected += 1
-                self._outcomes.append(
-                    ExportOutcome(
-                        episode_index=item.episode_index,
-                        sampled_frames=result.sampled_frames,
-                        stored_frames=result.stored_frames,
-                        trimmed_frames=result.trimmed_frames,
-                        elapsed_s=item.elapsed_s,
-                        dataset_root=str(result.root) if result.stored_frames else None,
-                    )
-                )
-                self._condition.notify_all()
+                self._process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                self._process.kill()
+                self._process.wait()
+
+
+def run_job(config, bag: Path) -> None:
+    from galaxea_a1_runtime.apps.teleop.bag_export import (
+        DatasetExportBusy,
+        RequiresCameraReview,
+        export_bag,
+    )
+
+    root = recordings_root(config).resolve()
+    bag = bag.resolve(strict=True)
+    if bag.parent.parent != root or bag not in pending_exports(config):
+        return
+    target = _result_path(config, bag)
+    manifest = json.loads((bag / MANIFEST_NAME).read_text())
+    try:
+        result = export_bag(bag, config=config, automatic=True)
+    except (CollectionExportBusy, DatasetExportBusy):
+        return
+    except RequiresCameraReview as exc:
+        report = {
+            "state": "needs_review",
+            "camera_timing": exc.camera_timing,
+            "detail": str(exc),
+        }
+    except Exception as exc:
+        report = {"state": "failed", "detail": str(exc)}
+    else:
+        report = {
+            "state": "exported" if result.stored_frames else "stationary",
+            "stored_frames": result.stored_frames,
+            "camera_timing": result.camera_timing,
+            "dataset": str(result.root) if result.stored_frames else None,
+        }
+    _write_job_file(
+        target,
+        {"bag_id": manifest["bag_id"], "experiment": manifest["experiment"], **report},
+    )
+    info(f"Dataset export {bag.name}: {report['state']}")
+
+
+def main() -> int:
+    repo = Path(__file__).resolve().parents[3]
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", type=Path, default=default_config_path(repo))
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--job", type=Path, help=argparse.SUPPRESS)
+    mode.add_argument("--enqueue", type=Path, help="queue a previously saved recording")
+    args = parser.parse_args()
+    config = load_teleop_config(args.config, repo_root=repo)
+    if args.enqueue:
+        enqueue_saved_recording(config, args.enqueue)
+        return 0
+    os.nice(_EXPORT_NICE)
+    try:
+        jobs = [args.job] if args.job else pending_exports(config)
+        for bag in jobs:
+            run_job(config, bag)
+    except KeyboardInterrupt:
+        return 130
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

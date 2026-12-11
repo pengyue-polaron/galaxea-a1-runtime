@@ -17,7 +17,12 @@ from galaxea_a1_runtime.apps.teleop.bag_contract import source_message_type
 from galaxea_a1_runtime.runtime.ros2 import ROS2_IMAGE
 
 
-def read_bag(episode: Path, *, images: bool = False):
+def read_bag(
+    episode: Path,
+    *,
+    image_end_indices: dict[str, int] | None = None,
+    receive_window: tuple[int, int] | None = None,
+):
     """Decode with official ROS types in an offline container, never ROS discovery."""
     repo = Path(__file__).resolve().parents[3]
     name = f"a1-bag-reader-{uuid.uuid4().hex}"
@@ -43,8 +48,10 @@ def read_bag(episode: Path, *, images: bool = False):
         "galaxea_a1_runtime.apps.teleop.bag_reader",
         "/episode",
     ]
-    if images:
-        command.append("--images")
+    if image_end_indices is not None:
+        command.extend(("--image-end-indices", json.dumps(image_end_indices)))
+    if receive_window is not None:
+        command.extend(("--receive-window", *map(str, receive_window)))
     process = subprocess.Popen(command, stdout=subprocess.PIPE)
     try:
         assert process.stdout is not None
@@ -71,8 +78,11 @@ def main():
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("episode", type=Path)
-    parser.add_argument("--images", action="store_true")
+    parser.add_argument("--image-end-indices", type=json.loads)
+    parser.add_argument("--receive-window", type=int, nargs=2)
     args = parser.parse_args()
+    image_end_indices = args.image_end_indices
+    include_images = image_end_indices is not None
     manifest = json.loads((args.episode / "episode.json").read_text())
     roles = {topic: role for role, topic in manifest["topics"].items()}
     reader = rosbag2_py.SequentialReader()
@@ -80,6 +90,8 @@ def main():
         rosbag2_py.StorageOptions(uri=str(args.episode / "bag"), storage_id="mcap"),
         rosbag2_py.ConverterOptions("cdr", "cdr"),
     )
+    if args.receive_window and not reader.set_read_order(rosbag2_py.ReadOrder()):
+        raise ValueError("bag requires receive timestamp ordering for slicing")
     types = {t.name: t.type for t in reader.get_all_topics_and_types()}
     for topic, role in roles.items():
         expected = source_message_type(role, topic)
@@ -87,6 +99,12 @@ def main():
             raise ValueError(
                 f"missing/wrong bag topic type: {topic}: {types.get(topic)}, expected {expected}"
             )
+    if include_images:
+        roles = {
+            topic: role for topic, role in roles.items() if role in image_end_indices
+        }
+    reader.set_filter(rosbag2_py.StorageFilter(topics=list(roles)))
+    decoders = {topic: get_message(types[topic]) for topic in roles}
     seq = defaultdict(int)
     while reader.has_next():
         topic, raw, received = reader.read_next()
@@ -95,10 +113,16 @@ def main():
         role = roles[topic]
         index = seq[role]
         seq[role] += 1
-        is_image = role in ("front", "wrist", "depth")
-        if args.images and not is_image:
+        if args.receive_window:
+            before, after = args.receive_window
+            if received >= after:
+                break
+            if received < before:
+                continue
+        if include_images and role not in image_end_indices:
             continue
-        message = deserialize_message(raw, get_message(types[topic]))
+        is_image = role in ("front", "wrist", "depth")
+        message = deserialize_message(raw, decoders[topic])
         stamp = int(message.header.stamp.sec) * 1_000_000_000 + int(
             message.header.stamp.nanosec
         )
@@ -115,7 +139,7 @@ def main():
             ):
                 raise ValueError(f"unsupported recording encoding: {message.format}")
             item["encoding"] = "jpeg"
-            if args.images:
+            if include_images:
                 item["data"] = bytes(message.data)
         elif is_image:
             item.update(
@@ -125,7 +149,7 @@ def main():
                 encoding=message.encoding,
                 bigendian=message.is_bigendian,
             )
-            if args.images:
+            if include_images:
                 item["data"] = bytes(message.data)
         elif role == "eef":
             p, q = message.pose.position, message.pose.orientation
@@ -133,6 +157,10 @@ def main():
         else:
             item.update(names=list(message.name), values=list(message.position))
         output.write(msgpack.packb(item, use_bin_type=True))
+        if include_images and index == image_end_indices[role]:
+            del image_end_indices[role]
+            if not image_end_indices:
+                break
     output.flush()
 
 

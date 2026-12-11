@@ -92,9 +92,51 @@ class SmoothControllerNode {
     initialized_ = true;
   }
 
+ public:
+  static void stepStreamBraking(const Vec6& target, Vec6& p, Vec6& v, Vec6& a,
+                                const MotionLimits& lim, const Vec6& lower, const Vec6& upper,
+                                double dt, bool is_teleop) {
+    const double kp_s = is_teleop ? 22.0 : 14.0;
+    const double kv_s = is_teleop ? 40.0 : 24.0;
+    const double tau_a = is_teleop ? 0.008 : 0.016;
+    const double brake_frac = is_teleop ? 0.65 : 0.55;
+    const double alpha_a = dt / (dt + tau_a);
+    Vec6 a_next;
+    for (int i = 0; i < DOF; ++i) {
+      double e = target[i] - p[i];
+      double a_brake = brake_frac * lim.max_acc[i];
+      double e_lin = a_brake / (kp_s * kp_s);
+      double ae = std::abs(e);
+      double v_des = (ae <= e_lin)
+                         ? (kp_s * e)
+                         : std::copysign(std::sqrt(2.0 * a_brake * (ae - 0.5 * e_lin)), e);
+      v_des = std::clamp(v_des, -lim.max_vel[i], lim.max_vel[i]);
+      double a_des = std::clamp(kv_s * (v_des - v[i]), -lim.max_acc[i], lim.max_acc[i]);
+      a_next[i] = std::clamp(a[i] + alpha_a * (a_des - a[i]), -lim.max_acc[i], lim.max_acc[i]);
+    }
+    Vec6 v_next = (v + 0.5 * (a + a_next) * dt).cwiseMax(-lim.max_vel).cwiseMin(lim.max_vel);
+    Vec6 p_next = p + 0.5 * (v + v_next) * dt;
+    for (int i = 0; i < DOF; ++i) {
+      if (p_next[i] < lower[i]) {
+        p_next[i] = lower[i];
+        if (v_next[i] < 0.0) v_next[i] = 0.0;
+        a_next[i] = 0.0;
+      } else if (p_next[i] > upper[i]) {
+        p_next[i] = upper[i];
+        if (v_next[i] > 0.0) v_next[i] = 0.0;
+        a_next[i] = 0.0;
+      }
+    }
+    p = p_next;
+    v = v_next;
+    a = a_next;
+  }
+
+ private:
   void profileCb(const std_msgs::String::ConstPtr& msg) {
     std::lock_guard<std::mutex> lk(mtx_);
-    if (msg->data == "gentle" || msg->data == "normal" || msg->data == "fast" || msg->data == "turbo") {
+    if (msg->data == "gentle" || msg->data == "normal" || msg->data == "fast" ||
+        msg->data == "turbo" || msg->data == "teleop") {
       profile_name_ = msg->data;
       lim_ = model_.profile(profile_name_);
       ROS_INFO("Switched smooth speed profile to: %s", profile_name_.c_str());
@@ -162,15 +204,19 @@ class SmoothControllerNode {
     double step_cur = (q_goal - p_).cwiseAbs().maxCoeff();
 
     if (has_last_raw_ && step_prev < 1e-4) {
-      last_target_t_ = now;
-      has_last_target_t_ = true;
       if (traj_) {
+        last_target_t_ = now;
+        has_last_target_t_ = true;
         last_mode_ = "hold_traj";
         return;
       }
-      stream_target_ = q_goal;
-      stream_vel_ *= 0.5;
-      last_mode_ = "hold_stream";
+      // Pull stream_target_ cleanly to q_goal once truly stationary (>25 ms) so
+      // 20 Hz duplicate keepalives never freeze stream_target_ behind q_goal.
+      if (!has_last_target_t_ || (now - last_target_t_) > 0.025) {
+        stream_target_ = q_goal;
+        stream_vel_.setZero();
+        last_mode_ = "hold_stream";
+      }
       return;
     }
 
@@ -180,7 +226,7 @@ class SmoothControllerNode {
     has_last_target_t_ = true;
 
     if (dt > 0.004 && dt < 0.15) dt_stream_ema_ = 0.8 * dt_stream_ema_ + 0.2 * dt;
-    if (step_prev > 0.22 || (dt > 0.35 && step_cur > 0.12)) {
+    if (profile_name_ != "teleop" && (step_prev > 0.22 || (dt > 0.35 && step_cur > 0.12))) {
       if (v_.cwiseAbs().maxCoeff() < 0.03 && a_.cwiseAbs().maxCoeff() < 0.15) {
         traj_ = std::make_unique<SCurveJointTraj>(p_, q_goal, lim_, 0.16);
         last_mode_ = "scurve_step";
@@ -196,15 +242,15 @@ class SmoothControllerNode {
     }
 
     traj_.reset();
-    // Low-pass filter raw stream targets gently to reject high-frequency VLA/IK micro-jitter
+    double tau_pre = (profile_name_ == "teleop") ? 0.006 : 0.025;
     if (dt > 0.001 && dt < 0.2) {
-      double beta = std::clamp(dt / (dt + 0.025), 0.25, 0.85);
+      double beta = std::clamp(dt / (dt + tau_pre), 0.25, 0.92);
       stream_target_ = (1.0 - beta) * stream_target_ + beta * q_goal;
     } else {
       stream_target_ = q_goal;
     }
     stream_vel_.setZero();
-    last_mode_ = "stream";
+    last_mode_ = (profile_name_ == "teleop") ? "teleop_stream" : "stream";
   }
 
   void planAndActivateCartesian(const std::vector<std::pair<Vec3, Eigen::Quaterniond>>& targets,
@@ -447,28 +493,8 @@ class SmoothControllerNode {
           p_ = p_.cwiseMax(model_.lower).cwiseMin(model_.upper);
           if (traj_t_ >= traj_->duration()) traj_.reset();
         } else {
-          // Provably-passive critically-damped 3rd-order (s+w)^3 tracker:
-          // zero velocity-derivative noise amplification, zero overshoot, smooth across 10-50 Hz VLA steps
-          double w = std::clamp(0.75 / std::max(dt_stream_ema_, 0.02), 11.0, std::min(20.0, lim_.stream_omega));
-          Vec6 j_cmd = (w * w * w) * (stream_target_ - p_) - (3.0 * w * w) * v_ - (3.0 * w) * a_;
-          j_cmd = j_cmd.cwiseMax(-lim_.max_jerk).cwiseMin(lim_.max_jerk);
-          Vec6 a_next = (a_ + j_cmd * dt).cwiseMax(-lim_.max_acc).cwiseMin(lim_.max_acc);
-          Vec6 v_next = (v_ + 0.5 * (a_ + a_next) * dt).cwiseMax(-lim_.max_vel).cwiseMin(lim_.max_vel);
-          Vec6 p_next = p_ + 0.5 * (v_ + v_next) * dt;
-          for (int i = 0; i < DOF; ++i) {
-            if (p_next[i] < model_.lower[i]) {
-              p_next[i] = model_.lower[i];
-              if (v_next[i] < 0.0) v_next[i] = 0.0;
-              a_next[i] = 0.0;
-            } else if (p_next[i] > model_.upper[i]) {
-              p_next[i] = model_.upper[i];
-              if (v_next[i] > 0.0) v_next[i] = 0.0;
-              a_next[i] = 0.0;
-            }
-          }
-          p_ = p_next;
-          v_ = v_next;
-          a_ = a_next;
+          stepStreamBraking(stream_target_, p_, v_, a_, lim_, model_.lower, model_.upper, dt,
+                            profile_name_ == "teleop");
         }
         p_cmd = p_;
         v_cmd = v_;

@@ -48,6 +48,38 @@ def pose_msg_to_xyz_quat(
     return xyz, quat / norm
 
 
+def check_ik_feedback(
+    solver: TracIkSolver,
+    solution: IkSolution,
+    latest: Sequence[float] | None,
+    *,
+    max_joint_delta_rad: float | None = None,
+) -> IkSolution:
+    """Check an IK solution against the latest measured joints before execution."""
+    if latest is None:
+        raise RuntimeError("Joint feedback became stale during EEF IK")
+    latest = np.asarray(latest, dtype=np.float64)
+    if (
+        latest.shape != (len(solver.joints),)
+        or not np.isfinite(latest).all()
+        or np.any(latest < solver.lower_limits)
+        or np.any(latest > solver.upper_limits)
+    ):
+        raise RuntimeError("Invalid joint feedback after EEF IK")
+    bound = solver.max_solution_delta_rad
+    if max_joint_delta_rad is not None:
+        bound = min(bound, max_joint_delta_rad)
+    measured_delta = float(np.max(abs(np.asarray(solution.joint_positions) - latest)))
+    # Match the solver's interval check without subtractive roundoff at
+    # an exactly representable endpoint; still use the latest feedback.
+    solved = np.asarray(solution.joint_positions)
+    if np.any(solved < latest - bound) or np.any(solved > latest + bound):
+        raise A1EefIkTargetRejected(
+            "IK solution exceeds displacement from updated feedback"
+        )
+    return replace(solution, max_joint_delta_rad=measured_delta)
+
+
 @dataclass
 class EefIkCommandPublisher:
     """Solve absolute EEF targets and publish named joint targets."""
@@ -119,30 +151,10 @@ class EefIkCommandPublisher:
             # Optimization may take longer than a feedback period. Recheck the
             # displacement against fresh measured joints before staging output.
             latest = self.current_joint_positions()
-            if latest is None:
-                raise RuntimeError("Joint feedback became stale during EEF IK")
-            latest = np.asarray(latest, dtype=np.float64)
-            if (
-                latest.shape != (len(self.joint_names),)
-                or not np.isfinite(latest).all()
-                or np.any(latest < self.solver.lower_limits)
-                or np.any(latest > self.solver.upper_limits)
-            ):
-                raise RuntimeError("Invalid joint feedback after EEF IK")
-            bound = self.solver.max_solution_delta_rad
-            if max_joint_delta_rad is not None:
-                bound = min(bound, max_joint_delta_rad)
-            measured_delta = float(
-                np.max(abs(np.asarray(solution.joint_positions) - latest))
+            solution = check_ik_feedback(
+                self.solver, solution, latest, max_joint_delta_rad=max_joint_delta_rad
             )
-            # Match the solver's interval check without subtractive roundoff at
-            # an exactly representable endpoint; still use the latest feedback.
-            solved = np.asarray(solution.joint_positions)
-            if np.any(solved < latest - bound) or np.any(solved > latest + bound):
-                raise A1EefIkTargetRejected(
-                    "IK solution exceeds displacement from updated feedback"
-                )
-            solution = replace(solution, max_joint_delta_rad=measured_delta)
+            latest = np.asarray(latest, dtype=np.float64)
             request["checked_joint_positions"] = latest.tolist()
             if validate_solution is not None:
                 validate_solution(solution)

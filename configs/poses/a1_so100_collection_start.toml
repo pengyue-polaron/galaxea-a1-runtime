@@ -3,6 +3,8 @@ config = "configs/poses/a1_collection_start.toml"
 
 [leader]
 enabled = true
+# The mechanical rest supports this axis during reset.
+passive_joint_keys = ["joint1.pos"]
 action_keys = [
   "joint0.pos",
   "joint1.pos",
@@ -16,9 +18,9 @@ action_values = [
   10.68131868131868,
   -2.1538461538461537,
   0.04395604395604396,
-  177.3186813186813,
+  90.72527472527473,
   5.626373626373627,
-  90.0, # joint5.pos: rounded wrist reset after mechanical reassembly.
+  94.54945054945055, # joint5.pos: wrist reset after mechanical reassembly.
   0.0,
 ]
 
@@ -28,5 +30,8 @@ min_duration_s = 2.0
 max_velocity_units_s = 60.0
 hold_s = 1.0
 max_goal_attempts = 3
-goal_tolerance_units = 2.5
+# Feetech volatile torque limit, 0.1% per count.
+torque_limit_raw = 600
+goal_tolerance_units = 3.0
+path_tolerance_units = 5.0
 gripper_goal_tolerance_units = 5.0
