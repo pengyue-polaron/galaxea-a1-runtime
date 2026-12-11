@@ -65,6 +65,13 @@ done
 set -- "${runtime_args[@]}"
 
 case "${1:-}" in
+  run|batch|__run|services)
+    a1_fail "Live LingBot requires the Wave 2 control bridge migration."
+    exit 2
+    ;;
+esac
+
+case "${1:-}" in
   run)
     ;;
   batch)
@@ -414,9 +421,7 @@ run_pipeline_foreground() {
   start_services
   if [[ -n "${reset_pose}" ]]; then
     a1_step "Resetting A1 to the tracked batch start pose before inference."
-    A1_DRIVER_BACKEND=ros1 \
-      PYTHONPATH="${ROOT}/third_party/A1_SDK/install/lib/python3/dist-packages:${ROOT}/.cache/ros1_python_overlay:${PYTHONPATH:-}" \
-      "${PYTHON_BIN}" "${ROOT}/scripts/apps/reset/a1_reset.py" \
+    "${PYTHON_BIN}" "${ROOT}/scripts/apps/reset/a1_reset.py" \
       --system-config "${SYSTEM_CONFIG_PATH}" \
       --pose "${reset_pose}"
   fi
@@ -714,10 +719,9 @@ run_batch() {
 
 stop_runtime() {
   local rc=0
-  "${BASE_RUNTIME}" stop || rc=$?
   a1_process_stop "${MODEL_PROCESS_NAME}" "${MODEL_SHUTDOWN_TIMEOUT}" || rc=$?
   if (( rc == 0 )); then
-    a1_success "LingBot A1 runtime and marked policy server stopped."
+    a1_success "LingBot policy server stopped."
   fi
   ensure_camera_monitor || rc=$?
   return "${rc}"

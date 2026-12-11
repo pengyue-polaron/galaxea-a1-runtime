@@ -55,25 +55,9 @@ prompt-catalog-create catalog catalog_id task_id prompt distribution:
 web-setup:
     scripts/runtime/install_a1_web_service.sh
 
-ros-python-check:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    source {{repo}}/scripts/runtime/a1_config.sh
-    source {{repo}}/scripts/runtime/a1_services.sh
-    a1_load_shell_config env \
-      PYTHONPATH="{{repo}}:${PYTHONPATH:-}" \
-      {{vpy}} -m galaxea_a1_runtime.configuration.system \
-      --repo-root "{{repo}}" --shell
-    emb_dir=$({{vpy}} -c 'import embodied_ops, pathlib; print(pathlib.Path(embodied_ops.__file__).resolve().parent)')
-    docker image inspect "${IMAGE}" >/dev/null
-    docker run --rm --network none \
-      -e A1_SDK_ROOT=/workspace/third_party/A1_SDK \
-      -e "PYTHONPATH=${A1_CONTAINER_PYTHONPATH}" \
-      -v "{{repo}}:/workspace:ro" \
-      -v "${emb_dir}:/opt/embodied_ops/embodied_ops:ro" \
-      "${IMAGE}" \
-      /workspace/scripts/runtime/a1_ros_python_check.py \
-      --config /workspace/configs/system/a1.toml
+# Build and self-test the host A1 runtime.
+build-runtime *args:
+    scripts/runtime/build_a1_runtime.sh {{args}}
 
 models:
     {{vpy}} {{repo}}/scripts/models/model_store.py doctor --repo-root "{{repo}}"
@@ -105,9 +89,6 @@ model-register-release plan *args:
 hardware *args:
     {{vpy}} -m galaxea_a1_runtime.cli hardware --repo-root "{{repo}}" {{args}}
 
-rosbag *args:
-    {{repo}}/scripts/apps/recording/a1_rosbag.sh {{args}}
-
 # Inspect the host Camera Bridge. Pass --exclusive for a direct SDK check.
 [positional-arguments]
 camera-check *args:
@@ -117,12 +98,11 @@ camera-check *args:
 cameras action="start":
     scripts/apps/cameras/a1_camera_observability_runtime.sh "{{action}}"
 
-# Manage the Teleop Viser view without starting the A1 driver or relay.
+# Manage the Workspace and start read-only A1 telemetry when available.
 viser action="start":
     scripts/runtime/a1_observability_runtime.sh viser "{{action}}"
 
-eef-test: trac-ik-check
-    scripts/runtime/a1_joint_runtime.sh services
+eef-test:
     scripts/runtime/a1_joint_runtime.sh eef-nudge --execute
 
 # Reset and collect episodes into one experiment. Viser controls the gates.
@@ -135,10 +115,10 @@ collect-cli experiment task:
     {{vpy}} -m galaxea_a1_runtime.cli collect --cli \
         --repo-root "{{repo}}" --task "{{task}}" "{{experiment}}"
 
-teleop-test mode="":
+teleop-test:
     #!/usr/bin/env bash
     set -euo pipefail
-    scripts/apps/teleop/a1_teleop_runtime.sh start {{quote(mode)}}
+    scripts/apps/teleop/a1_teleop_runtime.sh start
     source {{repo}}/scripts/runtime/a1_console.sh
     a1_info "Teleop is live. Check leader keys with: just logs"
 
@@ -244,7 +224,6 @@ stop:
     scripts/apps/lingbot/a1_lingbot_runtime.sh stop >/dev/null 2>&1 || true
     scripts/apps/pi05/a1_pi05_runtime.sh stop >/dev/null 2>&1 || true
     scripts/apps/tfp/a1_tfp_runtime.sh stop >/dev/null 2>&1 || true
-    scripts/runtime/a1_joint_runtime.sh stop >/dev/null 2>&1 || true
     scripts/runtime/a1_runtime.sh stop >/dev/null 2>&1 || true
     scripts/runtime/a1_stop_managed.sh --keep-camera-monitor
 
@@ -255,7 +234,7 @@ logs:
 
 # ── Dataset ─────────────────────────────────────────────────────────────────
 
-# Export a finalized native raw episode without opening hardware.
+# Export a finalized raw episode without opening hardware.
 bag-export episode *args:
     {{vpy}} -m galaxea_a1_runtime.apps.teleop.bag_export "{{episode}}" {{args}}
 
@@ -263,7 +242,7 @@ bag-export episode *args:
 bag-export-pending *args:
     {{vpy}} -m galaxea_a1_runtime.apps.teleop.export_queue {{args}}
 
-# Recover closed parts of an interrupted native recording.
+# Recover closed parts of an interrupted raw recording.
 bag-recover episode *args:
     {{vpy}} -m galaxea_a1_runtime.apps.teleop.bag_recover "{{episode}}" {{args}}
 

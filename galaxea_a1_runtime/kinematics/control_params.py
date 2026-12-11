@@ -1,6 +1,6 @@
 """Single source of truth for Galaxea A1 kinematic limits and System-ID control gains.
 
-Shared by the Python planner/fallback controller and exported into the native
+Shared by the Python planner/fallback controller and exported into the C++
 500 Hz C++ controller model bundle so Python and C++ never drift.
 """
 
@@ -126,7 +126,7 @@ class A1ControlParams:
 DEFAULT_A1_CONTROL_PARAMS = A1ControlParams()
 
 
-def export_native_model_text(
+def export_model_text(
     model: A1DynamicsModel,
     params: A1ControlParams = DEFAULT_A1_CONTROL_PARAMS,
 ) -> str:

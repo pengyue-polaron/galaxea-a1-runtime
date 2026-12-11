@@ -1,1 +1,1 @@
-"""Noetic telemetry adapter and its ROS-independent snapshot protocol."""
+"""Read-only A1 runtime telemetry snapshots."""

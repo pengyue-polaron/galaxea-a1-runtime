@@ -1,7 +1,7 @@
 """Read-only, same-host telemetry snapshots over length-prefixed MessagePack.
 
 Timestamps named received_at_s or captured_at_s use the host monotonic clock.
-Source stamps are ROS header nanoseconds (zero when absent). Joint vectors are
+Source stamps are source-clock nanoseconds (zero when absent). Joint vectors are
 in joint_names order and radians. Gripper vectors contain one stroke in mm.
 Poses and transforms use metres and XYZW quaternions.
 """
@@ -71,7 +71,7 @@ class TelemetrySnapshot(TypedDict):
 
 
 class TelemetryIpcClient:
-    """Poll independently of ROS. Unavailable, stale or incompatible replies yield None."""
+    """Poll for a snapshot. Unavailable, stale or incompatible replies yield None."""
 
     def __init__(
         self,

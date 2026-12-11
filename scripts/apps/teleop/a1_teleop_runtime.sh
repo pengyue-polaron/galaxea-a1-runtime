@@ -3,7 +3,6 @@ set -eo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 source "${ROOT}/scripts/runtime/a1_config.sh"
-BASE_RUNTIME="${ROOT}/scripts/runtime/a1_runtime.sh"
 ROBOT_SERVICE="${ROOT}/scripts/runtime/a1_robot_service.sh"
 CAMERA_RUNTIME="${ROOT}/scripts/apps/cameras/a1_camera_web_runtime.sh"
 CONFIG_PATH=""
@@ -60,19 +59,9 @@ a1_load_shell_config env \
     "${config_args[@]}"
 export A1_SYSTEM_CONFIG_PATH="${SYSTEM_CONFIG_PATH}"
 
-DRIVER_CONTAINER="${PREFIX}-driver"
-TRACKER_CONTAINER="${PREFIX}-joint-tracker-staged"
-RELAY_CONTAINER="${PREFIX}-command-relay"
 LOG_DIR="${RUN_DIR}/logs"
 BRIDGE_PID_FILE="${RUN_DIR}/bridge.pid"
-ROBOT_SERVICE_PID_FILE="${RUN_DIR}/robot_service.pid"
-# One-release migration guard: an older checkout may still own ROS resources
-# under the former service module and PID filename.
-LEGACY_ROBOT_SERVICE_PID_FILE="${RUN_DIR}/embodied_ops_server.pid"
 source "${ROOT}/scripts/runtime/a1_services.sh"
-ROSCORE_CONTAINER="${A1_OBSERVABILITY_ROSCORE_CONTAINER}"
-OBSERVABILITY_CONTAINER="${A1_OBSERVABILITY_TELEMETRY_CONTAINER}"
-
 bridge_group_has_live_process() {
   local pgid="$1"
   ps -eo pgid=,stat=,comm=,args= | awk -v pgid="${pgid}" '
@@ -107,63 +96,11 @@ stop_bridge() {
   fi
 }
 
-robot_service_is_live() {
-  local pid="$1"
-  ps -eo pid=,stat=,comm=,args= | awk -v pid="${pid}" '
-    $1 == pid && $2 !~ /^Z/ && $3 ~ /^python/ && \
-      $0 ~ /-m[[:space:]]+galaxea_a1_runtime\.apps\.(robot_service|embodied_ops)\.server([[:space:]]|$)/ { found = 1 }
-    END { exit(found ? 0 : 1) }
-  '
-}
-
-stop_robot_service_pid_file() {
-  local pid_file="$1"
-  local label="$2"
-  if [[ ! -f "${pid_file}" ]]; then
-    return 0
-  fi
-  local pid
-  pid="$(cat "${pid_file}")"
-  if [[ ! "${pid}" =~ ^[1-9][0-9]*$ ]]; then
-    a1_fail "Invalid ${label} pid file: ${pid_file}"
-    return 1
-  fi
-  if ! robot_service_is_live "${pid}"; then
-    rm -f "${pid_file}"
-    return 0
-  fi
-  kill "${pid}" >/dev/null 2>&1 || true
-  local deadline=$((SECONDS + ${A1_ROBOT_SERVICE_SERVER_SHUTDOWN_TIMEOUT_S%.*} + 1))
-  while robot_service_is_live "${pid}" && (( SECONDS < deadline )); do
-    sleep 0.1
-  done
-  if robot_service_is_live "${pid}"; then
-    a1_fail "${label} ${pid} did not stop within ${A1_ROBOT_SERVICE_SERVER_SHUTDOWN_TIMEOUT_S} seconds."
-    return 1
-  fi
-  rm -f "${pid_file}"
-}
-
-stop_robot_service() {
-  "${ROBOT_SERVICE}" stop || return
-  stop_robot_service_pid_file "${ROBOT_SERVICE_PID_FILE}" "A1 Robot service"
-  stop_robot_service_pid_file \
-    "${LEGACY_ROBOT_SERVICE_PID_FILE}" \
-    "legacy embodied-ops service"
-}
-
 stop_runtime() {
   local status=0
   stop_bridge || status=1
-  stop_robot_service || status=1
-  a1_stop_native_runtime "${OBSERVABILITY_SHUTDOWN_TIMEOUT_S}" || status=1
-  if [[ "${A1_DRIVER_BACKEND}" == ros1 ]]; then
-    a1_remove_runtime_containers \
-      "${RELAY_CONTAINER}" \
-      "${TRACKER_CONTAINER}" \
-      "${DRIVER_CONTAINER}"
-    a1_stop_observability_roscore_if_unused
-  fi
+  "${ROBOT_SERVICE}" stop || status=1
+  a1_stop_runtime "${OBSERVABILITY_SHUTDOWN_TIMEOUT_S}" || status=1
   (( status == 0 )) || return "${status}"
   a1_success "A1 teleop runtime stopped."
 }
@@ -181,71 +118,17 @@ check_host_inputs() {
 }
 
 start_services() {
-  local tracking_mode="${1:-standard}"
   a1_info "Config: ${CONFIG_PATH}"
   check_host_inputs
-  if [[ "${A1_DRIVER_BACKEND}" != ros1 ]]; then
-    start_native_services
-    return
-  fi
-  a1_preflight_container_runtime
-  "${BASE_RUNTIME}" stop >/dev/null 2>&1 || true
-  stop_runtime >/dev/null 2>&1 || true
-  mkdir -p "${LOG_DIR}"
-
-  a1_step "1/6 Persistent shared ROS master"
-  a1_ensure_roscore "${ROSCORE_CONTAINER}"
-
-  a1_step "2/6 Teleop Viser observability"
-  a1_start_viser
-  if [[ "${OBSERVABILITY_ENABLED}" == "true" ]]; then
-    a1_info "Teleop Viser is listening on ${VISER_BIND}:${VISER_PORT}"
-  fi
-
-  a1_step "3/6 A1 driver"
-  a1_start_driver "${DRIVER_CONTAINER}"
-  a1_wait_valid_joint_feedback "${DRIVER_CONTAINER}" "${JOINT_STATES_TOPIC}"
-
-  local tracker_backend="${A1_TRACKER_BACKEND:-smooth}"
-  local smooth_profile="${A1_SMOOTH_PROFILE:-teleop}"
-  a1_step "4/6 Joint tracker (backend=${tracker_backend}, profile=${smooth_profile}, mode=${tracking_mode})"
-  if [[ "${tracker_backend}" == "smooth" ]]; then
-    if [[ ! -x "${ROOT}/.cache/smooth_controller/a1_smooth_controller" || ! -f "${ROOT}/.cache/smooth_controller/a1_model.txt" ]]; then
-      a1_info "Building A1 OptControl native controller..."
-      "${ROOT}/scripts/runtime/build_smooth_controller.sh" "${SYSTEM_CONFIG_PATH}"
-    fi
-    local relative_config="${SYSTEM_CONFIG_PATH#${ROOT}/}"
-    a1_container_run tracker "${TRACKER_CONTAINER}" \
-      "${A1_ROS_PREFIX} && exec /workspace/scripts/runtime/run_smooth_tracker.sh ${STAGED_TOPIC} ${JOINT_STATES_TOPIC} ${JOINT_TARGET_TOPIC} ${EEF_TARGET_TOPIC} ${EEF_POSE_TOPIC} ${JOINT_TRACKER_NODE_NAME} ${tracking_mode} /workspace/${relative_config} ${smooth_profile}"
-  elif [[ "${tracker_backend}" == "vendor" ]]; then
-    a1_container_run tracker "${TRACKER_CONTAINER}" \
-      "${A1_ROS_PREFIX} && exec roslaunch /workspace/scripts/runtime/joint_tracker_staged.launch staged_command_topic:=${STAGED_TOPIC} joint_states_topic:=${JOINT_STATES_TOPIC} target_topic:=${JOINT_TARGET_TOPIC} ee_pose_topic:=${EEF_POSE_TOPIC} tracker_node:=${JOINT_TRACKER_NODE_NAME} tracking_mode:=${tracking_mode}"
-  else
-    a1_fail "Unknown A1_TRACKER_BACKEND: ${tracker_backend} (expected smooth or vendor)"
-    exit 2
-  fi
-  a1_wait_topic "${TRACKER_CONTAINER}" "${EEF_POSE_TOPIC}"
-
-  a1_step "5/6 Command relay"
-  a1_start_command_relay "${RELAY_CONTAINER}"
-  a1_wait_topic "${RELAY_CONTAINER}" "${RELAY_STATUS_TOPIC}"
-
-  a1_step "6/6 A1 Robot service"
-  "${ROBOT_SERVICE}" start
-
-  a1_success "Teleop services ready."
-}
-
-start_native_services() {
   stop_bridge || return
-  stop_robot_service || return
-  a1_step "Starting native A1 runtime"
-  a1_ensure_native_runtime "${A1_SMOOTH_PROFILE:-teleop}" || return
+  "${ROBOT_SERVICE}" stop || return
+  a1_step "Starting A1 runtime"
+  a1_ensure_runtime "${A1_SMOOTH_PROFILE:-teleop}" || return
   if ! a1_start_viser || ! "${ROBOT_SERVICE}" start; then
     stop_runtime || true
     return 1
   fi
-  a1_success "Native teleop services ready."
+  a1_success "Teleop services ready."
 }
 
 start_bridge() {
@@ -388,14 +271,8 @@ reset() {
 }
 
 status() {
-  if [[ "${A1_DRIVER_BACKEND}" == ros1 ]]; then
-    a1_info "Teleop containers"
-    docker ps -a --format '{{.Names}}\t{{.Status}}' |
-      grep -E "^${PREFIX}-" || a1_info "No ${PREFIX}-* containers."
-  else
-    a1_process_status "${A1_NATIVE_PROCESS}" || true
-    a1_native_status_fields || true
-  fi
+  a1_process_status "${A1_RUNTIME_PROCESS}" || true
+  a1_runtime_status_fields || true
   echo
   local bridge_pid=""
   if [[ -f "${BRIDGE_PID_FILE}" ]]; then
@@ -407,23 +284,11 @@ status() {
     a1_info "Teleop bridge is not running."
   fi
   "${ROBOT_SERVICE}" status || true
-  if [[ "${A1_DRIVER_BACKEND}" == ros1 ]]; then
-    doctor
-  fi
 }
 
 logs() {
-  if [[ "${A1_DRIVER_BACKEND}" == ros1 ]]; then
-    local name
-    for name in "${DRIVER_CONTAINER}" "${TRACKER_CONTAINER}" "${RELAY_CONTAINER}" \
-      "${OBSERVABILITY_CONTAINER}" "${ROSCORE_CONTAINER}"; do
-      a1_info "Logs: ${name}"
-      docker logs --tail "${A1_LOG_TAIL:-120}" "${name}" 2>&1 || true
-    done
-  else
-    a1_info "Logs: ${A1_NATIVE_PROCESS}"
-    tail -n "${A1_LOG_TAIL:-120}" "${A1_NATIVE_LOG}" 2>/dev/null || true
-  fi
+  a1_info "Logs: ${A1_RUNTIME_PROCESS}"
+  tail -n "${A1_LOG_TAIL:-120}" "${A1_RUNTIME_LOG}" 2>/dev/null || true
   a1_info "Logs: ${A1_WORKSPACE_PROCESS}"
   tail -n "${A1_LOG_TAIL:-120}" "${A1_WORKSPACE_LOG}" 2>/dev/null || true
   a1_info "Logs: teleop bridge"
@@ -434,13 +299,12 @@ logs() {
 
 case "${1:-help}" in
   start)
-    tracking_mode="${2:-standard}"
-    if [[ $# -gt 2 || ( "${tracking_mode}" != standard && "${tracking_mode}" != high ) ]]; then
-      a1_fail "Expected start [standard|high]."
+    if (( $# != 1 )); then
+      a1_fail "Expected start without arguments."
       exit 2
     fi
     "${CAMERA_RUNTIME}" --config "${SYSTEM_CONFIG_PATH}"
-    start_services "${tracking_mode}"
+    start_services
     start_bridge
     ;;
   services)
@@ -475,7 +339,7 @@ case "${1:-help}" in
   *)
     a1_usage "$0 [--config PATH] [--task TEXT] <start|services|bridge|collect|reset|stop|doctor|status|logs>"
     cat <<EOF
-  start [standard|high]  Start staged joint teleop services and SO leader bridge
+  start     Start A1 teleop services and SO leader bridge
   services  Start the selected A1 driver, locked relay, and Robot service
   bridge    Start only the SO leader bridge
   collect   Start teleop, then run the interactive recorder

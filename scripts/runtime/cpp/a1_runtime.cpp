@@ -4,7 +4,7 @@
 #include "a1_serial_protocol.hpp"
 #include "a1_serial_transport.hpp"
 #include "a1_msgpack.hpp"
-#include "a1_native_config.hpp"
+#include "a1_runtime_config.hpp"
 
 #include <Eigen/Dense>
 
@@ -34,12 +34,13 @@
 
 #include <poll.h>
 #include <sys/socket.h>
+#include <sys/prctl.h>
 #include <unistd.h>
 
 int a1_protocol_selftest();
 
 namespace {
-namespace cfg = a1_native_config;
+namespace cfg = a1_runtime_config;
 using a1_ipc::Value;
 using a1_serial::A1SerialPort;
 using a1_smooth::DOF;
@@ -49,7 +50,9 @@ using a1_smooth::Vec6;
 using Clock = std::chrono::steady_clock;
 
 constexpr auto kPeriod = std::chrono::milliseconds(2);
-constexpr auto kHalfAge = std::chrono::milliseconds(20);
+constexpr auto kTxTimeout = std::chrono::milliseconds(20);
+constexpr int kMaxConsecutiveTxTimeouts = 3;
+constexpr auto kHalfAge = std::chrono::milliseconds(100);
 constexpr std::size_t kControlRequestBytes = 4096;
 volatile std::sig_atomic_t stop_requested = 0;
 
@@ -110,7 +113,7 @@ Options parse_options(int argc, char** argv) {
     }
   }
   const auto root = process_directory();
-  if (out.control.empty()) out.control = root / "a1-native-control.sock";
+  if (out.control.empty()) out.control = root / "a1-control.sock";
   if (out.telemetry.empty()) out.telemetry = root / "a1-telemetry.sock";
   return out;
 }
@@ -132,7 +135,7 @@ bool matches_source(const std::filesystem::path& path, std::string_view expected
 
 DynamicsModel load_model(const Options& options) {
   if (!matches_source(options.urdf, cfg::kUrdfSource)) {
-    throw std::runtime_error("URDF differs from build input. Use build_native_runtime.sh --urdf PATH.");
+    throw std::runtime_error("URDF differs from build input. Use build_a1_runtime.sh --urdf PATH.");
   }
   if (!matches_source(cfg::kSystemPath, cfg::kSystemSource)) {
     throw std::runtime_error("System configuration differs from build input. Rebuild the runtime.");
@@ -142,13 +145,13 @@ DynamicsModel load_model(const Options& options) {
   if (!model.loadFromStream(input) || !model.lower.allFinite() || !model.upper.allFinite() ||
       (model.lower.array() >= model.upper.array()).any() || !model.effort_limits.allFinite() ||
       (model.effort_limits.array() <= 0.0).any()) {
-    throw std::runtime_error("invalid native dynamics model");
+    throw std::runtime_error("invalid A1 dynamics model");
   }
   for (const auto& joint : model.joints) {
     if (!joint.axis.allFinite() || !joint.origin_xyz.allFinite() ||
         !joint.origin_rot.allFinite() || !joint.com.allFinite() ||
         !joint.inertia_com.allFinite() || !std::isfinite(joint.mass) || joint.mass < 0.0) {
-      throw std::runtime_error("invalid native dynamics joint");
+      throw std::runtime_error("invalid A1 dynamics joint");
     }
   }
   return model;
@@ -274,10 +277,8 @@ class Relay {
   void disarm() {
     enabled_ = false;
     owner_ = 0;
-    if (state_ != State::fault) {
-      state_ = State::locked;
-      reason_ = readonly_ ? "read-only" : "locked";
-    }
+    state_ = State::locked;
+    reason_ = readonly_ ? "read-only" : "locked";
   }
 
   bool enabled() const { return enabled_; }
@@ -832,38 +833,48 @@ void update_observation(Observation& observed, const a1_serial::Feedback& feedba
 }
 
 bool write_controls(A1SerialPort& serial, OptControl& controller, const Target& command,
-                    Snapshot& snapshot, const DynamicsModel& model, double dt) {
+                    Snapshot& snapshot, const DynamicsModel& model, double dt,
+                    int& consecutive_tx_timeouts) {
   const Vec6 torque = controller.step(snapshot.measured.joints, dt);
-  const auto& pos = controller.position();
+  const auto& raw_pos = controller.position();
   const auto& vel = controller.velocity();
   const auto& kp = controller.kp();
   const auto& kd = controller.kd();
-  snapshot.staged = pos;
-  snapshot.staged_time = snapshot.measured.time;
-
-  if (!joints_in_limits(pos, model) || !vel.allFinite() || !kp.allFinite() || !kd.allFinite() ||
+  if (!raw_pos.allFinite() || !vel.allFinite() || !kp.allFinite() || !kd.allFinite() ||
       !torque.allFinite() || (kp.array() < 0.0).any() || (kd.array() < 0.0).any()) {
     return false;
   }
+  const Vec6 pos = raw_pos.cwiseMax(model.lower).cwiseMin(model.upper);
+  snapshot.staged = pos;
+  snapshot.staged_time = snapshot.measured.time;
 
-  const auto send_one = [&](const a1_serial::ControlFrame& frame) -> bool {
-    if (stop_requested) return true;
+  enum class SendOutcome { ok, transient_timeout, fatal };
+  const auto send_one = [&](const a1_serial::ControlFrame& frame) -> SendOutcome {
+    if (stop_requested) return SendOutcome::ok;
     // Match vendor SerialInterface::writeData: one 17-byte write() per motor frame so each
     // USB-CDC bulk transfer stays strictly <= 64-byte Full-Speed MaxPacketSize.
-    if (serial.write_all(frame.data(), frame.size(), Clock::now() + kPeriod) !=
-        A1SerialPort::Result::ok) {
-      ++snapshot.tx_errors;
-      return false;
+    const auto result = serial.write_all(frame.data(), frame.size(), Clock::now() + kTxTimeout);
+    if (result == A1SerialPort::Result::ok) {
+      consecutive_tx_timeouts = 0;
+      ++snapshot.tx_frames;
+      return SendOutcome::ok;
     }
-    ++snapshot.tx_frames;
-    return true;
+    ++snapshot.tx_errors;
+    if (result == A1SerialPort::Result::timeout) {
+      if (++consecutive_tx_timeouts < kMaxConsecutiveTxTimeouts) {
+        return SendOutcome::transient_timeout;
+      }
+    }
+    return SendOutcome::fatal;
   };
   for (int i = 0; i < DOF; ++i) {
     const auto frame = a1_serial::encode_arm_mit(static_cast<std::uint8_t>(i + 1), {
         static_cast<float>(pos[i]), static_cast<float>(vel[i]), static_cast<float>(torque[i]),
         static_cast<float>(kp[i]), static_cast<float>(kd[i])
     });
-    if (!send_one(frame)) return false;
+    const auto outcome = send_one(frame);
+    if (outcome == SendOutcome::fatal) return false;
+    if (outcome == SendOutcome::transient_timeout) return true;
   }
   const double now = seconds(Clock::now());
   const bool send_gripper =
@@ -872,7 +883,9 @@ bool write_controls(A1SerialPort& serial, OptControl& controller, const Target& 
        std::abs(static_cast<float>(*command.gripper) - snapshot.forwarded_gripper) > 1e-4f);
   if (send_gripper) {
     const auto frame = a1_serial::encode_gripper_g2_position(static_cast<float>(*command.gripper));
-    if (!send_one(frame)) return false;
+    const auto outcome = send_one(frame);
+    if (outcome == SendOutcome::fatal) return false;
+    if (outcome == SendOutcome::transient_timeout) return true;
     snapshot.forwarded_gripper = static_cast<float>(*command.gripper);
     snapshot.gripper_time = now;
   }
@@ -907,6 +920,7 @@ int run(const Options& options, const DynamicsModel& model) {
   double applied_target = 0.0;
   double rate_since = seconds(Clock::now());
   std::uint64_t rate_merges = 0;
+  int consecutive_tx_timeouts = 0;
   std::shared_ptr<Mailbox::Work> completion;
   const char* error = nullptr;
 
@@ -977,7 +991,7 @@ int run(const Options& options, const DynamicsModel& model) {
               error = "function requires active relay and command lease";
             } else if (!stop_requested) {
               const auto frame = a1_serial::encode_function_frame(request.code);
-              if (!frame || serial.write_all(*frame, Clock::now() + kPeriod) != A1SerialPort::Result::ok) {
+              if (!frame || serial.write_all(*frame, Clock::now() + kTxTimeout) != A1SerialPort::Result::ok) {
                 ++snapshot.tx_errors;
                 relay.fault("function frame write failed");
                 error = relay.reason();
@@ -1006,11 +1020,13 @@ int run(const Options& options, const DynamicsModel& model) {
       if (was_active) {
         controller.reset(snapshot.measured.joints);
         last_control = 0.0;
+        consecutive_tx_timeouts = 0;
       }
     } else {
       if (!was_active) {
         controller.reset(relay.target().joints);
         applied_target = relay.target().time;
+        consecutive_tx_timeouts = 0;
       }
       if (applied_target != relay.target().time) {
         controller.request_target(relay.target());
@@ -1020,7 +1036,8 @@ int run(const Options& options, const DynamicsModel& model) {
         const double dt = last_control > 0.0 ? std::clamp(now - last_control, 0.0005, 0.02)
                                             : std::chrono::duration<double>(kPeriod).count();
         last_control = now;
-        if (!write_controls(serial, controller, relay.target(), snapshot, model, dt)) {
+        if (!write_controls(serial, controller, relay.target(), snapshot, model, dt,
+                            consecutive_tx_timeouts)) {
           relay.fault("staged output validation or serial write failed");
           if (completion) error = relay.reason();
         }
@@ -1081,7 +1098,7 @@ void test_relay(const DynamicsModel& model) {
   relay.evaluate(feedback, start + cfg::kInputAge + 0.001);
   require(relay.state() == State::fault, "freshness watchdog");
   relay.disarm();
-  require(relay.state() == State::fault, "fault persists through disable");
+  require(relay.state() == State::locked, "disarm clears fault to locked");
 
   Target unaligned = aligned;
   unaligned.joints[0] += cfg::kAlignment + 0.001;
@@ -1150,9 +1167,12 @@ int main(int argc, char** argv) {
         ::sigaction(SIGTERM, &action, nullptr) != 0) {
       throw std::runtime_error("cannot install signal handlers");
     }
+    if (::prctl(PR_SET_NAME, "a1-runtime", 0, 0, 0) != 0) {
+      throw std::runtime_error("cannot set A1 runtime process name");
+    }
     return run(options, model);
   } catch (const std::exception& error) {
-    std::cerr << "A1 native runtime: " << error.what() << '\n';
+    std::cerr << "A1 runtime: " << error.what() << '\n';
     return 1;
   }
 }

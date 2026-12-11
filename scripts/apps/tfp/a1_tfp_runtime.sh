@@ -29,7 +29,6 @@ a1_load_shell_config env \
   PYTHONPATH="${ROOT}:${PYTHONPATH:-}" "${PYTHON_BIN}" \
   -m galaxea_a1_runtime.apps.tfp.config "${config_args[@]}"
 export A1_SYSTEM_CONFIG_PATH="${SYSTEM_CONFIG_PATH}"
-export A1_DRIVER_BACKEND=ros1
 
 run_root_module() {
   local module="$1"
@@ -63,12 +62,10 @@ run_pipeline() {
   "${BASE_RUNTIME}" services
   if [[ "${TFP_RESET_BEFORE_RUN}" == "1" ]]; then
     a1_step "Resetting A1 to the tracked TFP training start pose."
-    PYTHONPATH="${ROOT}/third_party/A1_SDK/install/lib/python3/dist-packages:${ROOT}/.cache/ros1_python_overlay:${PYTHONPATH:-}" \
-      "${PYTHON_BIN}" "${ROOT}/scripts/apps/reset/a1_reset.py" \
+    "${PYTHON_BIN}" "${ROOT}/scripts/apps/reset/a1_reset.py" \
       --system-config "${SYSTEM_CONFIG_PATH}" \
       --pose "${TFP_RESET_CONFIG}"
   fi
-  "${ROBOT_SERVICE}" start
   a1_success "TFP runtime ready; the first valid command activates the guarded relay."
   a1_info "AgentView dashboard: http://${WEB_PREVIEW_BIND}:${WEB_PREVIEW_PORT}"
   env \

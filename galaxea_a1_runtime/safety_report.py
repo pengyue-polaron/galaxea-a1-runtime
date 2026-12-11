@@ -17,7 +17,7 @@ from galaxea_a1_runtime.configuration.paths import (
     TFP_CONFIG,
 )
 from galaxea_a1_runtime.configuration.system import load_system_config
-from galaxea_a1_runtime.constants import IDLE_TIMEOUT_CODE, SAFE_RELAY_SCRIPT
+from galaxea_a1_runtime.constants import IDLE_TIMEOUT_CODE
 from galaxea_a1_runtime.teleop.config import load_teleop_config
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -77,60 +77,57 @@ def build_safety_settings(
                 f"but the report system is {system.path}"
             )
     topics = system.topics
+    controller = "scripts/runtime/cpp/a1_runtime.cpp"
 
     return (
         SafetySetting(
             name="safe_command_path",
-            path=(
-                f"EEF policy -> bounded IK -> {topics.joint_target} -> "
-                f"jointTracker -> {topics.staged_command} -> relay -> "
-                f"{topics.host_command}"
-            ),
-            default="enabled for normal apps",
+            path="A1 Robot service -> a1-control.sock -> A1 planner -> relay -> serial",
+            default="enabled for host control workflows",
             behavior=(
-                "App EEF targets become named joint targets through the tracked "
-                "IK contract; only validated tracker output is forwarded by the relay."
+                "The Robot service leases control and stages an aligned hold before "
+                "the relay enables serial command output."
             ),
-            visibility=f"relay status on {topics.relay_status}",
-            operator_note="Direct host command publishing exists only in the direct-debug profile.",
+            visibility="Relay status in A1 telemetry",
+            operator_note="Check the relay state and reason before sending a command.",
         ),
         SafetySetting(
             name="relay_lock",
-            path=topics.motion_enable,
+            path="a1-control.sock",
             default="LOCKED",
-            behavior="The relay publishes nothing to the host command topic until an app explicitly enables motion.",
-            visibility=f"LOCKED/ARMING/ACTIVE/FAULT JSON on {topics.relay_status}",
+            behavior="The relay keeps serial command output disabled until a peer arms with an aligned hold.",
+            visibility="LOCKED/ARMING/ACTIVE/FAULT in A1 telemetry",
             operator_note="This is intentional fail-closed behavior, not a motion-planning feature.",
         ),
         SafetySetting(
             name="freshness_gate",
-            path=SAFE_RELAY_SCRIPT,
+            path=controller,
             default=(
                 f"command/feedback={system.relay.max_input_age_s:.2f}s, "
                 f"status={system.relay.max_status_age_s:.2f}s"
             ),
-            behavior="Joint feedback, staged tracker command, and motor status must all be fresh.",
+            behavior="Joint feedback, requested commands, and motor status must all be fresh.",
             visibility="ARMING reason names the stale input; FAULT latches after arming timeout.",
             operator_note="A stale source looks like no motion unless the relay status is checked.",
         ),
         SafetySetting(
             name="arming_timeout",
-            path=SAFE_RELAY_SCRIPT,
+            path=controller,
             default=f"{system.relay.arming_timeout_s:.1f}s",
             behavior="If enabled but validation cannot become healthy, the relay latches FAULT.",
-            visibility=f"FAULT reason on {topics.relay_status}",
+            visibility="FAULT reason in A1 telemetry",
             operator_note="Stop/restart or explicitly re-enable only after inspecting the reason.",
         ),
         SafetySetting(
             name="initial_command_alignment",
-            path=SAFE_RELAY_SCRIPT,
+            path=controller,
             default=f"{system.joint_safety.initial_alignment_tolerance_rad:.2f}rad",
             behavior=(
                 "The relay checks the staged current-joint hold against current "
                 "joint feedback before becoming ACTIVE."
             ),
             visibility="FAULT with initial command error values if exceeded.",
-            operator_note="This check does not modify commands; after validation the relay forwards staged joint commands unchanged.",
+            operator_note="After activation the runtime planner stages commands for the serial driver.",
         ),
         SafetySetting(
             name="motor_status_filter",
@@ -142,14 +139,14 @@ def build_safety_settings(
         ),
         SafetySetting(
             name="teleop_staged_joint_path",
-            path=f"{topics.joint_target} -> jointTracker -> relay",
-            default="enabled for just teleop <experiment>",
+            path="A1 Robot service -> a1-control.sock -> A1 planner -> relay",
+            default="enabled for just teleop-test and just collect",
             behavior=(
                 "The LeRobot Teleoperator and pair processor send canonical actions "
-                "to the A1 Robot; its runtime backend publishes named joint targets "
-                "to the staged tracker and relay."
+                "to the A1 Robot service, which passes joint targets and gripper stroke "
+                "to the A1 runtime."
             ),
-            visibility=f"Teleop bridge log plus relay status on {topics.relay_status}.",
+            visibility="Teleop bridge log and A1 telemetry.",
             operator_note="Neither out-of-tree plugin imports ROS or publishes host commands directly.",
         ),
         SafetySetting(

@@ -60,7 +60,6 @@ __all__ = [
     "SystemCameraDeviceConfig",
     "SystemCamerasConfig",
     "SystemConfig",
-    "SystemDoctorConfig",
     "SystemEefConfig",
     "SystemEefIkConfig",
     "SystemRobotServiceConfig",
@@ -120,13 +119,7 @@ class SystemRelayConfig:
 
 
 @dataclass(frozen=True)
-class SystemDoctorConfig:
-    ros_topic_timeout_s: float
-
-
-@dataclass(frozen=True)
 class SystemStartupConfig:
-    ros_master_timeout_s: float
     joint_feedback_timeout_s: float
     topic_timeout_s: float
     tmux_process_grace_s: int
@@ -192,7 +185,6 @@ class SystemConfig:
     host: SystemHostConfig
     topics: SystemTopicsConfig
     relay: SystemRelayConfig
-    doctor: SystemDoctorConfig
     startup: SystemStartupConfig
     robot_service: SystemRobotServiceConfig
     joint_safety: SystemJointSafetyConfig
@@ -214,7 +206,6 @@ def load_system_config(path: Path, *, repo_root: Path | None = None) -> SystemCo
             "host",
             "topics",
             "relay",
-            "doctor",
             "startup",
             "robot_service",
             "joint_safety",
@@ -232,7 +223,6 @@ def load_system_config(path: Path, *, repo_root: Path | None = None) -> SystemCo
     host = required_table(data, "host")
     topics = required_table(data, "topics")
     relay = required_table(data, "relay")
-    doctor = required_table(data, "doctor")
     startup = required_table(data, "startup")
     robot_service = required_table(data, "robot_service")
     joint = required_table(data, "joint_safety")
@@ -247,9 +237,6 @@ def load_system_config(path: Path, *, repo_root: Path | None = None) -> SystemCo
     )
     require_exact_keys(
         relay, required=set(SystemRelayConfig.__annotations__), label="relay"
-    )
-    require_exact_keys(
-        doctor, required=set(SystemDoctorConfig.__annotations__), label="doctor"
     )
     require_exact_keys(
         startup, required=set(SystemStartupConfig.__annotations__), label="startup"
@@ -305,11 +292,7 @@ def load_system_config(path: Path, *, repo_root: Path | None = None) -> SystemCo
             gripper_ignored_error_mask=integer(relay, "gripper_ignored_error_mask"),
             allowed_control_modes=integer_tuple(relay, "allowed_control_modes"),
         ),
-        doctor=SystemDoctorConfig(
-            ros_topic_timeout_s=floating(doctor, "ros_topic_timeout_s"),
-        ),
         startup=SystemStartupConfig(
-            ros_master_timeout_s=floating(startup, "ros_master_timeout_s"),
             joint_feedback_timeout_s=floating(startup, "joint_feedback_timeout_s"),
             topic_timeout_s=floating(startup, "topic_timeout_s"),
             tmux_process_grace_s=integer(startup, "tmux_process_grace_s"),
@@ -506,11 +489,8 @@ def validate_system_config(config: SystemConfig) -> None:
         config.relay.allowed_control_modes
     ) or any(mode < 0 or mode > 255 for mode in config.relay.allowed_control_modes):
         raise ValueError("relay.allowed_control_modes must contain unique uint8 values")
-    if config.doctor.ros_topic_timeout_s <= 0:
-        raise ValueError("doctor.ros_topic_timeout_s must be positive")
     if (
         min(
-            config.startup.ros_master_timeout_s,
             config.startup.joint_feedback_timeout_s,
             config.startup.topic_timeout_s,
             config.startup.tmux_process_grace_s,
@@ -551,7 +531,7 @@ def shell_values(config: SystemConfig) -> dict[str, str]:
         "SYSTEM_CONFIG_PATH": str(config.path),
         "IMAGE": config.host.image,
         "SERIAL": config.host.a1_serial,
-        "A1_NATIVE_URDF": str(config.eef_ik.urdf),
+        "A1_URDF": str(config.eef_ik.urdf),
         "JOINT_STATES_TOPIC": config.topics.joint_states,
         "JOINT_TARGET_TOPIC": config.topics.joint_target,
         "STAGED_TOPIC": config.topics.staged_command,
@@ -589,7 +569,6 @@ def shell_values(config: SystemConfig) -> dict[str, str]:
         ),
         "GRIPPER_MIN_STROKE_MM": number(config.gripper.stroke_min_mm),
         "GRIPPER_MAX_STROKE_MM": number(config.gripper.stroke_max_mm),
-        "ROS_MASTER_STARTUP_TIMEOUT_S": number(config.startup.ros_master_timeout_s),
         "JOINT_FEEDBACK_STARTUP_TIMEOUT_S": number(
             config.startup.joint_feedback_timeout_s
         ),
@@ -623,7 +602,7 @@ def bash_config(config: SystemConfig) -> str:
             "SYSTEM_CONFIG_PATH",
             "IMAGE",
             "SERIAL",
-            "A1_NATIVE_URDF",
+            "A1_URDF",
             "JOINT_STATES_TOPIC",
             "JOINT_TARGET_TOPIC",
             "STAGED_TOPIC",
@@ -649,7 +628,6 @@ def bash_config(config: SystemConfig) -> str:
             "VISER_BIND",
             "OBSERVABILITY_STARTUP_TIMEOUT_S",
             "OBSERVABILITY_SHUTDOWN_TIMEOUT_S",
-            "ROS_MASTER_STARTUP_TIMEOUT_S",
             "JOINT_FEEDBACK_STARTUP_TIMEOUT_S",
             "TOPIC_STARTUP_TIMEOUT_S",
             "TMUX_STARTUP_GRACE_S",

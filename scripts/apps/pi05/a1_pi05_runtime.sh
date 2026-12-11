@@ -175,9 +175,8 @@ start_pipeline() {
 stop_runtime() {
   a1_tmux_stop "${SESSION}"
   a1_tmux_stop "${MODEL_SESSION}"
-  "${BASE_RUNTIME}" stop
   "${CAMERA_RUNTIME}" --config "${SYSTEM_CONFIG_PATH}"
-  a1_success "OpenPI pi0.5 bridge, server, and A1 runtime stopped."
+  a1_success "OpenPI pi0.5 bridge and server stopped."
 }
 
 case "${1:-help}" in
@@ -193,15 +192,9 @@ case "${1:-help}" in
   smoke)
     smoke_inference
     ;;
-  start)
-    start_pipeline
-    a1_success "OpenPI pi0.5 runtime started. Attach with: tmux attach -t ${SESSION}"
-    ;;
-  services)
-    start_services
-    ;;
-  tmux)
-    start_bridge
+  start|services|tmux)
+    a1_fail "Live pi0.5 requires the Wave 2 control bridge migration."
+    exit 2
     ;;
   server-stop)
     a1_tmux_stop "${MODEL_SESSION}"

@@ -28,11 +28,7 @@ gripper_ignored_error_mask = 8
 # Mode 0 = MIT control.
 allowed_control_modes = [0]
 
-[doctor]
-ros_topic_timeout_s = 1.5
-
 [startup]
-ros_master_timeout_s = 10.0
 joint_feedback_timeout_s = 20.0
 topic_timeout_s = 15.0
 tmux_process_grace_s = 4

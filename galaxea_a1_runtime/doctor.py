@@ -20,7 +20,6 @@ from galaxea_a1_runtime.configuration.paths import (
     TELEOP_CONFIG,
     TFP_CONFIG,
 )
-from galaxea_a1_runtime.constants import SAFE_RELAY_SCRIPT
 
 GIT_COMMIT = re.compile(r"^[0-9a-f]{40}$")
 
@@ -251,22 +250,21 @@ def run_static_doctor(repo_root: Path) -> list[Check]:
     except Exception as exc:
         add("vendored_so_leader_unpatched", False, repr(exc), required=False)
 
-    relay_script = repo_root / "scripts" / "runtime" / SAFE_RELAY_SCRIPT
-    add("safe_relay_script", relay_script.is_file(), str(relay_script))
     runtime_services = repo_root / "scripts" / "runtime" / "a1_services.sh"
     add("runtime_services_lib", runtime_services.is_file(), str(runtime_services))
     runtime_processes = repo_root / "scripts" / "runtime" / "a1_processes.sh"
     add("runtime_processes_lib", runtime_processes.is_file(), str(runtime_processes))
     runtime_tmux = repo_root / "scripts" / "runtime" / "a1_tmux.sh"
     add("runtime_tmux_lib", runtime_tmux.is_file(), str(runtime_tmux))
-    joint_tracker_launch = (
-        repo_root / "scripts" / "runtime" / "joint_tracker_staged.launch"
-    )
-    add(
-        "joint_tracker_staged_launch",
-        joint_tracker_launch.is_file(),
-        str(joint_tracker_launch),
-    )
+    for name, path in (
+        ("a1_runtime_builder", repo_root / "scripts/runtime/build_a1_runtime.sh"),
+        ("a1_runtime_source", repo_root / "scripts/runtime/cpp/a1_runtime.cpp"),
+        (
+            "a1_protocol_selftest",
+            repo_root / "scripts/runtime/cpp/a1_protocol_selftest.cpp",
+        ),
+    ):
+        add(name, path.is_file(), str(path))
     teleop_runtime = repo_root / "scripts" / "apps" / "teleop" / "a1_teleop_runtime.sh"
     add("teleop_runtime_script", teleop_runtime.is_file(), str(teleop_runtime))
     teleop_bridge = repo_root / "scripts" / "apps" / "teleop" / "so100_joint_bridge.py"
@@ -283,8 +281,8 @@ def run_static_doctor(repo_root: Path) -> list[Check]:
     )
     try:
         from galaxea_a1_runtime.apps.cameras.service import check_collection_ready
-        from galaxea_a1_runtime.apps.observability.ipc import TelemetryIpcClient
-        from galaxea_a1_runtime.runtime.native_client import NativeA1Client
+        from galaxea_a1_runtime.runtime.telemetry_ipc import TelemetryIpcClient
+        from galaxea_a1_runtime.runtime.a1_client import A1Client
 
         add(
             "host_observability_entrypoints",
@@ -293,10 +291,10 @@ def run_static_doctor(repo_root: Path) -> list[Check]:
                 for entrypoint in (
                     check_collection_ready,
                     TelemetryIpcClient.poll,
-                    NativeA1Client.status,
+                    A1Client.status,
                 )
             ),
-            "host Camera Bridge, telemetry, and native control client imports",
+            "host Camera Bridge, telemetry, and A1 control client imports",
         )
     except Exception as exc:
         add("host_observability_entrypoints", False, repr(exc))
@@ -308,15 +306,15 @@ def run_static_doctor(repo_root: Path) -> list[Check]:
         from galaxea_a1_runtime.apps.teleop.bag_recover import recover_bag
 
         add(
-            "native_recording_entrypoints",
+            "raw_recording_entrypoints",
             all(
                 callable(entrypoint)
                 for entrypoint in (RawBagRecorder, read_bag, recover_bag, export_bag)
             ),
-            "native recorder, reader, recovery and export imports",
+            "raw recorder, reader, recovery and export imports",
         )
     except Exception as exc:
-        add("native_recording_entrypoints", False, repr(exc))
+        add("raw_recording_entrypoints", False, repr(exc))
 
     lingbot_runtime = (
         repo_root / "scripts" / "apps" / "lingbot" / "a1_lingbot_runtime.sh"

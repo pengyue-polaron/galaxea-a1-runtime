@@ -144,7 +144,7 @@ private:
                 return fail(EIO);
             }
             if ((descriptor.revents & events) != 0) {
-                return Clock::now() < deadline ? Result::ok : Result::timeout;
+                return Result::ok;
             }
         }
     }

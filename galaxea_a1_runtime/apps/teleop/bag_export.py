@@ -114,9 +114,9 @@ def export_provenance(config, experiment):
     result["action"]["semantics"] = (
         "absolute forwarded joint targets in radians plus normalized forwarded gripper target"
     )
-    result["action_topics"] = {
-        "joint_target": config.system.topics.host_command,
-        "gripper_target": config.system.topics.gripper_command,
+    result["action_signals"] = {
+        "joint_target": "forwarded_joints",
+        "gripper_target": "forwarded_gripper",
     }
     result["timing"] = {
         "clock": CAPTURE_CLOCK,
@@ -125,7 +125,7 @@ def export_provenance(config, experiment):
         "camera": "nearest synchronized source pair; bounded reuse explicitly recorded",
         "state": "bounded linear interpolation; quaternion SLERP",
         "action": "most recent command at or before sample time",
-        "robot_clock": "telemetry callback receive time on the host monotonic clock",
+        "robot_clock": "host monotonic clock at serial feedback or command transmission",
         "source_stamp_ns": "original device or message stamp; zero when unavailable",
     }
     return result

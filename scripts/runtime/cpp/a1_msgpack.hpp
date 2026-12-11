@@ -569,7 +569,7 @@ class UnixServer {
     if (attributes.st_uid != ::geteuid() || (attributes.st_mode & 0777) != 0700) {
       throw std::runtime_error("local IPC directory must be owned by the service and have mode 0700");
     }
-    // Serialize native listeners across the interval between bind and listen.
+    // Serialize listeners across the interval between bind and listen.
     if (::flock(directory.get(), LOCK_EX | LOCK_NB) < 0) {
       detail::system_failure("lock local IPC directory");
     }

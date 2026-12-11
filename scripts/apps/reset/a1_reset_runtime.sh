@@ -9,7 +9,6 @@ PYTHON_BIN="${ROOT}/.venv/bin/python"
 if [[ ! -x "${PYTHON_BIN}" ]]; then
   PYTHON_BIN="python3"
 fi
-BASE_RUNTIME="${ROOT}/scripts/runtime/a1_joint_runtime.sh"
 ROBOT_SERVICE="${ROOT}/scripts/runtime/a1_robot_service.sh"
 RESET_APP="${ROOT}/scripts/apps/reset/a1_reset.py"
 SYSTEM_CONFIG_PATH="${ROOT}/configs/system/a1.toml"
@@ -63,22 +62,11 @@ robot_service_started=false
 cleanup_reset_runtime() {
   local status=$?
   trap - EXIT HUP INT TERM
-  if [[ "${A1_DRIVER_BACKEND}" != ros1 ]]; then
-    if [[ "${robot_service_started}" == true ]]; then
-      "${ROBOT_SERVICE}" stop || status=1
-    fi
-    if [[ "${runtime_started}" == true ]]; then
-      a1_stop_native_runtime "${OBSERVABILITY_SHUTDOWN_TIMEOUT_S}" || status=1
-    fi
-  elif [[ "${runtime_started}" == "true" ]]; then
-    a1_cleanup "Locking and stopping the A1 reset runtime."
-    if ! A1_SYSTEM_CONFIG_PATH="${SYSTEM_CONFIG_PATH}" \
-      "${BASE_RUNTIME}" stop; then
-      a1_fail "A1 reset cleanup did not stop every owned runtime resource."
-      if (( status == 0 )); then
-        status=1
-      fi
-    fi
+  if [[ "${robot_service_started}" == true ]]; then
+    "${ROBOT_SERVICE}" stop || status=1
+  fi
+  if [[ "${runtime_started}" == true ]]; then
+    a1_stop_runtime "${OBSERVABILITY_SHUTDOWN_TIMEOUT_S}" || status=1
   fi
   exit "${status}"
 }
@@ -87,24 +75,19 @@ trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-a1_step "Starting the staged A1 reset runtime."
+a1_step "Starting A1 runtime"
 runtime_start_ms=$(date +%s%3N)
 export A1_SYSTEM_CONFIG_PATH="${SYSTEM_CONFIG_PATH}"
-if [[ "${A1_DRIVER_BACKEND}" == ros1 ]]; then
-  runtime_started=true
-  "${BASE_RUNTIME}" services
-else
-  a1_load_shell_config env PYTHONPATH="${ROOT}:${PYTHONPATH:-}" "${PYTHON_BIN}" \
-    -m galaxea_a1_runtime.configuration.system --repo-root "${ROOT}" --shell "${SYSTEM_CONFIG_PATH}"
-  if "${ROBOT_SERVICE}" status >/dev/null; then
-    a1_fail "The A1 Robot service is already owned by another workflow."
-    exit 2
-  fi
-  a1_ensure_native_runtime "${A1_SMOOTH_PROFILE:-normal}"
-  runtime_started=true
-  "${ROBOT_SERVICE}" start
-  robot_service_started=true
+a1_load_shell_config env PYTHONPATH="${ROOT}:${PYTHONPATH:-}" "${PYTHON_BIN}" \
+  -m galaxea_a1_runtime.configuration.system --repo-root "${ROOT}" --shell "${SYSTEM_CONFIG_PATH}"
+if "${ROBOT_SERVICE}" status >/dev/null; then
+  a1_fail "The A1 Robot service is already owned by another workflow."
+  exit 2
 fi
+a1_ensure_runtime "${A1_SMOOTH_PROFILE:-normal}"
+runtime_started=true
+"${ROBOT_SERVICE}" start
+robot_service_started=true
 printf '[INFO] Reset runtime startup: %.3f s\n' "$(awk "BEGIN {print ($(date +%s%3N) - ${runtime_start_ms}) / 1000}")"
 
 a1_step "Moving A1 to the tracked reset pose."

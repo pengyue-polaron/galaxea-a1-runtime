@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # ruff: noqa: E402
-"""Host entrypoint for the shared A1-only reset."""
+"""Reset A1 through the Robot service."""
 
 from pathlib import Path
 import sys

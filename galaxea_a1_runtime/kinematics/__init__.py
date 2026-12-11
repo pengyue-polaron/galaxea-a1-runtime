@@ -12,7 +12,7 @@ from galaxea_a1_runtime.kinematics.control_params import (
     SPEED_PROFILES,
     A1ControlParams,
     MotionLimits,
-    export_native_model_text,
+    export_model_text,
 )
 from galaxea_a1_runtime.kinematics.dynamics import (
     A1DynamicsModel,
@@ -53,7 +53,7 @@ __all__ = [
     "SCurveProfile1D",
     "SPEED_PROFILES",
     "SampledPathTrajectory",
-    "export_native_model_text",
+    "export_model_text",
     "flange_to_tcp_xyz",
     "quaternion_from_rotation",
     "rotation_from_axis_angle",

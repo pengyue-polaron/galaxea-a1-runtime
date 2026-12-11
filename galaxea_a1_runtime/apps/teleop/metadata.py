@@ -5,7 +5,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from galaxea_a1_runtime.configuration.image import ImageRoi
-from galaxea_a1_runtime.constants import JOINT_TRACKER_NODE_NAME, SAFE_RELAY_SCRIPT
 from galaxea_a1_runtime.schema import (
     ACTION_FEATURE_KEY,
     A1_STATE_NAMES,
@@ -98,21 +97,20 @@ def build_dataset_provenance(request: DatasetProvenanceRequest) -> dict:
             "joint_unit": "radian",
             "gripper_range": [0.0, 1.0],
         },
-        "state_topics": {
-            "joint": system.topics.joint_states,
-            "eef": system.topics.eef_pose,
-            "gripper_feedback": system.topics.gripper_feedback,
+        "telemetry_signals": {
+            "joint": "measured_joints",
+            "eef": "eef_pose",
+            "gripper_feedback": "measured_gripper",
         },
-        "action_topics": {
-            "joint_target": system.topics.joint_target,
-            "gripper_target": system.topics.gripper_target,
+        "action_signals": {
+            "joint_target": "requested_joints",
+            "gripper_target": "requested_gripper",
         },
         "control_path": [
-            system.topics.joint_target,
-            JOINT_TRACKER_NODE_NAME,
-            system.topics.staged_command,
-            SAFE_RELAY_SCRIPT,
-            system.topics.host_command,
+            "A1 Robot service",
+            "a1-control.sock",
+            "A1 runtime planner and relay",
+            system.host.a1_serial,
         ],
         "cameras": cameras,
         "image_color_space": "RGB",

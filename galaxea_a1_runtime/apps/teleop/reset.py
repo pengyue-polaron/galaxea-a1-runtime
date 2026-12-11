@@ -49,7 +49,7 @@ def main() -> int:
     progress = ResetProgress(devices)
 
     def run_a1() -> None:
-        run_a1_home(pose.a1, progress, teleop.system, include_system_site=False)
+        run_a1_home(pose.a1, progress, teleop.system)
 
     jobs = {"A1": run_a1}
     if pose.leader.enabled:

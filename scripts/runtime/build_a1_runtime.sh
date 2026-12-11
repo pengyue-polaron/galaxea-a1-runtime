@@ -2,8 +2,8 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-out="${root}/.cache/native"
-src="${root}/scripts/runtime/native"
+out="${root}/.cache"
+src="${root}/scripts/runtime/cpp"
 python_bin="${A1_BUILD_PYTHON:-${root}/.venv/bin/python}"
 eigen_dir="${EIGEN_INCLUDE_DIR:-/usr/include/eigen3}"
 urdf=""
@@ -24,7 +24,7 @@ build="$(mktemp -d "$out/.build.XXXXXX")"
 trap 'rm -r -- "$build"' EXIT
 
 cd "$root"
-"$python_bin" -B - "$root" "$urdf" "$build/a1_native_config.hpp" "$system_config" "$build/a1_native_inputs" <<'PY'
+"$python_bin" -B - "$root" "$urdf" "$build/a1_runtime_config.hpp" "$system_config" "$build/a1_runtime_inputs" <<'PY'
 import json
 import sys
 import xml.etree.ElementTree as ET
@@ -35,7 +35,7 @@ from galaxea_a1_runtime.configuration.system import load_system_config
 from galaxea_a1_runtime.constants import IDLE_TIMEOUT_CODE
 from galaxea_a1_runtime.kinematics.control_params import (
     DEFAULT_A1_CONTROL_PARAMS,
-    export_native_model_text,
+    export_model_text,
 )
 from galaxea_a1_runtime.kinematics.dynamics import A1DynamicsModel
 
@@ -46,7 +46,7 @@ urdf = Path(sys.argv[2]) if sys.argv[2] else cfg.eef_ik.urdf
 Path(sys.argv[5]).write_text(f"{system_path}\n{urdf}\n", encoding="utf-8")
 params = DEFAULT_A1_CONTROL_PARAMS
 if 0 not in cfg.relay.allowed_control_modes:
-    raise ValueError("native MIT mode 0 must be allowed by the relay configuration")
+    raise ValueError("A1 MIT mode 0 must be allowed by the relay configuration")
 model = A1DynamicsModel.from_urdf(
     urdf,
     joint_names=cfg.joint_safety.names,
@@ -96,13 +96,13 @@ lines = [
     "#pragma once",
     "#include <array>",
     "#include <cstdint>",
-    "namespace a1_native_config {",
+    "namespace a1_runtime_config {",
     f"inline constexpr char kDevice[] = {literal(cfg.host.a1_serial)};",
     f"inline constexpr char kUrdfPath[] = {literal(urdf.resolve())};",
     f"inline constexpr char kSystemPath[] = {literal(system_path)};",
     f"inline constexpr char kUrdfSource[] = {raw(urdf.read_text())};",
     f"inline constexpr char kSystemSource[] = {raw(system_path.read_text())};",
-    f"inline constexpr char kModel[] = {raw(export_native_model_text(model, params))};",
+    f"inline constexpr char kModel[] = {raw(export_model_text(model, params))};",
     f"inline constexpr char kBaseLink[] = {literal(cfg.eef_ik.base_link)};",
     f"inline constexpr std::array<const char*, 6> kLinkNames{{{names(j.child for j in model.joints)}}};",
     "struct FixedTransform { const char* parent; const char* child; std::array<double, 3> xyz, rpy; };",
@@ -124,9 +124,9 @@ PY
 
 "${CXX:-g++}" -O3 -std=c++17 -fno-fast-math -ffp-contract=off \
   -I"$eigen_dir" -I"$build" -pthread -Wall -Wextra -Werror \
-  -DA1_PROTOCOL_SELFTEST_NO_MAIN "$src/a1_native_runtime.cpp" \
-  "$src/a1_protocol_selftest.cpp" -lutil -o "$build/a1_native_runtime"
-"$build/a1_native_runtime" --self-test
-touch "$build/a1_native_inputs"
-mv -f -- "$build/a1_native_runtime" "$out/a1_native_runtime"
-mv -f -- "$build/a1_native_inputs" "$out/a1_native_inputs"
+  -DA1_PROTOCOL_SELFTEST_NO_MAIN "$src/a1_runtime.cpp" \
+  "$src/a1_protocol_selftest.cpp" -lutil -o "$build/a1_runtime"
+"$build/a1_runtime" --self-test
+touch "$build/a1_runtime_inputs"
+mv -f -- "$build/a1_runtime" "$out/a1_runtime"
+mv -f -- "$build/a1_runtime_inputs" "$out/a1_runtime_inputs"

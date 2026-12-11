@@ -332,10 +332,10 @@ int a1_protocol_selftest() {
         test_pty_read();
         test_pty_write();
         test_msgpack();
-        std::cout << "A1 native protocol self-test passed\n";
+        std::cout << "A1 serial protocol self-test passed\n";
         return 0;
     } catch (const std::exception& error) {
-        std::cerr << "A1 native protocol self-test failed: " << error.what() << '\n';
+        std::cerr << "A1 serial protocol self-test failed: " << error.what() << '\n';
         return 1;
     }
 }

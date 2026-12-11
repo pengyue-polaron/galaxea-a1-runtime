@@ -19,7 +19,7 @@ from time import monotonic, time_ns
 from embodied_ops.operator_panel import sanitize_workflow_status
 from embodied_ops.runtime import CameraFrame
 
-from galaxea_a1_runtime.apps.observability.ipc import (
+from galaxea_a1_runtime.runtime.telemetry_ipc import (
     TelemetryIpcClient,
     TelemetrySnapshot,
     Transform,
@@ -198,7 +198,7 @@ class TeleopTelemetry:
                         DiagnosticFinding(
                             "A1/Telemetry",
                             DIAGNOSTIC_ERROR,
-                            "Noetic telemetry unavailable or stale",
+                            "A1 telemetry unavailable or stale",
                         )
                     )
                 ]
@@ -391,9 +391,8 @@ class TeleopTelemetry:
         }
 
     def _camera_diagnostic(self, now: float) -> DiagnosticFinding:
-        front, wrist = (self.frames.get(role) for role in _CAMERA_ROLES)
-        front_at = front.monotonic_s if front is not None else None
-        wrist_at = wrist.monotonic_s if wrist is not None else None
+        front_at = self.camera_stamps.get("front")
+        wrist_at = self.camera_stamps.get("wrist")
         cameras = self.system.cameras
         return camera_diagnostic(
             connected=self._camera_health_at is not None
@@ -409,7 +408,7 @@ class TeleopTelemetry:
             else abs(front_at - wrist_at),
             max_age_s=cameras.max_age_s,
             max_pair_skew_s=cameras.max_pair_skew_s,
-            error="Camera preview unavailable",
+            error="Camera Bridge health unavailable",
         )
 
     def _poll_telemetry(self) -> None:
@@ -425,9 +424,9 @@ class TeleopTelemetry:
                     {
                         "name": "a1-telemetry",
                         "level": 20 if snapshot is not None else 30,
-                        "message": "Noetic telemetry connected"
+                        "message": "A1 telemetry connected"
                         if snapshot is not None
-                        else "Noetic telemetry offline",
+                        else "A1 telemetry offline",
                         "seconds": time_ns() / 1e9,
                     }
                 )

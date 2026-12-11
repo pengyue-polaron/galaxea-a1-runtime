@@ -1,4 +1,4 @@
-"""Reset only A1 to one tracked pose through the staged safe runtime."""
+"""Reset only A1 to one tracked pose through the A1 Robot service."""
 
 from __future__ import annotations
 

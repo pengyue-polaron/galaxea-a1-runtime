@@ -18,7 +18,7 @@ from threading import Event, Lock, Thread
 
 from embodied_ops.artifacts import atomic_write_json
 
-from galaxea_a1_runtime.apps.observability.ipc import TelemetryIpcClient
+from galaxea_a1_runtime.runtime.telemetry_ipc import TelemetryIpcClient
 from galaxea_a1_runtime.apps.teleop.bag_contract import (
     CAPTURE_CLOCK,
     CAPTURE_CONTRACT,
