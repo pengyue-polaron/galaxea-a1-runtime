@@ -8,6 +8,11 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
+from embodied_ops.export_queue import (
+    load_recording_manifest as _load_manifest,
+    raw_recordings,
+    recordings_root as _recordings_root,
+)
 from galaxea_a1_runtime.apps.teleop.bag_contract import (
     CAPTURE_CONTRACT,
     MANIFEST_NAME,
@@ -24,7 +29,7 @@ class RemovedBag:
 
 
 def recordings_root(config) -> Path:
-    return config.collection.dataset_root.parent / "recordings"
+    return _recordings_root(config.collection.dataset_root.parent)
 
 
 def enforce_raw_retention(config, *, protect: Iterable[Path] = ()) -> list[RemovedBag]:
@@ -155,39 +160,6 @@ def announce_removals(removed: list[RemovedBag]) -> None:
             f"{item.path.parent.name}/{item.path.name} "
             f"({item.bytes_freed / 1e9:.2f} GB)"
         )
-
-
-def raw_recordings(root: Path) -> list[tuple[Path, dict[str, object]]]:
-    found: list[tuple[Path, dict[str, object]]] = []
-    for experiment in sorted(root.iterdir()):
-        if (
-            experiment.name.startswith(".")
-            or experiment.is_symlink()
-            or not experiment.is_dir()
-        ):
-            continue
-        for bag in sorted(experiment.iterdir()):
-            if bag.name.startswith(".") or bag.is_symlink() or not bag.is_dir():
-                continue
-            manifest = _load_manifest(bag)
-            if manifest is not None:
-                found.append((bag, manifest))
-    return found
-
-
-def _load_manifest(bag: Path) -> dict[str, object] | None:
-    try:
-        payload = json.loads((bag / MANIFEST_NAME).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    if not isinstance(payload, dict):
-        return None
-    expected = ("bag_id", "experiment", "status", "disposition")
-    if any(key not in payload for key in expected):
-        return None
-    if payload.get("experiment") != bag.parent.name:
-        return None
-    return payload
 
 
 def _is_abandoned(manifest: dict[str, object]) -> bool:

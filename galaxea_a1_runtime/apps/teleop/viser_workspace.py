@@ -19,7 +19,10 @@ from embodied_ops.workspace import (
 
 from galaxea_a1_runtime.apps.pi05.kitchen_preview import camera_preview
 from galaxea_a1_runtime.apps.teleop.collection_task import task_library
+from galaxea_a1_runtime.apps.teleop.export_queue import export_overview
 from galaxea_a1_runtime.apps.teleop.workflow_portal import add_workflow_routes
+from galaxea_a1_runtime.configuration.paths import TELEOP_CONFIG
+from galaxea_a1_runtime.teleop.config import load_teleop_config
 from galaxea_a1_runtime.runtime.operator_session import (
     OperatorSessionClient,
     OperatorSessionUnavailable,
@@ -132,6 +135,10 @@ def serve_workspace(system, telemetry) -> None:
         skill_server_url=DEFAULT_A1_SKILL_SERVER_URL,
     )
 
+    def _read_exports() -> dict:
+        config = load_teleop_config(repo_root / TELEOP_CONFIG, repo_root=repo_root)
+        return export_overview(config)
+
     run_workspace(
         workspace_cfg,
         auth=auth,
@@ -142,6 +149,7 @@ def serve_workspace(system, telemetry) -> None:
             control_enabled=bool(system.operator_panel.control_enabled),
         ),
         twin=telemetry.twin,
+        export_overview=_read_exports,
         extra_routes=_extra_routes,
         on_startup_message=f"A1 Workspace ready at http://{cfg.viser_bind}:{cfg.viser_port}",
     )

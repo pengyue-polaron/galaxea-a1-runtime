@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import hashlib
-from contextlib import contextmanager
-import fcntl
 import os
 from pathlib import Path
-import re
-from time import monotonic, sleep
+
+from embodied_ops.export_queue import (
+    MANIFEST_NAME,
+    CollectionExportBusy,
+    collection_export_lock,
+    lock_recording,
+    sync_path,
+)
 
 from galaxea_a1_runtime.apps.cameras.ros2_pipeline import (
     CAMERA_NAMESPACE,
@@ -19,43 +23,8 @@ from galaxea_a1_runtime.apps.cameras.ros2_pipeline import (
 from galaxea_a1_runtime.schema import BAG_CAPTURE_CONTRACT
 
 CAPTURE_CONTRACT = BAG_CAPTURE_CONTRACT
-MANIFEST_NAME = "episode.json"
 COLOR_ROLES = ("front", "wrist")
 MCAP_MAGIC = b"\x89MCAP0\r\n"
-
-
-class CollectionExportBusy(RuntimeError):
-    """Collection or another export already owns the processing lock."""
-
-
-@contextmanager
-def collection_export_lock(data_root: Path, *, wait_s: float = 0):
-    data_root.mkdir(parents=True, exist_ok=True)
-    with (data_root / ".collection-export.lock").open("a") as lock:
-        deadline = monotonic() + wait_s
-        while True:
-            try:
-                fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except BlockingIOError as exc:
-                if monotonic() >= deadline:
-                    raise CollectionExportBusy(
-                        "Collection or dataset export is already using the data pipeline."
-                    ) from exc
-                sleep(0.1)
-        yield
-
-
-@contextmanager
-def lock_recording(data_root: Path, bag_id: str, *, exclusive: bool = False):
-    if not isinstance(bag_id, str) or re.fullmatch(r"[0-9a-f]{32}", bag_id) is None:
-        raise ValueError("invalid raw bag identity")
-    folder = data_root / ".bag-recording-locks"
-    folder.mkdir(parents=True, exist_ok=True)
-    with (folder / f"{bag_id}.lock").open("a") as lock:
-        mode = fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH
-        fcntl.flock(lock.fileno(), mode | fcntl.LOCK_NB)
-        yield
 
 
 def source_topics(system, *, compressed_color: bool = True) -> dict[str, str]:
@@ -112,9 +81,18 @@ def completed_part(path: Path) -> bool:
         return stream.read(len(MCAP_MAGIC)) == MCAP_MAGIC
 
 
-def sync_path(path: Path) -> None:
-    fd = os.open(path, os.O_RDONLY)
-    try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)
+__all__ = [
+    "CAPTURE_CONTRACT",
+    "COLOR_ROLES",
+    "CollectionExportBusy",
+    "MANIFEST_NAME",
+    "MCAP_MAGIC",
+    "collection_export_lock",
+    "completed_part",
+    "config_fingerprint",
+    "file_digest",
+    "lock_recording",
+    "source_message_type",
+    "source_topics",
+    "sync_path",
+]
