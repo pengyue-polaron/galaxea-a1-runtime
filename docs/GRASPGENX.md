@@ -348,7 +348,7 @@ per-view distance statistics. The last pose is held out. It loads snapshots
 only and has no command publishers or motion controls.
 
 ```bash
-PYTHONPATH="$PWD:$PWD/external/embodied-ops/src" \
+PYTHONPATH="$PWD" \
 external/graspgenx/.venv/bin/python \
   -m galaxea_a1_runtime.apps.graspgenx.registration_view \
   --system configs/system/a1.toml \

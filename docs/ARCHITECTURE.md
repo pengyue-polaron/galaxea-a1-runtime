@@ -31,7 +31,7 @@ galaxea_a1_runtime.apps
   `inference/` owns the A1 inference transports.
 - `runtime/` and `hardware/` adapt pure decisions to ROS, RealSense, serial, and
   process APIs.
-- The pinned `external/embodied-ops` package owns the standard CLI presentation,
+- The PyPI `embodied-ops` package owns the standard CLI presentation,
   collection interaction, reset-point contract, streaming leading-stillness
   trimming, task selection, evaluation progress, strict Operator
   Panel catalog and Web presentation, contract digests, verified external
@@ -114,7 +114,7 @@ Ownership is exclusive:
 
 | Config | Owns |
 | --- | --- |
-| System | devices, ROS topics, cameras, physical limits, relay/startup safety, the A1 Robot service contract, and the Operator Panel, Viser, and Foxglove endpoints |
+| System | devices, ROS topics, cameras, physical limits, relay/startup safety, the A1 Robot service contract, and the Operator Panel and Web Workspace endpoints |
 | Teleop | leader identity/mapping and collection behavior |
 | Pose | reset targets and reset motion behavior |
 | Dataset | source/output packaging and conversion policy |
@@ -252,7 +252,7 @@ ROS 1 state/status/command topics
 Camera Bridge IPC + private Operator Session
   -> native ROS 2 previews, diagnostics, and sanitized workflow heartbeat
 Read-only ROS 2 telemetry
-  -> Teleop Viser / scoped Foxglove WebSocket
+  -> Unified Web Workspace (`embodied-ops[web]`)
 
 Teleop Viser collection button
   -> current-user Unix Operator Session with exact run id and input revision
@@ -276,18 +276,14 @@ the declared action. Stop is scoped to that run.
 Reset enters the collector's tracked staged-reset path.
 
 The ROS 2 adapter publishes previews, diagnostics, and a sanitized workflow
-heartbeat. The independent Foxglove bridge is read-only and uses System-derived
-topic and asset grants. It denies service calls, parameters, client
-publication, and client-advertised topics. The generated Foxglove layout is
-published as **Galaxea A1 Operations** by the path-scoped workflow on `main`.
+heartbeat.
 
 The A1 Runtime reuses one ROS master, one ROS 1 telemetry adapter, one one-way
-bridge and one native observation node with independently managed viewer
-containers. Teleop starts Viser automatically. The general camera workflow
-continues to start Foxglove. Ordinary execution shutdown preserves cameras and
-observability across runtime transitions. The camera stop workflow stops cameras
-and Foxglove. The workspace stays available. Joint feedback appears when the owning
-runtime supplies it. The GraspGenX application owns its existing Viser viewers.
+bridge and one native observation node. Ordinary execution shutdown preserves
+cameras and observability across runtime transitions. The camera stop workflow
+stops cameras and the observation stack while the workspace stays available.
+Joint feedback appears when the owning runtime supplies it. The GraspGenX
+application owns its existing Viser viewers.
 
 The managed host service owns a single Operator Session over a Unix socket.
 The password-protected workspace renders its controls on the same browser
@@ -296,8 +292,8 @@ A1 feedback workflow starts and owns a managed driver until stopped. It
 subscribes to the same display feedback as collection. Managed driver startup
 holds a host lock while checking for another running driver and creating its
 container. The
-repository-independent `embodied_ops.operator_panel` package in the pinned
-`external/embodied-ops` repository owns the versioned catalog schema,
+repository-independent `embodied_ops.operator_panel` package (installed from
+PyPI as `embodied-ops`) owns the versioned catalog schema,
 subprocess supervision, and a small child presentation protocol for input
 readiness and typed progress. Child events and workflow-status snapshots have
 independent versioned envelopes; each workflow run has a stable UUID, monotonic

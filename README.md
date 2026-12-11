@@ -22,7 +22,7 @@ This repository is the composition root for the Galaxea A1 platform. It owns **A
 - **Teleoperation and LeRobot recording**: Pair the A1 with a modified SO-101 leader; `just collect` records synchronized MCAP bags and exports canonical LeRobotDataset v3.0.
 - **Unified Skills & MCP (ROS-free)**: Expose guarded A1 manipulation skills over the shared `embodied-ops` HTTP (`/api/skills/*`, `/api/camera/{role}.jpg`) and MCP stdio contracts (`just skill-server`, `just skill-mcp`) with zero ROS imports.
 - **Policy and grasp deployment**: Run LingBot, OpenPI pi0.5, and continuous GraspGenX pick-and-place through unified streaming and timed-chunk interfaces.
-- **Live observability**: Monitor cameras, URDF joint feedback, diagnostics, and logs in Teleop Viser or Foxglove.
+- **Live observability**: Monitor cameras, 3D joint feedback, skills, diagnostics, and logs in the unified Web Workspace (`:8767`).
 
 ---
 
@@ -132,7 +132,7 @@ Build the ROS 2 Jazzy observation bridge with `just ros2-setup`, enable the web 
 just collect <experiment> "<exact prompt>"
 ```
 
-Use **Start collection** in Viser or `just collect-cli <experiment> "<exact prompt>"` for terminal keys. For read-only monitoring, `just cameras start` exposes the Foxglove endpoint at `ws://<runtime-host>:8766` using the **Galaxea A1 Operations** layout.
+Use **Start collection** in the Web Workspace (`:8767`) or `just collect-cli <experiment> "<exact prompt>"` for terminal keys. For read-only monitoring without starting an app, `just cameras start` brings up the persistent camera and telemetry observation stack.
 
 ---
 
@@ -147,7 +147,7 @@ Use **Start collection** in Viser or `just collect-cli <experiment> "<exact prom
 
 | Package | Responsibility |
 | --- | --- |
-| [embodied-ops](https://github.com/pengyue-polaron/embodied-ops) | Shared zero-dependency runtime snapshots, camera preview/reader, guarded HTTP/MCP skills, inference leases, operator panel, Foxglove layouts, and dataset mechanics |
+| [embodied-ops](https://github.com/pengyue-polaron/embodied-ops) | Shared PyPI package providing runtime snapshots, camera preview/reader, guarded HTTP/MCP skills, inference leases, unified Web Workspace & operator panel, background export queue, and dataset mechanics |
 | [lerobot-robot-galaxea-a1](https://github.com/pengyue-polaron/lerobot-robot-galaxea-a1) | Auto-discovered LeRobot `Robot` client talking over `galaxea-a1-runtime-protocol` |
 | [lerobot-teleoperator-galaxea-a1-so-leader](https://github.com/pengyue-polaron/lerobot-teleoperator-galaxea-a1-so-leader) | Auto-discovered LeRobot `Teleoperator` for the modified SO-101 leader |
 
@@ -182,7 +182,7 @@ The reference workstation pairs a Galaxea A1 follower with a modified SO-101 lea
 | Document | Covers |
 | --- | --- |
 | [ROS-Light & Unified Architecture](docs/DEROS_ARCHITECTURE.md) | `embodied-ops` v0.13 unification, ROS boundary, ROS-free Skills/MCP, and OpenArm parity |
-| [ROS 2 Observation & Cameras](docs/ROS2.md) | ROS 2 Jazzy camera pipeline, Foxglove bridge, and observation containers |
+| [ROS 2 Observation & Cameras](docs/ROS2.md) | ROS 2 Jazzy camera pipeline and observation containers |
 | [A1 OptControl](docs/CONTROL_AND_KINEMATICS.md) | Controller architecture, dynamics, VLA streaming, and hardware A/B benchmarks |
 | [Runbook](docs/RUNBOOK.md) | Setup, operation, expected results, and recovery |
 | [Safety](docs/SAFETY.md) | Control paths, fail-closed relay invariants, and debug constraints |

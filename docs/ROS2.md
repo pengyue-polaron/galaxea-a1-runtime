@@ -14,7 +14,7 @@ D455 / D405 -> official RealSense ROS 2 nodes
                            -> atomic source-stamped camera pair
                                -> model/collection IPC boundary
                                -> paired video recorder
-                               -> Web preview / native ROS 2 telemetry for Viser and Foxglove
+                               -> Web preview / native ROS 2 telemetry for Web Workspace
 ```
 
 One System configuration owns the serials, stream settings, crop, freshness,
@@ -73,9 +73,8 @@ are not committed. No robot driver was started and no motion command was sent.
 ## Native observation and operator plane
 
 A native Jazzy node owns camera previews, combined diagnostics, and sanitized
-workflow status. Teleop Viser subscribes to telemetry and sends collection
+workflow status. The unified Web Workspace subscribes to telemetry and sends collection
 actions to the private Operator Session with the exact run and input revision.
-The upstream `ros-jazzy-foxglove-bridge` provides read-only monitoring.
 
 ```text
 Vendor ROS 1 state / command messages
@@ -83,8 +82,8 @@ Vendor ROS 1 state / command messages
   -> ROS 2 diagnostics, joint state, and TF
 Atomic camera IPC + private Operator Session
   -> ROS 2 previews and workflow heartbeat
-ROS 2 observation topics -> Viser / Foxglove
-Viser collection buttons -> current-user Operator Session
+ROS 2 observation topics -> Unified Web Workspace
+Workspace buttons -> current-user Operator Session
 ```
 
 The bridge runs in Ubuntu 24.04/Jazzy with a separately source-built ROS 1 client stack.
@@ -106,14 +105,11 @@ Loss of the legacy diagnostics stream is displayed as an error; absent arm data
 is never synthesized. Preview images retain each member's source ROS timestamp.
 
 `ros2.domain_id` now owns the whole ROS 2 graph; the old camera-specific key is
-rejected. All managed ROS 2 processes use local-host discovery. The vendor mesh
-package is registered in an ephemeral ament index inside the Foxglove container;
-only the configured URDF and its exact mesh URIs are retrievable. No vendor code
-or libraries are sourced into Jazzy. The bridge denies client publication, ROS service calls, and parameter access.
+rejected. All managed ROS 2 processes use local-host discovery. No vendor code
+or libraries are sourced into Jazzy.
 
 `just ros2-setup` builds both the Jazzy and bridge images. `just cameras start`
-ensures the camera and Foxglove observation stack. `just viser restart` and
-`just foxglove restart` restart individual viewers. `just stop` preserves them. `just cameras stop` closes the
+ensures the camera and observation stack. `just stop` preserves them. `just cameras stop` closes the
 camera and all observation containers, retaining a shared ROS master if another
 managed runtime still uses it. Startup checks actual diagnostic delivery on both
 sides of the bridge before declaring readiness.

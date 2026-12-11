@@ -243,8 +243,7 @@ just setup
 just check
 ```
 
-`just check` runs the static doctor, shell syntax/style checks, and the generated
-Foxglove layout verification. Individual app preflights stay with their app command
+`just check` runs the static doctor and shell syntax/style checks. Individual app preflights stay with their app command
 instead of being repeated here. `just models` is an optional deployment
 preflight; missing checkpoints do not block Teleop collection.
 
@@ -267,7 +266,7 @@ System config. Resolve missing devices, stale frames, wrong image shapes, or USB
 bandwidth failures before continuing.
 
 Start or verify the persistent scoped LAN monitor once. This command also
-ensures the shared roscore, telemetry adapter, and Foxglove Bridge:
+ensures the shared roscore and telemetry adapter:
 
 ```bash
 just cameras
@@ -289,7 +288,7 @@ temporarily stops the bridge so it can exercise camera construction and USB/FPS
 checks, then restarts it. Normal inference and collection do not perform this
 handoff.
 
-To close Camera Bridge, the camera preview, and the read-only Foxglove endpoint:
+To close Camera Bridge and the camera preview:
 
 ```bash
 just cameras stop
@@ -359,11 +358,6 @@ starting the driver, tracker, relay, or camera owner. `just viser status`,
 `just viser logs`, `just viser restart`, and `just viser stop` manage the
 viewer. Use the runtime host's LAN address from another device.
 
-For other workflows, Foxglove remains available for read-only monitoring.
-Connect to `ws://<runtime-host>:8766` and select **Galaxea A1 Operations** or
-import [the tracked layout](../foxglove/layouts/a1_observability.json).
-Pushes to `main` publish the generated layout to the organization.
-
 To open the session and select its prompt:
 
 ```bash
@@ -430,18 +424,11 @@ arm. No `CameraInfo` or camera-to-robot calibration is currently tracked, so the
 layout keeps images in 2D panels instead of inventing a 3D camera transform.
 
 The shared observation stack survives `just stop`. Use `just cameras stop` to
-close the camera owner and Foxglove. The authenticated workspace and its local
-workflow service remain available. Use `just foxglove status`, `just foxglove logs`,
-`just foxglove restart`, and `just foxglove stop` to manage the Foxglove endpoint.
-
-Foxglove is trusted-LAN telemetry only. The bridge grants the configured topic
-and asset allowlists and denies ROS service calls, client publication, parameter
-access, and client-advertised topics. Regenerate the tracked layout with
-`just foxglove-layout` after changing System topics, joint names, or the URDF.
-Restart the affected camera and observation processes when changing their
-shared System configuration. Custom System files require the
-`observability.viser_bind` and `observability.viser_port` keys and should
-remove the former `operator_panel.services` table.
+close the camera owner and observation containers. The Web Workspace and its local
+workflow service remain available. Restart the affected camera and observation
+processes when changing their shared System configuration. Custom System files
+require the `observability.viser_bind` and `observability.viser_port` keys and
+should remove the former `operator_panel.services` table.
 
 ### Persistent web workspace
 
@@ -565,9 +552,8 @@ authentication. Bind it only on a trusted LAN, restrict port `8765` with the
 host firewall when the LAN is shared, and never proxy or port-forward it. The
 separate Camera Web remains read-only and has no control endpoints.
 
-The reusable Web/process/configuration core is provided by the pinned
-`embodied-ops` dependency and documented in its
-[`operator_panel/README.md`](../external/embodied-ops/src/embodied_ops/operator_panel/README.md).
+The reusable Web/process/configuration core is provided by the PyPI
+[`embodied-ops`](https://github.com/pengyue-polaron/embodied-ops) dependency.
 Another repository provides its own adapter and child input announcements;
 A1-specific loaders and commands are not part of that core.
 
@@ -596,8 +582,7 @@ just rosbag stop
 The recorder does not publish commands. It records the configured state,
 target, staged, host, relay, gripper, telemetry-camera, mirror, diagnostics, and
 TF topics under `outputs/rosbags/`. Stop it with `just rosbag stop` so the active
-bag is finalized cleanly. These bags can be opened directly in Foxglove with the
-same committed layout.
+bag is finalized cleanly.
 
 ## 3. Reset and Teleop acceptance
 
@@ -1482,11 +1467,6 @@ Motion events `settle_start`, `settle_complete`, and
 the camera capture lower bound; measured mode also records motion ranges. Full paired video and feedback remain
 recorded. To disable it, replace the table with only `enabled = false`. The same
 enabled/disabled schema rule applies to `[execution.ik_subgoal]`.
-
-The validated native Foxglove bridge is 3.5.0 and negotiates `foxglove.sdk.v1`.
-Use a Foxglove client supporting this protocol; clients that offer only the old
-`foxglove.websocket.v1` handshake receive HTTP 400. This is a local WebSocket
-connection, not an automatic upload to Foxglove cloud storage.
 
 ### Conversational GraspGenX pick
 

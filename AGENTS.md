@@ -55,7 +55,7 @@ Default Hugging Face joint releases to per-frame relative targets on `main`, wit
   do not shadow configuration with CLI/environment defaults or hidden clamps.
 - Ownership flows `scripts -> apps -> runtime/hardware/policies -> config/schema/safety`.
   Entrypoints are thin; state lives in `galaxea_a1_runtime/apps/`. Shared operations
-  belong in pinned `external/embodied-ops`; A1 adapters and hardware stay here.
+  belong in the PyPI `embodied-ops` package; A1 adapters and hardware stay here.
   Do not patch `third_party/lerobot` for A1 behavior.
 - Use `configure_ros1_python` before ROS1 imports. Shared runtime modules remain
   Python 3.11-parseable; heavy optional imports stay lazy.

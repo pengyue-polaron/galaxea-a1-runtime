@@ -36,6 +36,23 @@ def build_a1_workflow_launch(
     repo_root: Path, workflow: str, values: dict[str, Any]
 ) -> WorkflowLaunch:
     root = repo_root.resolve()
+    if workflow == "skill-server":
+        backend = str(values.get("backend", "dryrun")).strip().lower()
+        if backend not in {"dryrun", "real"}:
+            raise ValueError("skill-server backend must be dryrun or real")
+        return WorkflowLaunch(
+            workflow="skill-server",
+            name=f"skill-server:{backend}",
+            command=(
+                sys.executable,
+                "-u",
+                "-m",
+                "galaxea_a1_runtime.apps.skills.service",
+                "--backend",
+                backend,
+            ),
+        )
+
     if workflow == "leader-reset":
         return WorkflowLaunch(
             workflow="leader-reset",

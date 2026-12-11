@@ -335,6 +335,25 @@ def _workflow_forms(
     )
     extensions = [
         {
+            "id": "skill-server",
+            "label": "Skill Server",
+            "eyebrow": "CONTROL",
+            "title": "Start A1 Skill Server",
+            "description": "Start the ROS-free HTTP Skill Server for 3D View execution and Skills.",
+            "submit_label": "Start Skill Server",
+            "fields": [
+                select_field(
+                    "backend",
+                    "Backend",
+                    [
+                        {"value": "dryrun", "label": "Dry-run (sim)"},
+                        {"value": "real", "label": "Real robot"},
+                    ],
+                    default="dryrun",
+                )
+            ],
+        },
+        {
             "id": "leader-reset",
             "label": "Leader reset",
             "eyebrow": "DEVICES",
@@ -431,7 +450,7 @@ def _workflow_forms(
     available_extensions = [
         form
         for form in extensions
-        if form["id"] in {"driver", "leader-inspect", "leader-reset"}
+        if form["id"] in {"skill-server", "driver", "leader-inspect", "leader-reset"}
         or (deployment_options if form["id"] == "evaluate" else batch_options)
     ]
     if inference is not None:

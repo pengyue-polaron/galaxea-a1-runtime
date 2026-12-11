@@ -240,16 +240,12 @@ additional gripper bit latches `FAULT`.
 - The configuration-independent shutdown fallback may stop only marked
   repository-owned containers, host process groups, and tmux sessions. Normal
   `just stop` preserves the marked camera monitor and its shared
-  roscore, telemetry bridge, native ROS 2 observation, and viewers. Explicit `just cameras stop`
-  closes camera acquisition and Foxglove. It leaves the authenticated workspace
+  roscore, telemetry bridge, and native ROS 2 observation. Explicit `just cameras stop`
+  closes camera acquisition and observation containers. It leaves the workspace
   and any active execution runtime under their existing owners.
 - The camera preview is read-only LAN HTTP/MJPEG. It has no authentication or
   encryption and must not be port-forwarded or gain control endpoints.
-- Foxglove is a read-only trusted-LAN view. Exact topic and asset allowlists
-  constrain its access. ROS services, client publication, client-advertised
-  topics, and parameter access are denied.
-- The Teleop Viser workspace uses password-authenticated HTTP on the trusted
-  LAN. HTTP traffic is unencrypted. It subscribes to ROS 2 display topics and communicates with the
+- The Web Workspace runs on the trusted LAN. HTTP traffic is unencrypted. It subscribes to ROS 2 display topics and communicates with the
   current-user Operator Session. Its episode buttons
   use the exact active collection run, semantic phase, declared action,
   and input revision shown in the browser. Reset, discard, and session stop
