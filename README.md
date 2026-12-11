@@ -47,7 +47,7 @@ The default runtime replaces the official `mobiman/jointTracker_demo_node` with 
 ### Fast Motion, Far Reach, and Vibration Rejection
 
 <p align="center">
-  <img src="docs/assets/a1_control/ab_side_by_side.gif" width="84%" alt="Zoomed side-by-side comparison of Official Controller shaking and drifting vs A1 OptControl gliding smoothly">
+  <img src="docs/assets/a1_control/ab_side_by_side.webp" width="84%" alt="Zoomed side-by-side comparison of Official Controller shaking and drifting vs A1 OptControl gliding smoothly">
 </p>
 
 <p align="center">
@@ -57,7 +57,7 @@ The default runtime replaces the official `mobiman/jointTracker_demo_node` with 
 ### Repeatability and Unmodeled Payload Adaptation
 
 <p align="center">
-  <img src="docs/assets/a1_control/water_bottle_payload.gif" width="84%" alt="Zoomed heavy water bottle lift test showing Official Controller constant sag vs A1 OptControl online adaptation">
+  <img src="docs/assets/a1_control/water_bottle_payload.webp" width="84%" alt="Zoomed heavy water bottle lift test showing Official Controller constant sag vs A1 OptControl online adaptation">
 </p>
 
 <p align="center">
@@ -67,7 +67,7 @@ The default runtime replaces the official `mobiman/jointTracker_demo_node` with 
 ### Continuous GraspGenX Pick, Lift, and Place
 
 <p align="center">
-  <img src="docs/assets/a1_control/graspgenx_fluid_pick.gif" width="60%" alt="Continuous zero-stop GraspGenX multi-object pick, lift, and place with A1 OptControl">
+  <img src="docs/assets/a1_control/graspgenx_fluid_pick.webp" width="60%" alt="Continuous zero-stop GraspGenX multi-object pick, lift, and place with A1 OptControl">
 </p>
 
 See [A1 OptControl](docs/CONTROL_AND_KINEMATICS.md) for the controller architecture, single-source parameter export, and full benchmark details.
@@ -76,9 +76,11 @@ See [A1 OptControl](docs/CONTROL_AND_KINEMATICS.md) for the controller architect
 
 ## Quick Start
 
+Requires **Python 3.12** (`uv`), **Docker** (for the ROS 1 Noetic hardware driver and ROS 2 camera/telemetry containers), and the 2 Git submodules under `external/`. On CPU-only dev machines, pass `UV_TORCH_BACKEND=cpu just setup` to avoid downloading CUDA wheels.
+
 ```bash
 git submodule update --init --recursive
-just setup
+just setup                         # Or `UV_TORCH_BACKEND=cpu just setup` on headless/CPU hosts
 just ros2-setup
 docker compose -f docker-compose.a1-noetic.yml build a1-noetic
 just check
@@ -124,32 +126,33 @@ See [ROS-Light & Unified Architecture](docs/DEROS_ARCHITECTURE.md) for the exact
 
 ---
 
-## Teleop Viser & Collection
+## Unified Web Workspace & Collection
 
-Build the ROS 2 Jazzy observation bridge with `just ros2-setup`, enable the web workspace with `just web-setup`, and sign in at `http://<runtime-host>:8767` on the trusted LAN.
+Build the ROS 2 observation bridge with `just ros2-setup`, enable the unified Web Workspace (`embodied-ops[web]`) with `just web-setup`, and open `http://<runtime-host>:8767` on the trusted LAN.
 
 ```bash
 just collect <experiment> "<exact prompt>"
 ```
 
-Use **Start collection** in the Web Workspace (`:8767`) or `just collect-cli <experiment> "<exact prompt>"` for terminal keys. For read-only monitoring without starting an app, `just cameras start` brings up the persistent camera and telemetry observation stack.
+Use **Start collection** in the Web Workspace (`:8767`) or `just collect-cli <experiment> "<exact prompt>"` for terminal keys. Live collection writes immutable raw MCAP recordings and exports canonical LeRobotDataset v3.0 in the background via `embodied_ops.export_queue` (`IdleExportWorker`). For read-only monitoring without starting an app, `just cameras start` brings up the persistent camera and telemetry observation stack.
 
 ---
 
-## Supported Baseline & Package Boundaries
+## Supported Baseline & Dependencies
 
 | Component | Baseline |
 | --- | --- |
 | Motion controller | A1 OptControl native C++17 controller with `vendor` fallback |
-| Host runtime | Python 3.12 with isolated Python 3.11 OpenPI backend |
-| Robot framework | LeRobot 0.6 with LeRobotDataset v3.0 canonical recording |
-| Hardware boundary | ROS 1 Noetic control container and ROS 2 Jazzy camera and observation containers |
+| Host runtime | Python 3.12 (`uv`), PyPI `embodied-ops[lerobot-dataset,web]>=0.14.4`, with isolated Python 3.11 OpenPI / GraspGenX backends |
+| Robot framework | Vendored LeRobot 0.6 (`third_party/lerobot`) with LeRobotDataset v3.0 canonical recording |
+| Hardware boundary | ROS 1 Noetic control container (`docker-compose.a1-noetic.yml`) and ROS 2 camera/observation containers (`docker/ros2`, `docker/ros1-bridge`) |
 
-| Package | Responsibility |
-| --- | --- |
-| [embodied-ops](https://github.com/pengyue-polaron/embodied-ops) | Shared PyPI package providing runtime snapshots, camera preview/reader, guarded HTTP/MCP skills, inference leases, unified Web Workspace & operator panel, background export queue, and dataset mechanics |
-| [lerobot-robot-galaxea-a1](https://github.com/pengyue-polaron/lerobot-robot-galaxea-a1) | Auto-discovered LeRobot `Robot` client talking over `galaxea-a1-runtime-protocol` |
-| [lerobot-teleoperator-galaxea-a1-so-leader](https://github.com/pengyue-polaron/lerobot-teleoperator-galaxea-a1-so-leader) | Auto-discovered LeRobot `Teleoperator` for the modified SO-101 leader |
+| Package | Source | Responsibility |
+| --- | --- | --- |
+| [embodied-ops](https://github.com/pengyue-polaron/embodied-ops) (`>=0.14.4`) | PyPI | Shared runtime snapshots, `ThreadedCameraPreviewServer` / `HttpCameraReader`, guarded HTTP/MCP skills, inference leases, unified Web Workspace (`WorkflowProvider`) & operator panel, `IdleExportWorker`, `AtomicLeRobotEpisode`, and LeRobot v3/v2.1 mechanics |
+| [lerobot-robot-galaxea-a1](https://github.com/pengyue-polaron/lerobot-robot-galaxea-a1) | Git submodule (`external/`) | Auto-discovered LeRobot `Robot` client talking over `galaxea-a1-runtime-protocol` |
+| [lerobot-teleoperator-galaxea-a1-so-leader](https://github.com/pengyue-polaron/lerobot-teleoperator-galaxea-a1-so-leader) | Git submodule (`external/`) | Auto-discovered LeRobot `Teleoperator` for the modified SO-101 leader |
+| `A1_SDK` & `lerobot` | Vendored (`third_party/`) | Pinned vendor Galaxea A1 SDK and unpatched LeRobot 0.6.0 baseline |
 
 ---
 
