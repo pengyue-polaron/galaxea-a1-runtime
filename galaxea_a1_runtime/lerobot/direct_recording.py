@@ -230,9 +230,11 @@ class DirectLeRobotEpisode:
         # can deadlock and provides little value for an operator-confirmed save.
         self._tx = AtomicLeRobotEpisode(
             target_root=self.identity.target_root,
-            prepare_existing=lambda: validate_direct_dataset_provenance(
-                self.identity, self.provenance
-            ).total_episodes,
+            prepare_existing=lambda: (
+                validate_direct_dataset_provenance(
+                    self.identity, self.provenance
+                ).total_episodes
+            ),
             create_backend=lambda staging: create_lerobot_dataset(
                 config=DatasetConfig(
                     repo_id=self.identity.repo_id,
