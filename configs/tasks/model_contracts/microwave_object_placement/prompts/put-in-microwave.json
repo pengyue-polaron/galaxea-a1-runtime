@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "order": 10,
+  "id": "put-in-microwave",
+  "prompt": "Put the object in the microwave.",
+  "distribution": "train"
+}

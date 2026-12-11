@@ -1,0 +1,16 @@
+default = "pi05"
+profile_sha256 = "7909a2caa8cc3c8135aac22b198ec5516d423e974642c563070e542fb1671dbb"
+
+[checkpoints.pi05]
+path = "models/checkpoints/g1-milk-pi05-raw-2500"
+sha256 = "50e0b52518e90f89df4a7a10e5cf45d33cfd1b014f7412db1d1160afae2ace1e"
+adapter_sha256 = "594d365ac6d2074c54d4c3a7763c23dcd6bd58329f969c871c498a6b79400a72"
+
+[checkpoints.eric-reverse]
+path = "models/checkpoints/g1-milk-eric-large-ema-2500"
+sha256 = "47f3ff043040cd9007ccf4111e914d5edce01c1131667b74004bd4dbe22c38dd"
+adapter_sha256 = "e33160ce01676732fd428d14141e15329faf0bf7214e77e10259c55c7d52469a"
+
+[tasks]
+grasp-and-lift = "Grasp and lift the milk bottle with the right hand."
+push-over = "Push the milk bottle over sideways so that it lies roughly horizontally with its cap pointing to the right in the camera view."

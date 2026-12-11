@@ -469,6 +469,11 @@ Formal collection records authoritative rosbag2 MCAP episodes under
 configuration hashes/snapshots, operator boundaries and disposition. The
 read-only standard observation bridge includes named joint targets; recording
 never owns control publishers. Discard and failure preserve the raw episode.
+Finalized saves carry a durable automatic export request. The workspace runs
+an independent hardware-free exporter while idle. The collector and exporter
+hold an exclusive shared-data lock, and interrupted exports can resume from
+the manifest. A completed source timing sidecar makes retries idempotent
+even when publication precedes writing the export result.
 
 After Save, a network-isolated Jazzy reader decodes the original messages.
 The ROS-free alignment layer constructs an integer-nanosecond grid at collection
@@ -476,6 +481,11 @@ FPS, selects bounded synchronized camera pairs, interpolates state (SLERP for
 quaternions) and holds the most recent valid command. It never compresses missing
 frames out of the time axis. Repeated image selection is recorded explicitly.
 Leading stillness removes only a prefix. All raw frames remain in the bag.
+Offline slices retain the full raw bag identity and record their selected
+half-open bounds separately. Slices have their own integer time grid and select
+images from within those bounds. State interpolation and causal commands can
+use bounded samples at the edges. Only nonoverlapping intervals of the same raw
+bag can be included in a single dataset.
 
 The converter writes `galaxea_a1_lerobot_dataset_v3_v3` under
 `data/datasets/EXPERIMENT/` with capture contract `rosbag2_mcap_aligned_v1`.

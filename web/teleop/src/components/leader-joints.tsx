@@ -87,12 +87,11 @@ export default function LeaderJoints({ telemetry }: { telemetry: Telemetry | nul
 
   return (
     <section className="leader-joints">
-      <header className="page-heading">
-        <h1>Leader joints</h1>
+      <div className="leader-status">
         <Status role="status" tone={ready ? "ok" : failed ? "error" : "neutral"}>
           {resetRun ? resetState : ready ? "Reading · torque off" : inspecting ? "Waiting for readings" : failed ? "Read failed" : "Idle"}
         </Status>
-      </header>
+      </div>
       <p>Support the arm and move one physical joint at a time. Set a fresh baseline before each check.</p>
       <div className="workflow-actions">
         {resetting ? (

@@ -12,6 +12,7 @@ from embodied_ops.operator_panel import OperatorPanelApplication
 from embodied_ops.operator_panel.terminal import WorkflowTerminal
 
 from galaxea_a1_runtime.console import info, success
+from galaxea_a1_runtime.apps.teleop.export_queue import IdleExportWorker
 from galaxea_a1_runtime.apps.teleop.interaction import A1_COLLECTION_INTERACTION
 
 from .adapter import A1OperatorPanelAdapter
@@ -27,11 +28,15 @@ def serve_operator_session(repo_root: Path) -> int:
 
     adapter = A1OperatorPanelAdapter(repo_root)
     application = OperatorPanelApplication(adapter)
-    session = OperatorSessionServer(application, devices=adapter.devices)
+    session = OperatorSessionServer(
+        application, devices=adapter.devices, reference=adapter.reference
+    )
+    exports = IdleExportWorker(repo_root.resolve())
     session.start()
     success("Local Operator Session is ready.")
     try:
         while session.exception() is None:
+            exports.tick(idle=not application.workflow.snapshot()["active"])
             time.sleep(0.2)
         raise RuntimeError(
             "Operator Session stopped unexpectedly"
@@ -40,7 +45,10 @@ def serve_operator_session(repo_root: Path) -> int:
         return 0
     finally:
         try:
-            session.close()
+            try:
+                session.close()
+            finally:
+                exports.close()
         finally:
             snapshot = application.workflow.snapshot()
             if snapshot["active"]:
@@ -99,7 +107,9 @@ def _run_owned_collection(
     cli_mode: bool,
 ) -> int:
     application = OperatorPanelApplication(adapter)
-    session = OperatorSessionServer(application, devices=adapter.devices)
+    session = OperatorSessionServer(
+        application, devices=adapter.devices, reference=adapter.reference
+    )
     try:
         session.start()
         status = application.start({"workflow": "collect", "values": values})

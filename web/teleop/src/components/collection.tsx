@@ -5,7 +5,7 @@ import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
 import { FormMessage, Status, type Confirm, type Tone } from "@/components/feedback"
 import { CollectionSetup, Destination } from "@/components/task-picker"
-import { json, useCommand } from "@/lib/api"
+import { json, useCommand, usePoll } from "@/lib/api"
 import type { useCatalog } from "@/lib/catalog"
 import { inputGate, type CollectionStatus } from "@/lib/contracts"
 
@@ -29,6 +29,20 @@ const confirmations: Record<string, Parameters<Confirm>[0]> = {
   discard: { title: "Discard this recording", description: "Discard this recording and reset the arm to the start position.", action: "Discard episode" },
   stop: { title: "End session", description: "End this collection and stop its driver.", action: "End session" },
 }
+
+type ExportOverview = {
+  pending: number
+  latest: { task: string; state: "queued" | "exported" | "needs_review" | "failed" | "stationary"; detail?: string; stored_frames?: number } | null
+}
+
+const exportLabels: Record<NonNullable<ExportOverview["latest"]>["state"], { label: string; tone?: Tone }> = {
+  queued: { label: "Export pending" },
+  exported: { label: "Exported", tone: "ok" },
+  needs_review: { label: "Needs review", tone: "warning" },
+  failed: { label: "Export failed", tone: "error" },
+  stationary: { label: "No movement detected" },
+}
+
 function recordingClock(seconds: number) {
   const elapsed = Math.floor(seconds)
   const fields = [Math.floor(elapsed / 3600), Math.floor(elapsed / 60) % 60, elapsed % 60]
@@ -45,6 +59,7 @@ export function Collection({ status, enabled, registry, confirm, openOperations 
   const command = useCommand()
   const workflow = status?.available ? status : null
   const session = workflow?.workflow === "collect" ? workflow : null
+  const { value: exports } = usePoll<ExportOverview>("/api/collection/exports", 2500, !workflow?.active)
   const driver = workflow?.active && workflow.workflow === "driver" ? workflow : null
   const revision = workflow ? `${workflow.run_id}:${workflow.revision}` : null
   const [submitted, setSubmitted] = useState<string | null>(null)
@@ -65,6 +80,8 @@ export function Collection({ status, enabled, registry, confirm, openOperations 
   const destination = progress.find(({ id }) => id === "destination")?.detail
   const episode = progress.find(({ id }) => id === "collection")
   const elapsed = progress.find(({ id }) => id === "capture")?.current
+  const lastSaved = progress.find(({ id }) => id === "raw-saved")?.detail
+  const lastExport = exports?.latest
   const activity = episode?.phase || progress.at(-1)?.phase
   const phase = session?.input_phase || (activity === "ready" ? "" : activity) || ""
   const display = session ? phases[session.state] || phases[phase] || { label: "Starting" } : null
@@ -106,6 +123,8 @@ export function Collection({ status, enabled, registry, confirm, openOperations 
               {saving && <span className="recording-clock" aria-label="Elapsed recording time">{recordingClock(elapsed ?? 0)}</span>}
             </div>
             {phase === "preparing" && <p className="muted">Hold still until recording starts.</p>}
+            {lastSaved && (phase === "review" || phase === "ready") &&
+              <p className="muted" aria-live="polite">{lastSaved}</p>}
             <div className="capture-controls">
               <div className="capture-actions" data-choice={phase === "review" ? "" : undefined}>
                 {actions.has(primary) && (
@@ -159,12 +178,20 @@ export function Collection({ status, enabled, registry, confirm, openOperations 
               <Button variant="ghost" size="sm" onClick={openOperations}>View error <ArrowRight /></Button>
             </div>
           )}
+          {lastExport && (
+            <div className="capture-status" aria-live="polite">
+              <Status tone={exportLabels[lastExport.state].tone}>{exportLabels[lastExport.state].label}</Status>
+              <span>{lastExport.task}</span>
+              {lastExport.detail && <span>{lastExport.detail}</span>}
+              {(exports?.pending ?? 0) > 1 && <span>{exports?.pending} pending</span>}
+            </div>
+          )}
         </>
       )}
-      {progress.some(({ id }) => id !== "destination") && session?.active && (
+      {progress.some(({ id }) => id !== "destination" && id !== "raw-saved") && session?.active && (
         <details className="progress-details">
           <summary>Collection progress</summary>
-          <dl className="progress-list">{progress.filter(({ id }) => id !== "destination").map(({ id, label, current, total, detail, phase }) => (
+          <dl className="progress-list">{progress.filter(({ id }) => id !== "destination" && id !== "raw-saved").map(({ id, label, current, total, detail, phase }) => (
             <div key={id}><dt>{label}</dt><dd>{[
               current === null ? "" : total === null ? current : `${current} / ${total}`,
               detail || phase,

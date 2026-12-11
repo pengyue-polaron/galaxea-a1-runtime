@@ -11,6 +11,11 @@ from embodied_ops.operator_panel import InputAction, WorkflowLaunch
 from galaxea_a1_runtime.apps.lingbot.batch_config import load_lingbot_batch_config
 from galaxea_a1_runtime.apps.lingbot.config import load_lingbot_config
 from galaxea_a1_runtime.apps.lingbot.operator_input import validate_scene_note
+from galaxea_a1_runtime.apps.pi05.kitchen_model import (
+    load_config as load_kitchen_config,
+    REPLAN_STEPS,
+    registered_pi05_deployments,
+)
 from galaxea_a1_runtime.apps.reset.config import load_a1_home_pose
 from galaxea_a1_runtime.apps.teleop.collection_task import normalize_collection_task
 from galaxea_a1_runtime.apps.teleop.interaction import (
@@ -19,7 +24,7 @@ from galaxea_a1_runtime.apps.teleop.interaction import (
 )
 from galaxea_a1_runtime.apps.teleop.reset_config import require_guided_reset
 from galaxea_a1_runtime.collection import validate_experiment_name
-from galaxea_a1_runtime.configuration.paths import SYSTEM_CONFIG
+from galaxea_a1_runtime.configuration.paths import KITCHEN_CONFIG, SYSTEM_CONFIG
 from galaxea_a1_runtime.configuration.system import load_system_config
 from galaxea_a1_runtime.teleop.config import (
     load_teleop_config,
@@ -142,6 +147,53 @@ def build_a1_workflow_launch(
             workflow=workflow,
             name=f"{workflow}:{experiment}",
             command=tuple(command),
+        )
+
+    if workflow == "inference":
+        deployments = registered_pi05_deployments(root)
+        default = load_kitchen_config(KITCHEN_CONFIG, root).collection_id
+        collection_id = values.get("collection", default)
+        if collection_id not in deployments:
+            raise ValueError("Select a registered inference collection")
+        config_path, _ = deployments[collection_id]
+        config = load_kitchen_config(
+            config_path, root, weights_id=_optional_text(values.get("weights"))
+        )
+        task = _text(values, "task")
+        mode = _text(values, "mode")
+        if task not in config.prompts or mode not in {"dry-run", "run"}:
+            raise ValueError("Select a Kitchen task and an inference mode")
+        steps = values.get("steps_per_chunk", str(config.steps_per_chunk))
+        if steps not in tuple(map(str, REPLAN_STEPS)):
+            raise ValueError("Select 8, 16, or 32 steps per replan")
+        max_steps = str(values.get("max_steps", ""))
+        step_budget = ()
+        if max_steps:
+            if (
+                not max_steps.isascii()
+                or not max_steps.isdecimal()
+                or int(max_steps) <= 0
+            ):
+                raise ValueError("Max action steps must be a positive integer")
+            step_budget = ("--max-steps", max_steps)
+        task_label = task.replace("_", " ").capitalize()
+        if task in config.ood_tasks:
+            task_label += " · OOD"
+        return WorkflowLaunch(
+            workflow=workflow,
+            name=f"{collection_id} · {task_label} · {'Dry run' if mode == 'dry-run' else 'Inference'}",
+            command=(
+                str(root / "scripts/apps/pi05/a1_kitchen_runtime.sh"),
+                mode,
+                task,
+                "--config",
+                str(config_path),
+                "--weights",
+                config.weights_id,
+                "--steps-per-chunk",
+                steps,
+                *step_budget,
+            ),
         )
 
     if workflow == "evaluate":

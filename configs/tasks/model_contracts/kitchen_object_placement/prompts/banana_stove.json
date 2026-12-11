@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "order": 40,
+  "id": "banana_stove",
+  "prompt": "Put the banana on the stove.",
+  "distribution": "ood"
+}

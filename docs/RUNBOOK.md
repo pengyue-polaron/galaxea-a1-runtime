@@ -466,8 +466,13 @@ and dataset tools.
 
 First setup stores the initial password in
 `~/.config/galaxea-a1-runtime/web/initial-password` outside the repository.
-The **Password** menu changes it and signs out other sessions. Re-running setup
-preserves the current password. Normal sign-in lasts for the browser session,
+To add a second password from the host, run
+`.venv/bin/python -m galaxea_a1_runtime.runtime.web_access add-password`, enter
+a different password at the hidden prompt, and run `just viser restart`.
+Both passwords follow the same 12-character minimum. Existing browser sessions
+need to sign in again when the second password is added.
+The **Password** menu changes the password supplied in its current-password
+field and signs out other sessions. Re-running setup preserves both passwords. Normal sign-in lasts for the browser session,
 with an eight-hour server limit. **Remember this browser** keeps that browser signed in for
 seven days across browser and workspace restarts, using a login cookie. Signing
 out revokes that cookie. Changing the password invalidates all remembered logins.
@@ -626,6 +631,17 @@ socket; it does not load ROS or Runtime Python code. Do not substitute the
 generic `lerobot-teleoperate` command: in
 LeRobot 0.6 it uses identity processors and cannot safely pair leader degrees
 with A1 radians. Use `just logs` for failures and `just stop` when finished.
+The Teleop bridge log reports p50/p95 milliseconds for the A1 observation RPC,
+the leader serial read, and the elapsed time from a completed leader read to
+the A1 command acknowledgement. The startup hold is excluded from those
+latencies. Acknowledgement confirms target submission to the runtime. Use the
+recorded staged command, forwarded command, and measured joint feedback to
+estimate the remaining tracking delay.
+
+Use `just teleop-test high` for a standalone comparison with the A1 SDK's
+higher-response joint tracker. It uses the same staged relay and moves the A1
+with different tracking dynamics. Use small movements for the comparison and
+finish with `just stop`. Collection, reset, and policy runs use standard tracking.
 
 ## 4. Record episodes
 
@@ -657,43 +673,67 @@ collection task sets, registered prompts and a one-time prompt.
 Collection first records timestamped ROS 2 streams using the official rosbag2
 MCAP recorder. The two color streams are encoded as independent JPEG frames
 at quality 90. Depth and numeric telemetry remain lossless.
-`observability.enabled` must be true; collection preflight rejects a
-disabled observation bridge before opening hardware. Required subscriptions and actual message delivery must be ready before
-the recording gate opens; live camera/robot freshness remains monitored.
+Each color stream has a bounded encoding worker. The recorded ROS 2
+`sync_status` includes per-camera queued, published, overflow and failed
+counters. Check these alongside source frame gaps to locate dropped frames.
+`observability.enabled` must be true. Before starting the robot runtime,
+collection checks actual delivery of both JPEG streams and the depth stream
+from the recorder's ROS 2 environment. If a stream is missing, collection
+refreshes the managed Camera Bridge once and checks again before proceeding.
+The recorder also checks all required streams before opening the recording
+gate and monitors live camera and robot freshness during collection.
 Recording begins only when the child announces the recording gate; the
 preparation window before it is not part of the episode. Keep the A1 still until
 the console shows `Recording`: motion in that window aborts the start as a
 discard, so a partially recorded motion never enters the dataset. The
 raw episode is written at `data/recordings/EXPERIMENT/BAG_ID/`, including
 `episode.json`, exact task, configuration snapshots/hashes, operator boundaries,
-and `bag/`. MCAP chunks use lossless Zstd compression. The recorder rotates to a
-new MCAP file every 30 seconds and the collector syncs completed files to disk.
+and `bag/`. MCAP chunks use lossless Zstd compression at the Default level.
+The recorder rotates to a new MCAP file every 30 seconds and the collector syncs
+completed files to disk.
 A storage split leaves the collection as one take.
 
 One recording can span several repetitions. When `max_duration_s` is zero,
-the recording stays open until the operator stops it. Saving produces one
-episode. Splitting a long take into several training episodes requires offline
-boundaries applied consistently to the camera frames, robot state and actions.
-The web workspace and `just bag-export` currently save and export whole takes.
+the recording stays open until the operator stops it. For training on
+individual repetitions, export the selected time ranges directly from the
+raw bag into a separate dataset. The slice bounds are relative to recording
+start and apply to the output clock and selected camera frames. Adjacent
+slices can share a boundary. Overlapping slices from the same raw bag are
+rejected in one dataset. A batch shares the source reads and content hashes.
 
-`[collection.raw_retention]` owns raw-bag retention. When enabled, a discarded
-or quit episode deletes its raw bag, and the oldest finalized bags rotate out
-when `data/recordings` exceeds `max_bytes`; rotation never targets the episode
-just produced and never touches `data/datasets`. Session start logs the current
-usage against the cap. Interruption and conversion failure retain the original
-for inspection. Do not use validation-only bags as training demonstrations.
+`[collection.raw_retention]` owns raw-bag retention. An explicitly discarded
+or quit recording is removable under the enabled policy. When usage exceeds
+`max_bytes`, oldest saved originals with a committed whole-take export are
+eligible for rotation. A slice or recovered prefix does not authorize
+rotation of its original. Pending, failed, interrupted, and in-use recordings
+are protected. When protected data fills the allowance, archive recordings
+before starting another take. Do not use validation-only bags as training
+demonstrations.
 
-Save finalizes the bag and queues a canonical LeRobot v3 export that runs in the
-background while the next episode is recorded; the Ready detail shows exported
-and exporting counts. Export builds a physical-time grid at the configured
+Save finalizes the bag and records its export request on disk. The persistent
+workspace runs one export process while idle. Starting a workflow interrupts an
+automatic export, which resumes from its raw input when the workspace is idle
+again. The collection and exporter share a lock to avoid overlapping data work.
+The page reports raw save immediately and shows the latest export outcome
+when idle. `just bag-export-pending` processes queued saves on hosts without
+the persistent workspace. Use `just bag-export-pending --enqueue RAW_BAG` to
+add a previously saved recording to the queue.
+
+Export builds a physical-time grid at the configured
 collection FPS, interpolates bounded state samples and holds causal commands.
 Camera reuse is explicit; source frames are never relabeled as new exposures. A
 stationary prefix is trimmed with configured preroll, and an entirely stationary
 recording creates no training episode. Timing and raw-source records commit
-atomically with images and numeric rows. Reset after save/discard retains the
-existing guarded policy. A background export failure stops collection at the
-next gate for inspection; session end drains queued exports, and any unfinished
-export keeps its raw bag for a later `just bag-export`.
+atomically with images and numeric rows. The export streams selected images
+from the MCAP reader into the dataset writer and releases each decoded image
+after its last use. Each export reports source FPS, maximum gaps, clock offsets,
+and frame reuse. Automatic export requests review when a camera gap exceeds
+three native frame periods, an image offset exceeds three output frame periods,
+or three consecutive output rows reuse a camera frame. Reviewed intervals can
+be exported explicitly. An export error preserves the raw recording and its
+report. Interrupted staging directories are moved into
+`data/datasets/.interrupted-exports/` during repair. Reset after save or discard
+retains its guarded policy.
 
 Retry a finalized, saved raw episode without ROS discovery or hardware access:
 
@@ -701,6 +741,9 @@ Retry a finalized, saved raw episode without ROS discovery or hardware access:
 just bag-export data/recordings/EXPERIMENT/BAG_ID
 # Reproduce into a separate dataset instead of appending the same source twice:
 just bag-export data/recordings/EXPERIMENT/BAG_ID --experiment EXPERIMENT_REEXPORT
+# Export two adjacent demonstrations to one dataset from their original clocks.
+just bag-export data/recordings/EXPERIMENT/BAG_ID --experiment EXPERIMENT_SLICES \
+  --slice 12.5 34 --slice 34 51
 ```
 
 After an interruption, recover closed MCAP parts before exporting:
@@ -1258,6 +1301,79 @@ manual stop both lock the relay, finalize AgentView recording, and end
 successfully. A
 genuine feedback or safety failure remains a nonzero error and identifies the
 stale feedback source.
+
+### Kitchen Object Placement π0.5
+
+Open **Inference** in the signed-in workspace. Select **Collection**, **Weights**,
+and an object and destination. **OOD** marks combinations outside training. Choose **Dry run** for live camera
+and feedback checks or **Start inference**
+to execute after confirming the work area is clear. Live inference has no
+action-step limit by default. Set **Max action steps** or pass `--max-steps N`
+to stop after an explicit budget. **Dry run** uses the deployment's finite
+dry-run budget. **Stop** interrupts the active run or reset.
+Once it has stopped, **Reset A1** moves A1 to the tracked
+collection start pose. The panel shows the run log and camera framing.
+**Raw recording** shows the full captured frames with the front crop marked.
+**LeRobot crop** previews the dataset image geometry. **Model input** shows
+the last RGB pair used by the actor, with a live resize preview before the first
+inference. Every camera view is read-only.
+
+The last π0.5 actor remains loaded for ten minutes after its last inference
+connection, so repeated runs can reuse it through reset. Selecting another
+weight replaces the cached actor. Stopping inference ends the command session
+and locks the relay; the idle actor contains no robot connection and releases
+its GPU memory after the timeout. The operation log reports actor load/reuse
+and runtime startup times. Reset logs include alignment, gripper and motion
+timings.
+
+Live inference records synchronized front and wrist MP4s. The panel log gives the
+output paths. Files are finalized when the run ends or is stopped; each run also
+has camera timestamps and recording metadata.
+
+`just kitchen` validates the checkpoint receipt and deployment configuration.
+`just kitchen dry-run milk` reads fresh state and paired raw cameras while the
+relay stays locked. `just kitchen run milk` starts the bounded execution workflow
+from the current pose, using the exclusive A1 Robot command lease. Use `banana`,
+`milk`, or `oreo` to select the corresponding training prompt. Ctrl+C closes the
+lease and stops the workflow.
+
+The policy predicts 32 steps. It uses the training quantiles and adds back the
+six joints measured for that observation. The gripper result is capped to 0–1
+before the command is submitted. Every joint in the configured execution prefix
+must be within the System limits before the first command of that chunk.
+Select 8, 16, or 32 under **Steps per replan**. The default is 8 steps at 30 Hz.
+When an action-step budget is set, the final chunk is trimmed to fit it.
+The model stays loaded during the run and replanning is synchronous.
+
+### Banana Placement and Stove Operation π0.5
+
+Select **Banana Placement** or **Stove Operation** in **Inference**. Both
+offer **π0.5**, **π0.5 (Earlier)** and **ERIC Reverse**. The default π0.5
+option is the later raw checkpoint.
+
+These collections predict EEF targets. Each run captures its initial
+measured EEF pose once. Every chunk reuses that pose for base-frame
+translation offsets and relative XYZW quaternions. Before executing an
+action, the workspace check and TRAC-IK validate the reconstructed target.
+The joint command and gripper target go through the A1 Robot command lease.
+For recorded EEF inference, supply an "episode_origin" array in the input NPZ,
+with the episode's initial measured XYZ and XYZW for each observation.
+
+### G1 Milk offline inference
+
+`just g1-milk` validates the registered G1 Milk π0.5 and ERIC Reverse weights.
+The offline command takes an original 1280×720 Action4 RGB image and a JSON
+object keyed by the 28 registered arm and Dex3 joint names, in radians.
+The task IDs are `grasp-and-lift` and `push-over`.
+
+```bash
+just g1-milk offline --weights pi05 --task grasp-and-lift \
+  --rgb agentview.png --state state.json --output prediction.json
+```
+
+The result lists absolute targets in the weight profile's joint order.
+This workflow reads files and writes predictions. G1 execution requires
+a separate robot controller.
 
 ### Binary gripper for LingBot / Diffusion2One
 

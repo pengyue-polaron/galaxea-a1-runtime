@@ -1,0 +1,31 @@
+[system]
+config = "configs/system/a1.toml"
+
+[model]
+default = "pi05"
+python = "~/paper-artifacts/TFP-Nav/.venv-5090/bin/python"
+action_contract = "galaxea_eef_episode_xyzw_v1"
+
+[model.checkpoints.pi05]
+checkpoint = "models/checkpoints/stove-pi05-raw-5000"
+sha256 = "e1c9c245bd847dff05cee1db789a39bad8c96d6b3f2230dbb08d95ed3dce9276"
+
+[model.checkpoints.pi05-earlier]
+checkpoint = "models/checkpoints/stove-pi05-raw-2500"
+sha256 = "f85fc9b359f6626182a389031e2a5e1cf9d6e58df554966a73293e85eb722220"
+
+[model.checkpoints.eric-reverse]
+checkpoint = "models/checkpoints/stove-eric-large-ema-2500"
+sha256 = "9239f682b3322b082cec0f521f3f14685f431a74283ef522ca5c3f8c5fd1cd93"
+
+[tasks]
+config = "configs/tasks/model_contracts/stove_operation/catalog.json"
+
+[execution]
+rate_hz = 30.0
+steps_per_chunk = 8
+dry_run_chunks = 9
+
+[recording]
+camera_videos_enabled = true
+output_root = "outputs/inference/stove-operation/recordings"

@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "order": 50,
+  "id": "oreo_stove",
+  "prompt": "Put the Oreo package on the stove.",
+  "distribution": "ood"
+}

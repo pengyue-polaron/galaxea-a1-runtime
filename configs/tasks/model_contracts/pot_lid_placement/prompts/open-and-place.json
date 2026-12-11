@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "order": 10,
+  "id": "open-and-place",
+  "prompt": "Open the pot lid, then put the object in the pot.",
+  "distribution": "train"
+}

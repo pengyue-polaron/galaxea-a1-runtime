@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "order": 60,
+  "id": "milk_white_pot",
+  "prompt": "Put the milk bottle in the white pot.",
+  "distribution": "ood"
+}

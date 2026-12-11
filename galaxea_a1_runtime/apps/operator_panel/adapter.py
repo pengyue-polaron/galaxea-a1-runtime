@@ -16,6 +16,7 @@ from galaxea_a1_runtime.configuration.system import load_system_config
 from galaxea_a1_runtime.teleop.config import load_teleop_config
 
 from .catalog import build_a1_catalog
+from .reference_frames import ReferenceFrames
 from .workflows import build_a1_workflow_launch
 
 
@@ -29,6 +30,7 @@ class A1OperatorPanelAdapter:
         )
         self._camera_web_port = system.web_preview.port
         self.capabilities = PanelCapabilities(camera=self)
+        self.reference = ReferenceFrames.from_system(self.repo_root, system).query
 
     def devices(self) -> dict[str, bool | None]:
         teleop = load_teleop_config(

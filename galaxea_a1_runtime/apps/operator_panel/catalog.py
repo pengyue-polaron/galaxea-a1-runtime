@@ -21,11 +21,18 @@ from embodied_ops.operator_panel import (
 
 from galaxea_a1_runtime.apps.lingbot.batch_config import load_lingbot_batch_config
 from galaxea_a1_runtime.apps.lingbot.config import load_lingbot_config
+from galaxea_a1_runtime.apps.pi05.kitchen_model import (
+    REPLAN_STEPS,
+    load_config as load_kitchen_config,
+    load_verified_stats,
+    registered_pi05_deployments,
+)
 from galaxea_a1_runtime.apps.reset.config import load_a1_home_pose
 from galaxea_a1_runtime.apps.teleop.collection_task import collection_catalog_paths
 from galaxea_a1_runtime.collection import validate_experiment_name
 from galaxea_a1_runtime.configuration.paths import (
     A1_RESET_POSE,
+    KITCHEN_CONFIG,
     LINGBOT_BATCH_CONFIG,
     LINGBOT_CONFIG,
     SYSTEM_CONFIG,
@@ -147,6 +154,7 @@ def build_a1_catalog(repo_root: Path) -> dict[str, Any]:
             batch_options=batch_options,
             model_options=model_options,
             reset_options=reset_options,
+            inference=_kitchen_workflow(root),
         ),
         "registrations": [],
         "configuration_types": [],
@@ -156,6 +164,117 @@ def build_a1_catalog(repo_root: Path) -> dict[str, Any]:
             {"label": "Batch", "items": batch_options},
             {"label": "Reset", "items": reset_options},
             {"label": "Models", "items": model_options[1:]},
+        ],
+    }
+
+
+def _kitchen_workflow(root: Path) -> dict[str, Any] | None:
+    try:
+        deployments = registered_pi05_deployments(root)
+    except (OSError, KeyError, ValueError) as exc:
+        _LOGGER.warning("Omitting unavailable inference: %s", exc)
+        return None
+
+    collections, weights, tasks = [], [], []
+    default_config = load_kitchen_config(KITCHEN_CONFIG, root)
+    for collection_id, (_, config) in deployments.items():
+        collection_weights = []
+        for weights_id, checkpoint in config.checkpoints.items():
+            try:
+                receipt, _ = load_verified_stats(
+                    checkpoint.path,
+                    checkpoint.sha256,
+                    expected_contract=config.action_contract,
+                    system=config.system,
+                )
+            except (OSError, KeyError, ValueError) as exc:
+                _LOGGER.warning("Omitting unavailable weights %s: %s", weights_id, exc)
+                continue
+            kind = "π0.5"
+            if receipt["provenance"]["reverse_variant"] == "random-dit":
+                kind = "ERIC Reverse"
+            elif weights_id == "pi05-earlier":
+                kind = "π0.5 (Earlier)"
+            collection_weights.append(
+                {
+                    "value": weights_id,
+                    "label": kind,
+                    "depends_value": collection_id,
+                }
+            )
+        if not collection_weights:
+            continue
+        collections.append(
+            {"value": collection_id, "label": collection_id.replace("-", " ").title()}
+        )
+        weights.extend(collection_weights)
+        tasks.extend(
+            {
+                "value": task,
+                "depends_value": collection_id,
+                "label": f"OOD · {prompt}" if task in config.ood_tasks else prompt,
+            }
+            for task, prompt in config.prompts.items()
+        )
+
+    if not collections:
+        return None
+    if not any(
+        option["value"] == default_config.collection_id for option in collections
+    ):
+        default_config = deployments[collections[0]["value"]][1]
+    default_weights = default_config.weights_id
+    if not any(
+        option["value"] == default_weights
+        and option["depends_value"] == default_config.collection_id
+        for option in weights
+    ):
+        default_weights = next(
+            option["value"]
+            for option in weights
+            if option["depends_value"] == default_config.collection_id
+        )
+    return {
+        "id": "inference",
+        "label": "Inference",
+        "eyebrow": "POLICY",
+        "title": "Inference",
+        "submit_label": "Start inference",
+        "fields": [
+            select_field(
+                "collection",
+                "Collection",
+                collections,
+                default=default_config.collection_id,
+            ),
+            select_field(
+                "weights",
+                "Weights",
+                weights,
+                default=default_weights,
+                depends_on="collection",
+            ),
+            select_field("task", "Task", tasks, depends_on="collection"),
+            select_field(
+                "mode",
+                "Mode",
+                [
+                    {"value": "dry-run", "label": "Dry run"},
+                    {"value": "run", "label": "Start inference"},
+                ],
+            ),
+            select_field(
+                "steps_per_chunk",
+                "Steps per replan",
+                [{"value": str(step), "label": str(step)} for step in REPLAN_STEPS],
+                default=str(default_config.steps_per_chunk),
+            ),
+            {
+                "name": "max_steps",
+                "label": "Max action steps",
+                "type": "text",
+                "required": False,
+            },
         ],
     }
 
@@ -170,6 +289,7 @@ def _workflow_forms(
     batch_options: list[dict[str, str]],
     model_options: list[dict[str, str]],
     reset_options: list[dict[str, str]],
+    inference: dict[str, Any] | None,
 ) -> list[dict[str, Any]]:
     collection_config = select_field(
         "config",
@@ -314,6 +434,8 @@ def _workflow_forms(
         if form["id"] in {"driver", "leader-inspect", "leader-reset"}
         or (deployment_options if form["id"] == "evaluate" else batch_options)
     ]
+    if inference is not None:
+        available_extensions.append(inference)
     return order_workflow_forms([*core, *available_extensions])
 
 

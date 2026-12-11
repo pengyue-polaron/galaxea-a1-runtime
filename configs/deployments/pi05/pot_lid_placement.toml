@@ -1,0 +1,26 @@
+[system]
+config = "configs/system/a1.toml"
+
+[model]
+default = "pi05"
+python = "~/paper-artifacts/TFP-Nav/.venv-5090/bin/python"
+
+[model.checkpoints.pi05]
+checkpoint = "models/checkpoints/pot-lid-pi05-raw-10000"
+sha256 = "3fee6a17b84586f974bdead330c7cc074d4efb3c5ef8e4c8922340c8cca1b3b8"
+
+[model.checkpoints.eric-reverse]
+checkpoint = "models/checkpoints/pot-lid-eric-large-ema-5000"
+sha256 = "834357228af45a43473da67d143ce35acf15ae5bcf2446ac0ecfbda0d43967f1"
+
+[tasks]
+config = "configs/tasks/model_contracts/pot_lid_placement/catalog.json"
+
+[execution]
+rate_hz = 30.0
+steps_per_chunk = 8
+dry_run_chunks = 9
+
+[recording]
+camera_videos_enabled = true
+output_root = "outputs/inference/pot-lid-placement/recordings"

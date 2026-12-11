@@ -33,6 +33,14 @@ Read the relevant document; tracked configuration and executable code are author
   authorization; raw recordings are removed only by the tracked
   `[collection.raw_retention]` policy.
 
+## Joint-space data default
+
+Collect measured A1 joint angles and the absolute joint targets actually sent, in radians, with the normalized gripper target. Keep these signals in the recording and canonical export.
+
+For new joint-space policy training, use the measured angles at the start of prediction as the common reference for every action in the chunk. The six measured joint channels are `observation.state[7:13]`; preserve the gripper command in its original range before normalization. Compute per-channel training quantiles on valid relative actions before policy normalization. During inference, unnormalize the policy output and add back the same chunk's measured joint reference.
+
+Default Hugging Face joint releases to per-frame relative targets on `main`, with an `absolute-joint` branch for the source representation. Identify the reference in the dataset metadata and distinguish frame statistics from policy training statistics. End-effector data follows its own coordinate-frame, orientation and controller contract.
+
 ## Repository maintenance
 
 - The Web panel runs tracked workflows and guarded inputs and can register

@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "order": 90,
+  "id": "milk_stove_to_white_pot",
+  "prompt": "Move the milk bottle from the stove into the white pot.",
+  "distribution": "ood"
+}

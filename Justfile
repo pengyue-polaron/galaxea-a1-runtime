@@ -158,10 +158,10 @@ collect-cli experiment task:
     {{vpy}} -m galaxea_a1_runtime.cli collect --cli \
         --repo-root "{{repo}}" --task "{{task}}" "{{experiment}}"
 
-teleop-test:
+teleop-test mode="":
     #!/usr/bin/env bash
     set -euo pipefail
-    scripts/apps/teleop/a1_teleop_runtime.sh start
+    scripts/apps/teleop/a1_teleop_runtime.sh start {{quote(mode)}}
     source {{repo}}/scripts/runtime/a1_console.sh
     a1_info "Teleop is live. Check leader keys with: just logs"
 
@@ -247,6 +247,14 @@ tfp-smoke:
 tfp:
     scripts/apps/tfp/a1_tfp_runtime.sh run
 
+# Kitchen Object Placement π0.5. Without a mode, validate the deployment.
+kitchen mode="validate" *args:
+    scripts/apps/pi05/a1_kitchen_runtime.sh {{mode}} {{args}}
+
+# Check the registered G1 Milk weights or predict actions offline.
+g1-milk mode="validate" *args:
+    cd "{{repo}}" && "$HOME/paper-artifacts/TFP-Nav/.venv-5090/bin/python" -m galaxea_a1_runtime.apps.pi05.g1_milk {{mode}} {{args}}
+
 offline-eval run_id="":
     scripts/apps/eef_policy_offline_eval.sh {{run_id}}
 
@@ -273,6 +281,10 @@ logs:
 # Export a finalized raw collection episode without opening hardware.
 bag-export episode *args:
     {{vpy}} -m galaxea_a1_runtime.apps.teleop.bag_export "{{episode}}" {{args}}
+
+# Process persisted exports without a workspace service.
+bag-export-pending *args:
+    {{vpy}} -m galaxea_a1_runtime.apps.teleop.export_queue {{args}}
 
 # Rebuild a readable bag from closed parts after an interrupted recording.
 bag-recover episode *args:

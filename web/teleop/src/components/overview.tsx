@@ -28,10 +28,7 @@ export function Overview({ telemetry, active, registry, confirm, openOperations 
 
   return (
     <div className="collection-page">
-      <header className="page-heading">
-        <h1>Collection</h1>
-        <ArmStatus telemetry={telemetry} active={active} />
-      </header>
+      <ArmStatus telemetry={telemetry} active={active} />
       <div className="overview-grid">
         <Collection status={telemetry?.workflow} enabled={telemetry?.control_enabled === true}
           registry={registry} confirm={confirm} openOperations={openOperations} />
@@ -104,7 +101,7 @@ function CameraControls({ telemetry, registry, openOperations }: {
   )
 }
 
-function Camera({ name, live, online, active }: { name: CameraName; live: boolean; online?: boolean | null; active: boolean }) {
+export function Camera({ name, live, online, active }: { name: CameraName; live: boolean; online?: boolean | null; active: boolean }) {
   const title = cameraLabels[name]
   const section = useRef<HTMLElement>(null)
   const [full, setFull] = useState(false)

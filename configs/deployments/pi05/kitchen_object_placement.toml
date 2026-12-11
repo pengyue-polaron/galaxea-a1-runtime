@@ -1,0 +1,26 @@
+[system]
+config = "configs/system/a1.toml"
+
+[model]
+default = "pi05"
+python = "~/paper-artifacts/TFP-Nav/.venv-5090/bin/python"
+
+[model.checkpoints.pi05]
+checkpoint = "models/checkpoints/kitchen-pi05-raw-10000"
+sha256 = "75b24d67df536f3605bf6cb338339955a78f3902c0d1d27c06955cc5aa99db11"
+
+[tasks]
+config = "configs/tasks/model_contracts/kitchen_object_placement/catalog.json"
+
+[execution]
+rate_hz = 30.0
+steps_per_chunk = 8
+dry_run_chunks = 9
+
+[model.checkpoints.eric-reverse]
+checkpoint = "models/checkpoints/kitchen-eric-reverse-ema-3000"
+sha256 = "68d739b0465c47d2f9d8b87216166caa6a44d00ac154a0155230f5f3f8884bb8"
+
+[recording]
+camera_videos_enabled = true
+output_root = "outputs/inference/kitchen-object-placement/recordings"

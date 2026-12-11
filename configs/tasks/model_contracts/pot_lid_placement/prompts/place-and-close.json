@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "order": 20,
+  "id": "place-and-close",
+  "prompt": "Put the object in the pot, then close the lid.",
+  "distribution": "train"
+}

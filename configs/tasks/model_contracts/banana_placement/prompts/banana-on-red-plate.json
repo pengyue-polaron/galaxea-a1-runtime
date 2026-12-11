@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "order": 10,
+  "id": "banana-on-red-plate",
+  "prompt": "put the banana on the red plate",
+  "distribution": "train"
+}

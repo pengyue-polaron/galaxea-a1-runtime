@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "order": 20,
+  "id": "put-next-to-microwave",
+  "prompt": "Put the object on the table next to the microwave.",
+  "distribution": "train"
+}

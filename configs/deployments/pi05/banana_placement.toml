@@ -1,0 +1,31 @@
+[system]
+config = "configs/system/a1.toml"
+
+[model]
+default = "pi05"
+python = "~/paper-artifacts/TFP-Nav/.venv-5090/bin/python"
+action_contract = "galaxea_eef_episode_xyzw_v1"
+
+[model.checkpoints.pi05]
+checkpoint = "models/checkpoints/banana-pi05-raw-5000"
+sha256 = "7891ad173bf1e71ff9fb604cf27684ffb6cab3477af20f1e5fb193d9a0b062b1"
+
+[model.checkpoints.pi05-earlier]
+checkpoint = "models/checkpoints/banana-pi05-raw-2500"
+sha256 = "ae862aa77f1a833b8100c16f8f8a93f8052bd7d15f6b0c5026b0b8f3c7d9da73"
+
+[model.checkpoints.eric-reverse]
+checkpoint = "models/checkpoints/banana-eric-large-ema-2500"
+sha256 = "f94c9e907f2dd21da72df20b64dd69113ca039cd5f2f67b851b07d2a32862d7c"
+
+[tasks]
+config = "configs/tasks/model_contracts/banana_placement/catalog.json"
+
+[execution]
+rate_hz = 30.0
+steps_per_chunk = 8
+dry_run_chunks = 9
+
+[recording]
+camera_videos_enabled = true
+output_root = "outputs/inference/banana-placement/recordings"

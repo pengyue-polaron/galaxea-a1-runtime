@@ -1,5 +1,5 @@
 import { lazy, Suspense, useState } from "react"
-import { Status, useConfirm } from "@/components/feedback"
+import { Status, useConfirm, WorkspaceLoading } from "@/components/feedback"
 import { Overview } from "@/components/overview"
 import { PasswordSettings } from "@/components/account"
 import { Button } from "@/components/ui/button"
@@ -9,6 +9,7 @@ import { useCatalog } from "@/lib/catalog"
 import type { Telemetry } from "@/lib/contracts"
 
 const Signals = lazy(() => import("@/components/signals"))
+const Inference = lazy(() => import("@/components/inference"))
 const LeaderJoints = lazy(() => import("@/components/leader-joints"))
 const Operations = lazy(() => import("@/components/operations").then(({ Operations }) => ({ default: Operations })))
 
@@ -31,6 +32,7 @@ export default function Workspace() {
           <TabsList className="primary-tabs" variant="line" aria-label="Workspace">
             <TabsTrigger value="overview">Collection</TabsTrigger>
             <TabsTrigger value="leader">Leader joints</TabsTrigger>
+            <TabsTrigger value="inference">Inference</TabsTrigger>
             <TabsTrigger value="operations">Operations</TabsTrigger>
             <TabsTrigger value="signals">Signals &amp; logs</TabsTrigger>
           </TabsList>
@@ -46,14 +48,15 @@ export default function Workspace() {
       <main className="workspace-main">
         <TabsContent value="overview" forceMount><Overview telemetry={telemetry} active={tab === "overview"} registry={registry}
           confirm={confirm} openOperations={() => navigate("operations")} /></TabsContent>
-        <Suspense fallback={<p className="inline-empty" role="status">Loading…</p>}>
+        <Suspense fallback={<WorkspaceLoading pane />}>
           <TabsContent value="leader"><LeaderJoints telemetry={telemetry} /></TabsContent>
           {visited.has("signals") && <TabsContent value="signals" forceMount>
-            <header className="page-heading"><h1>Signals &amp; logs</h1></header>
             <Signals telemetry={telemetry} active={tab === "signals"} />
           </TabsContent>}
+          {visited.has("inference") && <TabsContent value="inference" forceMount>
+            <Inference active={tab === "inference"} telemetry={telemetry} confirm={confirm} registry={registry} />
+          </TabsContent>}
           {visited.has("operations") && <TabsContent value="operations" forceMount>
-            <header className="page-heading"><h1>Operations</h1></header>
             <Operations active={tab === "operations"} confirm={confirm} registry={registry} />
           </TabsContent>}
         </Suspense>

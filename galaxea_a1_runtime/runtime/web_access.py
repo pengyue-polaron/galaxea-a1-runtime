@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from getpass import getpass
 import hashlib
 import hmac
 import json
@@ -10,11 +11,12 @@ import os
 from pathlib import Path
 import secrets
 
-from embodied_ops.artifacts import atomic_write_json
+from embodied_ops.artifacts import atomic_write_json, write_json_once
 
 WEB_MOUNT = Path("/run/a1-web")
 AUTH_DIRECTORY = "auth"
 PASSWORD_FILE = f"{AUTH_DIRECTORY}/password.json"
+SECONDARY_PASSWORD_FILE = f"{AUTH_DIRECTORY}/secondary-password.json"
 INITIAL_PASSWORD_FILE = "initial-password"
 MIN_PASSWORD_LENGTH = 12
 MAX_PASSWORD_LENGTH = 256
@@ -24,32 +26,61 @@ def local_web_directory() -> Path:
     return Path.home() / ".config" / "galaxea-a1-runtime" / "web"
 
 
-def set_password(directory: Path, password: str) -> None:
+def _password_record(password: str) -> dict[str, str]:
     if not MIN_PASSWORD_LENGTH <= len(password) <= MAX_PASSWORD_LENGTH:
         raise ValueError(
             f"Use {MIN_PASSWORD_LENGTH} to {MAX_PASSWORD_LENGTH} characters."
         )
     salt = secrets.token_bytes(16)
-    atomic_write_json(
-        directory / PASSWORD_FILE,
-        {"salt": salt.hex(), "digest": _hash(password, salt).hex()},
-    )
+    return {"salt": salt.hex(), "digest": _hash(password, salt).hex()}
+
+
+def set_password(directory: Path, password: str) -> None:
+    atomic_write_json(directory / PASSWORD_FILE, _password_record(password))
 
 
 def _hash(password: str, salt: bytes) -> bytes:
     return hashlib.scrypt(password.encode("utf-8"), salt=salt, n=2**14, r=8, p=1)
 
 
-def verify_password(directory: Path, password: str) -> bool:
-    if not MIN_PASSWORD_LENGTH <= len(password) <= MAX_PASSWORD_LENGTH:
-        return False
+def _matches_password(path: Path, password: str) -> bool:
     try:
-        record = json.loads((directory / PASSWORD_FILE).read_text(encoding="utf-8"))
+        record = json.loads(path.read_text(encoding="utf-8"))
         salt = bytes.fromhex(record["salt"])
         expected = bytes.fromhex(record["digest"])
         return hmac.compare_digest(_hash(password, salt), expected)
     except (OSError, ValueError, TypeError, KeyError):
         return False
+
+
+def _matching_password_file(directory: Path, password: str) -> Path | None:
+    if not MIN_PASSWORD_LENGTH <= len(password) <= MAX_PASSWORD_LENGTH:
+        return None
+    for filename in (PASSWORD_FILE, SECONDARY_PASSWORD_FILE):
+        path = directory / filename
+        if _matches_password(path, password):
+            return path
+    return None
+
+
+def verify_password(directory: Path, password: str) -> bool:
+    return _matching_password_file(directory, password) is not None
+
+
+def change_password(directory: Path, current: str, replacement: str) -> bool:
+    path = _matching_password_file(directory, current)
+    if path is None:
+        return False
+    atomic_write_json(path, _password_record(replacement))
+    return True
+
+
+def add_secondary_password(directory: Path, password: str) -> None:
+    if not (directory / PASSWORD_FILE).is_file():
+        raise ValueError("Set up the primary workspace password first.")
+    if verify_password(directory, password):
+        raise ValueError("Use a different password for the second login.")
+    write_json_once(directory / SECONDARY_PASSWORD_FILE, _password_record(password))
 
 
 def provision(directory: Path) -> None:
@@ -69,9 +100,16 @@ def provision(directory: Path) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("init", "path"))
+    parser.add_argument("action", choices=("init", "path", "add-password"))
     args = parser.parse_args()
     directory = local_web_directory()
+    if args.action == "add-password":
+        try:
+            add_secondary_password(directory, getpass("Second workspace password: "))
+        except (ValueError, FileExistsError) as exc:
+            parser.exit(2, f"{exc}\n")
+        print("Second workspace password added.")
+        return 0
     if args.action == "init":
         provision(directory)
     print(directory)

@@ -1,0 +1,26 @@
+[system]
+config = "configs/system/a1.toml"
+
+[model]
+default = "pi05"
+python = "~/paper-artifacts/TFP-Nav/.venv-5090/bin/python"
+
+[model.checkpoints.pi05]
+checkpoint = "models/checkpoints/microwave-pi05-raw-10000"
+sha256 = "bb7585515a1788f2e842095664bcf2a0604d14bfb59736e029637ee57198dc7d"
+
+[model.checkpoints.eric-reverse]
+checkpoint = "models/checkpoints/microwave-eric-large-ema-5000"
+sha256 = "2e03b69fda7db3c0c1be4b324bc25a620c6b7b00d315fa454d9d074f4b831a5e"
+
+[tasks]
+config = "configs/tasks/model_contracts/microwave_object_placement/catalog.json"
+
+[execution]
+rate_hz = 30.0
+steps_per_chunk = 8
+dry_run_chunks = 9
+
+[recording]
+camera_videos_enabled = true
+output_root = "outputs/inference/microwave-object-placement/recordings"

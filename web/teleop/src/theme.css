@@ -134,6 +134,24 @@
   background: var(--foreground);
 }
 .workspace-main { padding-block: 24px 32px; }
+.workspace-loading { display: grid; place-items: center; min-height: 100dvh; }
+.workspace-loading[data-pane] { min-height: 48vh; }
+.workspace-loading > span {
+  width: 28px;
+  aspect-ratio: 1;
+  border: 2px solid var(--border);
+  border-top-color: var(--foreground);
+  border-radius: 50%;
+  animation: workspace-spin 0.75s linear infinite;
+}
+@keyframes workspace-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .workspace-loading > span { animation: none; }
+}
+.inference-fields-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.inference-fields-row[data-collection] { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); }
+.inference-fields-row > .field { min-width: 0; }
+
 .leader-joints > p { margin-bottom: 12px; color: var(--muted-foreground); }
 .leader-joints > .form-message { margin-top: 8px; }
 .leader-table { width: 100%; max-width: 680px; margin-top: 14px; font-size: 13px; }
@@ -142,18 +160,16 @@
 .leader-table thead { color: var(--muted-foreground); }
 .leader-reset-gap { display: block; color: var(--muted-foreground); font-weight: 400; }
 .leader-table [data-moved] { background: var(--selected); font-weight: 650; }
-.page-heading {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px 24px;
-  min-height: 54px;
-  padding-bottom: 14px;
-  border-bottom: 1px solid var(--border);
-  margin-bottom: 20px;
-}
-.page-heading h1 { font-size: clamp(23px, 3vw, 30px); font-weight: 650; letter-spacing: -0.04em; }
+.collection-page > .device-bar { margin-bottom: 12px; }
+.leader-status { margin-bottom: 10px; }
+.inference-progress { display: grid; gap: 6px; color: var(--muted-foreground); font-size: 13px; }
+.inference-progress-label { display: flex; justify-content: space-between; gap: 8px; }
+.inference-progress-label span:last-child { font-variant-numeric: tabular-nums; }
+.inference-progress progress { display: block; width: 100%; height: 6px; overflow: hidden; border: 0; border-radius: 999px; accent-color: var(--foreground); }
+.inference-progress progress:not(:indeterminate) { appearance: none; background-color: var(--border); }
+.inference-progress progress::-webkit-progress-bar { background-color: var(--border); }
+.inference-progress progress::-webkit-progress-value { background-color: var(--foreground); border-radius: 999px; }
+.inference-progress progress::-moz-progress-bar { background-color: var(--foreground); border-radius: 999px; }
 
 .overview-grid, .signals-grid, .operations-grid {
   display: grid;
@@ -376,8 +392,6 @@
   .account button { padding-inline: 5px; font-size: 12px; }
   .brand { font-size: 14px; }
   .workspace-main { padding-top: 16px; }
-  .page-heading { align-items: start; min-height: auto; margin-bottom: 17px; }
-  .collection-page .page-heading { flex-direction: column; }
   .device-bar { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; }
   .capture-actions > button { min-height: 42px; }
   .task-picker [role="combobox"] { height: 42px; }
@@ -385,6 +399,7 @@
 }
 
 @media (max-width: 440px) {
+  .inference-fields-row[data-collection] { grid-template-columns: minmax(0, 1fr) 104px; }
   .leader-table { table-layout: fixed; }
   .leader-table :is(th, td) { padding-inline: 5px; }
   .leader-table th { overflow-wrap: anywhere; }
@@ -408,3 +423,17 @@
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-duration: 0s !important; animation-duration: 0s !important; }
 }
+
+.reference-controls {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 14px;
+}
+.reference-controls .field { min-width: 0; }
+.reference-controls .field > :is([data-slot="native-select-wrapper"], input) { width: 100%; }
+.reference-controls > :is(.form-message, [role="status"]) { grid-column: 1 / -1; }
+.reference-opacity label { display: flex; align-items: baseline; gap: 7px; }
+.reference-opacity input { accent-color: var(--foreground); cursor: pointer; }
+.reference-opacity input:disabled { opacity: .45; cursor: default; }
+.camera-frame-overlay { position: relative; }
+.camera-frame .reference-image { position: absolute; inset: 0; pointer-events: none; }

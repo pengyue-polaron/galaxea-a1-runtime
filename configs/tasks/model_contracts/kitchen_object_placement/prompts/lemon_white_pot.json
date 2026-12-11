@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "order": 80,
+  "id": "lemon_white_pot",
+  "prompt": "Put the lemon in the white pot.",
+  "distribution": "ood"
+}

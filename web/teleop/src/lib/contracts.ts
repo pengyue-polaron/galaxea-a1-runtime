@@ -68,6 +68,7 @@ export type WorkflowForm = {
   id: string
   label: string
   submit_label: string
+  title?: string
   confirm?: string
   fields: WorkflowField[]
 }

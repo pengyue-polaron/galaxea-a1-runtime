@@ -1,4 +1,4 @@
-import { useRef, useState, type ComponentProps } from "react"
+import { useLayoutEffect, useRef, useState, type ComponentProps } from "react"
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 
 export type Tone = "neutral" | "ok" | "warning" | "error"
@@ -45,4 +45,23 @@ export function useConfirm() {
     </AlertDialog>
   )
   return { confirm, dialog }
+}
+
+export function WorkflowLog({ log }: { log: string }) {
+  const ref = useRef<HTMLPreElement>(null)
+  const follow = useRef(true)
+  useLayoutEffect(() => {
+    if (follow.current && ref.current) ref.current.scrollTop = ref.current.scrollHeight
+  }, [log])
+  return <pre className="log-view" aria-label="Operation log" ref={ref} onScroll={({ currentTarget: element }) => {
+    follow.current = element.scrollHeight - element.scrollTop <= element.clientHeight + 16
+  }}>{log}</pre>
+}
+
+
+export function WorkspaceLoading({ pane = false }: { pane?: boolean }) {
+  return <div className="workspace-loading" data-pane={pane || undefined}
+    role="status" aria-label={pane ? "Loading panel" : "Loading workspace"}>
+    <span aria-hidden="true" />
+  </div>
 }

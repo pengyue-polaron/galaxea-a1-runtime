@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "order": 30,
+  "id": "oreo",
+  "prompt": "Put the Oreo package in the white pot.",
+  "distribution": "train"
+}

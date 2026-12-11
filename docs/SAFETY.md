@@ -307,9 +307,15 @@ additional gripper bit latches `FAULT`.
   trimming changes only which
   already-validated frames enter the dataset; it never changes or publishes an
   action.
-- SO Leader reset checks encoder feedback before sending each position goal.
-  It checks the hold position after enabling each motor and aborts if feedback
-  leaves the planned position range beyond the configured goal tolerance.
+- SO Leader reset caps the volatile Feetech torque registers before enabling
+  any motor. It checks the register readback and retains lower existing limits.
+  The previous limits are restored after torque-off is verified. Reset checks
+  encoder feedback before each position goal and after enabling each motor.
+  It uses separate configured tolerances for the final joint position and for
+  departures from the planned joint path. Joints listed in the reset pose's
+  `leader.passive_joint_keys` rely on a mechanical rest. Reset never enables
+  their torque or uses their angle for reset motion or completion. It verifies
+  their torque-off state along with the other motors.
   On a fault it attempts to disable torque on every motor, then checks each
   torque flag and releases the serial port. A failed readback reports the
   affected motor and blocks successful reset completion.

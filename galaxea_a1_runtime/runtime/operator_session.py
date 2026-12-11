@@ -43,9 +43,12 @@ class OperatorSessionServer:
         *,
         socket_path: Path | None = None,
         devices: Callable[[], dict[str, bool | None]] | None = None,
+        reference: Callable[[str | None, int | None, int | None], dict[str, Any]]
+        | None = None,
     ) -> None:
         self.application = application
         self._devices = devices
+        self._reference = reference
         self.socket_path = socket_path or operator_session_socket_path()
         self._server = _OperatorUnixServer(self.socket_path, self)
         self._thread: threading.Thread | None = None
@@ -111,6 +114,15 @@ class OperatorSessionServer:
         if operation == "devices":
             _require_exact_keys(request, {"schema_version", "operation"})
             return self._devices() if self._devices is not None else {}
+        if operation == "reference":
+            _require_exact_keys(
+                request, {"schema_version", "operation", "dataset", "episode", "frame"}
+            )
+            if self._reference is None:
+                raise ValueError("Dataset references are unavailable in this session.")
+            return self._reference(
+                request["dataset"], request["episode"], request["frame"]
+            )
         if operation == "start":
             _require_exact_keys(
                 request,
@@ -174,6 +186,11 @@ class OperatorSessionClient:
 
     def devices(self) -> dict[str, Any]:
         return self._request("devices")
+
+    def reference(
+        self, dataset: str | None, episode: int | None, frame: int | None
+    ) -> dict[str, Any]:
+        return self._request("reference", dataset=dataset, episode=episode, frame=frame)
 
     def start(self, workflow: str, values: dict[str, Any]) -> dict[str, Any]:
         return self._request("start", workflow=workflow, values=values)

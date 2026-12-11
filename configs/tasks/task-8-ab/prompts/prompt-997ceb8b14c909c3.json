@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "order": 10,
+  "id": "prompt-997ceb8b14c909c3",
+  "prompt": "Task8 AB - Open the pot lid, then put the object in the pot.",
+  "distribution": "ood"
+}

@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "order": 40,
+  "id": "open-place-and-close-explicit",
+  "prompt": "Take the lid off the pot and set it aside. Put the hamburger inside the pot. Then pick up the same lid and put it back on the pot so the pot is fully covered.",
+  "distribution": "ood"
+}

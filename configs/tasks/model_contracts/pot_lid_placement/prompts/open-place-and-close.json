@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "order": 30,
+  "id": "open-place-and-close",
+  "prompt": "Open the pot lid, put the object in the pot, then close the lid.",
+  "distribution": "ood"
+}

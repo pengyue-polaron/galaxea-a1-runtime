@@ -1,6 +1,6 @@
-import { useId, useLayoutEffect, useRef, useState, type FormEvent } from "react"
+import { useId, useState, type FormEvent } from "react"
 import { Activity, Camera, ChevronRight, Database, Download, ListChecks, RotateCcw, ScanLine, VideoOff } from "lucide-react"
-import { FormMessage, Status, type Confirm } from "@/components/feedback"
+import { FormMessage, Status, WorkflowLog, type Confirm } from "@/components/feedback"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
@@ -196,15 +196,4 @@ function WorkflowControl({ field, values, onChange }: { field: WorkflowField; va
       {type === "combobox" && <datalist id={listId}>{options.map(({ value, label }) => <option key={value} value={value} label={label} />)}</datalist>}
     </div>
   )
-}
-
-function WorkflowLog({ log }: { log: string }) {
-  const ref = useRef<HTMLPreElement>(null)
-  const follow = useRef(true)
-  useLayoutEffect(() => {
-    if (follow.current && ref.current) ref.current.scrollTop = ref.current.scrollHeight
-  }, [log])
-  return <pre className="log-view" aria-label="Operation log" ref={ref} onScroll={({ currentTarget: element }) => {
-    follow.current = element.scrollHeight - element.scrollTop <= element.clientHeight + 16
-  }}>{log}</pre>
 }
