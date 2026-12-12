@@ -78,7 +78,9 @@ def ask(config, schema, prompt, *, image=None):
         if image is not None:
             command += ["--image", str(image)]
         command += ["--", "-"]
-        supervised, environment = owned_command(command, owner_pid=os.getpid())
+        supervised, environment = owned_command(
+            command, owner_pid=os.getpid(), interrupt_only=False
+        )
         with (call / "agent.log").open("w") as log:
             process = subprocess.Popen(
                 supervised,
