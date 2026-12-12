@@ -258,7 +258,7 @@ class SceneGeometry:
             },
         )
         (output / "report.json").write_text(json.dumps(report, indent=2))
-        return poses, shown
+        return poses, scores, shown
 
     def select(
         self,
@@ -269,9 +269,12 @@ class SceneGeometry:
         *,
         planning_seed,
         validate_plan=None,
+        token=None,
     ):
         rejected = []
         for candidate_id in indices[: self.config["max_candidates"]]:
+            if token is not None:
+                token.raise_if_cancelled()
             grasp = self.base_from_camera @ poses[candidate_id]
             target = grasp @ np.linalg.inv(self.tool)
             pre = target.copy()

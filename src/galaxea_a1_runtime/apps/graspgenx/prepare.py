@@ -70,11 +70,17 @@ def main() -> None:
         height, width = depth.shape
         if not (0 <= x < x + w <= width and 0 <= y < y + h <= height):
             raise ValueError("Object box must be inside the original RGB image")
+        rect = tuple(args.box)
+        if (w, h) == (width, height):
+            # GrabCut needs known background outside the initialization rectangle.
+            if min(w, h) <= 2:
+                raise ValueError("Image too small for a GrabCut background border")
+            rect = (1, 1, w - 2, h - 2)
         mask = np.zeros(depth.shape, np.uint8)
         cv2.grabCut(
             cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR),
             mask,
-            tuple(args.box),
+            rect,
             np.zeros((1, 65), np.float64),
             np.zeros((1, 65), np.float64),
             5,

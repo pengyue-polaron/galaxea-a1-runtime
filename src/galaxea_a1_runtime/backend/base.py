@@ -1,11 +1,11 @@
-"""execution backend contracts for Galaxea A1 over embodied-ops v0.11."""
+"""Execution backend contracts for Galaxea A1."""
 
 from __future__ import annotations
 
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from embodied_ops.runtime import (
     ArmSpec,
@@ -16,6 +16,9 @@ from embodied_ops.runtime import (
 from embodied_ops.skills import CancellationToken
 
 from galaxea_a1_runtime.configuration.system import SystemConfig
+
+if TYPE_CHECKING:
+    from galaxea_a1_runtime.hardware.fast_ik import FastLmIkSolver
 
 A1_ARM_ID = "arm"
 DEFAULT_READY_POSE_RAD: tuple[float, ...] = (0.0, 1.50, -1.25, -1.20, 0.50, 0.0)
@@ -102,6 +105,9 @@ class A1Backend(StateReader, Protocol):
 
     name: str
     system: SystemConfig
+
+    @property
+    def ik_solver(self) -> FastLmIkSolver: ...
 
     def arm_specs(self) -> tuple[ArmSpec, ...]: ...
 

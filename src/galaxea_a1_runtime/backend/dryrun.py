@@ -27,6 +27,7 @@ class DryRunA1Backend:
     """Deterministic hardware-free backend using A1's tracked URDF and limits."""
 
     name = "dryrun"
+    gripper_duration_s = 0.2
 
     def __init__(
         self,
@@ -80,6 +81,11 @@ class DryRunA1Backend:
             live=True,
         )
 
+    @staticmethod
+    def move_duration(start, goal, speed_scale=0.8):
+        max_delta = max(abs(g - s) for g, s in zip(goal, start, strict=True))
+        return max_delta / max(0.3 * speed_scale, 1e-3)
+
     def move_joints(
         self,
         target_q_rad: Sequence[float],
@@ -105,7 +111,7 @@ class DryRunA1Backend:
             start = self._q
             max_delta = max(abs(g - s) for g, s in zip(goal, start, strict=True))
             steps = max(1, int(math.ceil(max_delta / 0.05)))
-            duration = max_delta / max(0.3 * speed_scale, 1e-3)
+            duration = self.move_duration(start, goal, speed_scale)
             self._q = goal
             if gripper_open_fraction is not None:
                 self._gripper = float(gripper_open_fraction)
@@ -138,8 +144,8 @@ class DryRunA1Backend:
             self._seq += 1
             self._mono_s = time.monotonic()
         return A1ExecutionResult(
-            True, "OK", 1, 1, 0.2, f"gripper -> {open_fraction:.3f}"
+            True, "OK", 1, 1, self.gripper_duration_s, f"gripper -> {open_fraction:.3f}"
         )
 
     def close(self) -> None:
-        self._ik.close()
+        """The in-process IK solver holds no external resources."""

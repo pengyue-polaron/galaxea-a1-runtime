@@ -4,7 +4,19 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from embodied_ops.skills import RouteBinding, SkillRegistry, SkillSpec
+from embodied_ops.skills import (
+    RouteBinding,
+    SkillRegistry,
+    SkillSpec,
+    execute_grasp_spec,
+    grasp_health_spec,
+    grasp_infer_spec,
+    parse_execute_grasp,
+    parse_grasp_health,
+    parse_grasp_infer,
+    parse_plan_grasp,
+    plan_grasp_spec,
+)
 
 if TYPE_CHECKING:
     from .service import A1SkillService
@@ -37,11 +49,12 @@ def build_a1_skill_registry(service: A1SkillService) -> SkillRegistry:
     reg.register(
         SkillSpec(
             name="observe_scene",
-            description="Observe Galaxea A1 state and optionally capture a fresh JPEG snapshot.",
+            description="Observe the A1 scene. Set for_grasp=true to capture stationary front RGB-D and return frame_id and the original-size JPEG.",
             input_schema={
                 "type": "object",
                 "properties": {
                     "camera": {"type": "string", "default": "front"},
+                    "for_grasp": {"type": "boolean", "default": False},
                     "include_image_b64": {"type": "boolean", "default": False},
                 },
             },
@@ -49,8 +62,29 @@ def build_a1_skill_registry(service: A1SkillService) -> SkillRegistry:
         ),
         lambda a, _c: service.observe_scene(
             camera=str(a.get("camera", "front")),
+            for_grasp=a.get("for_grasp", False),
             include_image_b64=bool(a.get("include_image_b64", False)),
         ),
+    )
+    reg.register(
+        grasp_health_spec(),
+        lambda _a, _c: service.grasp_health(),
+        parser=parse_grasp_health,
+    )
+    reg.register(
+        grasp_infer_spec(),
+        lambda a, _c: service.grasp_infer(**a),
+        parser=parse_grasp_infer,
+    )
+    reg.register(
+        plan_grasp_spec(),
+        lambda a, _c: service.plan_grasp(**a),
+        parser=parse_plan_grasp,
+    )
+    reg.register(
+        execute_grasp_spec(),
+        lambda a, c: service.execute_grasp(**a, token=c.token),
+        parser=parse_execute_grasp,
     )
     reg.register(
         SkillSpec(
@@ -176,11 +210,16 @@ def a1_http_routes() -> tuple[RouteBinding, ...]:
             "/api/scene",
             "observe_scene",
             arg_builder=lambda _b, qs: {
+                "for_grasp": qs.get("for_grasp", ["0"])[0] in ("1", "true", "yes"),
                 "camera": qs.get("camera", ["front"])[0],
                 "include_image_b64": qs.get("include_image", ["0"])[0]
                 in ("1", "true", "yes"),
             },
         ),
+        RouteBinding("GET", "/api/grasp/health", "grasp_health"),
+        RouteBinding("POST", "/api/grasp/infer", "grasp_infer"),
+        RouteBinding("POST", "/api/grasp/plan", "plan_grasp"),
+        RouteBinding("POST", "/api/grasp/execute", "execute_grasp"),
         RouteBinding("POST", "/api/plan/move_eef", "plan_move_eef"),
         RouteBinding("POST", "/api/skill/move_eef", "move_eef"),
         RouteBinding("POST", "/api/skill/move_joints", "move_joints"),

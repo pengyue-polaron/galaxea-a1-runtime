@@ -3,7 +3,7 @@
 This offline workflow runs geometric grasp inference on a saved RGB-D scene.
 
 The app lives in `src/galaxea_a1_runtime/apps/graspgenx/`. The model runs in
-`external/graspgenx/.venv`; the main runtime environment is unchanged. Setup
+`external/graspgenx/.venv`; the host runtime uses SciPy and trimesh for route and geometry checks. Setup
 receipts, dependency locks and logs are under `outputs/graspgenx/setup/`.
 
 ## Installed source and artifacts
@@ -496,17 +496,16 @@ The port-8080 viewer now shows this attempt and post-closure photograph.
 System/pose validation and `git diff --check` passed; repository-wide
 
 
-## Live cloud and grasp tabs
+## Live cloud and grasp viewers
 
 `apps.graspgenx.live_view` owns two read-only Viser servers sharing one camera
 bridge reader: live point cloud and the latest generated grasp snapshot. It
-never opens camera USB devices or publishes robot commands. Run
-`bash outputs/graspgenx/launch_live_viewer.sh`; viewer ports are owned by
-`configs/graspgenx/web/demo.toml` (`pointcloud_port`, `grasp_port`). The launcher
-passes that file with `--demo-config`, plus System, CameraInfo, result root,
-initial history, host, display rate and depth pixel stride (3 Hz, stride 3).
+never opens camera USB devices or publishes robot commands. Supply distinct
+`--pointcloud-port` and `--grasp-port` arguments along with System, CameraInfo,
+result root, initial history, host, display rate and depth pixel stride.
+Run `.venv/bin/python -m galaxea_a1_runtime.apps.graspgenx.live_view --help`
+to see the full argument list.
 
-The demo page has three tabs: live RGB, live point cloud, generated grasp pose.
 Each cloud occupies its own scene without a display-only offset. The grasp view
 loads the frozen input cloud, target and selected gripper pose; final job status
 falls back to `plan.json` to retain the actual selected candidate. Sidebars start
@@ -621,26 +620,14 @@ request service and read-only live viewer remain available for the next target.
 Static schema validation is separate from model/calibration artifact preflight;
 local assets are validated by each worker before hardware startup.
 
-### Immediate demo timing
+### Capture and parking
 
-The demo capture window is 1 second per fresh observation; freshness, paired
-skew and stationary-joint checks still apply. `min_move_s = 0.3` removes the
-1.5-second floor on small moves; displacement-based velocity limits still set
-the duration of longer moves. There is no presentation pause or lifted-snapshot option in continuous execution.
-The initial reset command is skipped only when fresh joint feedback is already
-within the configured reset tolerance and the jaws are within 1 mm of fully open.
-Motion settling, measured grasp arrival, relay acknowledgement and scene-change
-checks remain active. These are timing changes, not a promise of instant motion.
-
-The demo parks with closed jaws: after returning to the initial pose, it closes
-the gripper. This also applies to one-click reset and an empty-grasp return.
-A new pick explicitly opens the jaws before approaching the next target.
-
-The demo motion profile now uses a 0.6 rad/s interpolation peak-speed bound
-(previously 0.25) and 0.3-second endpoint settling (previously 1.0). This profile
-applies to grasp transits and resets; the measured 10 mm grasp-arrival check,
-velocity-derived duration, relay gates and collision screening remain unchanged.
-Vendor controller gains are unchanged. Actual cycle timing needs a new live run.
+The pick configuration owns the stationary capture window, motion timing and
+arrival tolerances. The CLI worker resets before capture when the measured
+joints differ from the starting pose by more than its configured tolerance.
+[Grasp skills](RUNBOOK.md#graspgenx-via-http-or-mcp) capture at the current
+stationary pose. Both paths open the jaws only after fresh-scene verification
+and close them again after retreat, including an empty-grasp return.
 
 ### Shared motion session
 
@@ -664,24 +651,7 @@ screened at every command sample and the configured per-segment density.
 Measured contact/return acceptance remains mandatory; a tracking error can still
 require a correction or stop. Trajectory timing is recorded in `trajectory.json`.
 
-### Fast demo commands and minimal UI
-
-`configs/graspgenx/web/demo.toml` owns `fast_targets`. Whole, unambiguous commands
-for these object names (for example “抓香蕉” or “请帮我抓一下芒果”) bypass intent
-inference. Exact reset/stop commands do likewise. Questions, negation, multiple
-objects, longer instructions and other targets retain the AI interpretation path;
-there is no substring-triggered motion. Visual selection always uses the current
-frame and returns only `found` and `box`, never cached target coordinates.
-Each model call records elapsed time in its private `timing.json` artifact.
-
-The LAN page uses a neutral light palette, no decorative headings, and icon-only
-controls with accessible names. Point-cloud loading is deferred until selected;
-users can draft the next instruction during execution but cannot submit a second
-motion job concurrently. The page and AI calls remain served by the same guarded
-backend. This follows the request-count/output-reduction principles in the
-[OpenAI latency guide](https://developers.openai.com/api/docs/guides/latency-optimization).
-
-### Temporarily resident demo runtime
+### Resident CLI pick runtime
 
 `keep_runtime_alive = true` in the pick configuration retains the runtime after
 a successful job with the relay `LOCKED`. Each job verifies the owning process,
@@ -707,7 +677,7 @@ Hardware/feedback faults and post-motion errors are not sampling retries.
 `planning_attempts.json` retains every rejection and chosen candidate; `plan.json`
 records `candidate_result` and generation round. The viewer displays only that
 validated selection, not the first remaining candidate from a failed batch.
-Retry phases are shown in chat. Current-scene verification still runs after all
+Current-scene verification still runs after all
 planning, before motion. Each new request starts from a new capture. Exhaustion
 asks for repositioning; it never lowers clearance or IK acceptance thresholds.
 

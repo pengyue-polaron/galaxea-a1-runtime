@@ -294,5 +294,15 @@ class RealA1Backend:
             token=token,
         )
 
+    def grasp_motion_client(self, token: CancellationToken):
+        """Use the local runtime's staged control socket for continuous pick paths."""
+        from galaxea_a1_runtime.kinematics.client import A1MotionClient
+
+        if self.endpoint != self.system.robot_service.endpoint:
+            raise ValueError("Grasp execution requires the local System endpoint")
+        return A1MotionClient(
+            config_path=self.system.path, check_cancelled=token.raise_if_cancelled
+        ).connect()
+
     def close(self) -> None:
-        self._ik.close()
+        """The in-process IK solver holds no external resources."""

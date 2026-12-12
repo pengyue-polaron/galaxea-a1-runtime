@@ -1,88 +1,156 @@
 """Bounded pre-motion candidate recovery using GraspGenX and complete-route checks."""
 
 from __future__ import annotations
-import json
-import numpy as np
 
-from .pick_geometry import SceneGeometry, NoFeasibleGrasp, matrix, solve_best
-from .pick_protocol import status, write_json
-from .deployment_calibration import load_robot_calibration
-from .robot_plan import load_tool
+import json
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+from embodied_ops.inference import GraspCandidate
+
 from galaxea_a1_runtime.apps.reset.config import load_a1_home_pose
+
+from .deployment_calibration import load_robot_calibration
+from .pick_geometry import NoFeasibleGrasp, SceneGeometry, matrix, solve_best
+from .pick_protocol import status, write_json
+from .pick_trajectory import JointTrajectory
+from .robot_plan import load_tool
+
+
+@dataclass
+class PickBatch:
+    directory: Path
+    geometry: SceneGeometry
+    axis: np.ndarray
+    poses: np.ndarray
+    scores: np.ndarray
+    indices: np.ndarray
+
+    def candidate(self, index):
+        return GraspCandidate.from_matrix(
+            self.poses[index],
+            score=self.scores[index],
+            candidate_id=f"{self.directory.name}/{index}",
+        )
+
+
+@dataclass
+class PlannedPick:
+    job: Path
+    capture: Path
+    target: str
+    plan: dict
+    candidate: GraspCandidate
+    geometry: SceneGeometry
+    approach: JointTrajectory
+    carry: JointTrajectory | None
+    retreat: JointTrajectory
+    placement: dict | None
+
+
+def infer_pick(
+    config, system, solver, job, initial, target, invoke, *, attempt=0, token=None
+):
+    """Generate and screen camera-frame poses for one prepared scene."""
+    scene = job / "scene"
+    calibration = load_robot_calibration(config.paths["calibration"], system)
+    source = job / ("model" if attempt == 0 else f"model_{attempt + 1:02}")
+    candidate_dir = job / (
+        "candidates" if attempt == 0 else f"candidates_{attempt + 1:02}"
+    )
+    seed = config["seed"] + attempt
+    status(job, "generating_grasps", target=target, attempt=attempt + 1)
+    invoke(
+        config,
+        "preview",
+        "--no-static-render",
+        "--scene",
+        scene,
+        "--checkpoint-root",
+        config.paths["checkpoint_root"],
+        "--gripper-assets",
+        config.paths["gripper_assets"],
+        "--gripper",
+        config["gripper"],
+        "--num-grasps",
+        config["num_grasps"],
+        "--topk",
+        10,
+        "--collision-distance-m",
+        config["clearance_m"],
+        "--collision-samples",
+        config["collision_samples"],
+        "--seed",
+        seed,
+        "--output",
+        source,
+        token=token,
+    )
+    report = json.loads((source / "report.json").read_text())
+    tool, axis = load_tool(config.paths["tool"], report, calibration, system)
+    with np.load(source / "grasps.npz", allow_pickle=False) as data:
+        surface = data["collision_surface_points"].copy()
+    geometry = SceneGeometry(
+        config,
+        system,
+        solver,
+        initial,
+        scene,
+        surface,
+        np.asarray(calibration["base_from_camera"]),
+        tool,
+    )
+    write_json(
+        candidate_dir.with_name(candidate_dir.name + "_geometry.json"),
+        geometry.fixture_diagnostics,
+    )
+    poses, scores, indices = geometry.candidates(source, candidate_dir)
+    return PickBatch(candidate_dir, geometry, axis, poses, scores, indices)
 
 
 def plan_pick(
     config,
     system,
     solver,
-    motion,
+    routes,
     job,
     initial,
-    scene,
     target,
     invoke,
     *,
+    start_joints,
+    first_batch=None,
+    token=None,
     placement=None,
 ):
-    calibration = load_robot_calibration(config.paths["calibration"], system)
     planning_seed = load_a1_home_pose(
         config.paths["planning_seed_pose"], system=system
     ).positions
     attempts = []
     arm_cache = {}
     for attempt in range(config["generation_attempts"]):
-        source = job / ("model" if attempt == 0 else f"model_{attempt + 1:02}")
-        candidate_dir = job / (
-            "candidates" if attempt == 0 else f"candidates_{attempt + 1:02}"
-        )
+        if token is not None:
+            token.raise_if_cancelled()
         seed = config["seed"] + attempt
-        status(job, "generating_grasps", target=target, attempt=attempt + 1)
-        invoke(
-            config,
-            "preview",
-            "--no-static-render",
-            "--scene",
-            scene,
-            "--checkpoint-root",
-            config.paths["checkpoint_root"],
-            "--gripper-assets",
-            config.paths["gripper_assets"],
-            "--gripper",
-            config["gripper"],
-            "--num-grasps",
-            config["num_grasps"],
-            "--topk",
-            10,
-            "--collision-distance-m",
-            config["clearance_m"],
-            "--collision-samples",
-            config["collision_samples"],
-            "--seed",
-            seed,
-            "--output",
-            source,
+        batch = (
+            first_batch
+            if attempt == 0 and first_batch is not None
+            else infer_pick(
+                config,
+                system,
+                solver,
+                job,
+                initial,
+                target,
+                invoke,
+                attempt=attempt,
+                token=token,
+            )
         )
-        report = json.loads((source / "report.json").read_text())
-        tool, axis = load_tool(config.paths["tool"], report, calibration, system)
-        with np.load(source / "grasps.npz", allow_pickle=False) as data:
-            surface = data["collision_surface_points"].copy()
-        geometry = SceneGeometry(
-            config,
-            system,
-            solver,
-            initial,
-            scene,
-            surface,
-            np.asarray(calibration["base_from_camera"]),
-            tool,
-        )
-        write_json(
-            candidate_dir.with_name(candidate_dir.name + "_geometry.json"),
-            geometry.fixture_diagnostics,
-        )
-        # Geometry and joints belong to this one captured scene, never a prior job.
+        geometry = batch.geometry
         geometry._arm_cache = arm_cache
-        poses, indices = geometry.candidates(source, candidate_dir)
+        indices = batch.indices
         status(
             job,
             "planning",
@@ -99,7 +167,7 @@ def plan_pick(
                     solver, system, config, pre_q, np.asarray(plan["grasp"])
                 ).joint_positions
             )
-            approach = motion.trajectory([motion.current(), pre_q, grasp_q], geometry)
+            approach = routes.trajectory([start_joints, pre_q, grasp_q], geometry)
             carry, lift_q = None, None
             if placement is None:
                 lift = matrix(solver, grasp_q)
@@ -109,12 +177,12 @@ def plan_pick(
                         solver, system, config, grasp_q, lift, feasibility_only=True
                     ).joint_positions
                 )
-                carry = motion.trajectory([grasp_q, lift_q, grasp_q], geometry)
-            retreat = motion.trajectory(
-                [grasp_q, pre_q, motion.pose.positions], geometry
+                carry = routes.trajectory([grasp_q, lift_q, grasp_q], geometry)
+            retreat = routes.trajectory(
+                [grasp_q, pre_q, routes.pose.positions], geometry
             )
             place_execution = (
-                placement.plan(system, solver, motion, geometry, grasp_q)
+                placement.plan(system, solver, routes, geometry, grasp_q)
                 if placement is not None
                 else None
             )
@@ -130,12 +198,13 @@ def plan_pick(
 
         try:
             plan = geometry.select(
-                poses,
+                batch.poses,
                 indices,
-                motion.current(),
-                axis,
+                start_joints,
+                batch.axis,
                 planning_seed=planning_seed,
                 validate_plan=complete_route,
+                token=token,
             )
         except NoFeasibleGrasp as exc:
             attempts.append(
@@ -169,7 +238,7 @@ def plan_pick(
             }
         )
         write_json(job / "planning_attempts.json", attempts)
-        plan["candidate_result"] = candidate_dir.name
+        plan["candidate_result"] = batch.directory.name
         plan["generation_attempt"] = attempt + 1
         approach, carry, retreat = selected["routes"]
         executed_routes = [approach, carry, retreat]
@@ -195,5 +264,16 @@ def plan_pick(
         if selected["placement"] is not None:
             plan["placement"] = selected["placement"]["record"]
         write_json(job / "plan.json", plan, exclusive=True)
-        return plan, geometry, approach, carry, retreat, selected["placement"]
+        return PlannedPick(
+            job,
+            initial,
+            target,
+            plan,
+            batch.candidate(plan["candidate_id"]),
+            geometry,
+            approach,
+            carry,
+            retreat,
+            selected["placement"],
+        )
     raise RuntimeError("No planning attempts configured")

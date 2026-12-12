@@ -141,6 +141,8 @@ just skill-server dryrun
 just skill-mcp --skill-url http://127.0.0.1:8780
 ```
 
+For [single-arm GraspGenX skills](docs/RUNBOOK.md#graspgenx-via-http-or-mcp), capture a front frame with `observe_scene(for_grasp=true)`, then infer, plan and execute through the same server.
+
 ```python
 from galaxea_a1_runtime.kinematics import A1MotionClient
 

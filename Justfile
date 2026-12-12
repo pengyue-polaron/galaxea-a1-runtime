@@ -265,10 +265,6 @@ grasp target:
 grasp-status:
     {{vpy}} -m galaxea_a1_runtime.apps.graspgenx.pick_service --config configs/graspgenx/agentview.toml status
 
-# Trusted-LAN AI chat demo, real camera/point cloud and guarded robot workflows.
-grasp-demo:
-    {{vpy}} -m galaxea_a1_runtime.apps.graspgenx.demo_web --config configs/graspgenx/web/demo.toml
-
 # One-command reset, serialized with all pick requests.
 grasp-reset:
     {{vpy}} -m galaxea_a1_runtime.apps.graspgenx.pick_service --config configs/graspgenx/agentview.toml reset

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from pathlib import Path
 import time
 import uuid
@@ -30,7 +31,7 @@ def status(job, phase, **values):
     record = {"job_id": job.name, "phase": phase, "updated_at": time.time(), **values}
     write_json(job / "status.json", record)
     write_json(job.parent.parent / "status.json", record)
-    print(json.dumps(record, ensure_ascii=False), flush=True)
+    print(json.dumps(record, ensure_ascii=False), file=sys.stderr, flush=True)
 
 
 def select_target(

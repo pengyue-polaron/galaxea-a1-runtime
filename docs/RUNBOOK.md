@@ -1388,31 +1388,45 @@ for artifacts, tool calibration and the exact frame-bound selector contract.
 Stop the foreground service with Ctrl+C; it interrupts its worker and stops the
 owned motion runtime.
 
-For the LAN demo, keep `just grasp-service` running and start `just grasp-demo`.
-Open `http://<robot-LAN-IP>:8765`, enter a target such as “抓芒果”, or use
-“一键复位”. `just grasp-reset` submits the same standalone reset from the CLI.
-The demo uses the authenticated local Codex CLI for structured intent and fresh
-image selection, then the existing GraspGenX worker for motion. Each pick resets,
-captures a new scene, grasps, returns the object and resets again. The stop button
-cancels the owned workflow. Camera, live point-cloud and generated-grasp views use ports 8088/8082/8083.
-Demo configuration lives in `configs/graspgenx/web/demo.toml`; keep this service
-on the trusted LAN.
-
-Demo fast-command object names are owned by `fast_targets` in
-`configs/graspgenx/web/demo.toml`. Standard pick phrases for these names skip
-intent inference; visual selection still runs on a fresh image for each job.
-
-The demo currently sets `keep_runtime_alive = true` in the pick configuration.
+`just grasp-reset` submits a standalone reset through the same queue.
+The pick configuration sets `keep_runtime_alive = true`.
 After a successful job the control services remain warm with motion disabled.
 Stop `just grasp-service` with Ctrl+C to release them before another workflow.
 Set the option false to restore per-job service shutdown.
 
-For Pick and Place, enter an explicit instruction such as
-“把香蕉放到香蕉左侧的空桌面”. Both the object and destination are selected from
+For Pick and Place, specify the destination in the CLI request. Both the object and destination are selected from
 one fresh capture; destination support, object footprint and the complete carry/
 release/retreat route must pass before grasping. Vague destinations such as “那里”
 need clarification. This first version supports visible empty flat support areas,
 not stacking, insertion or handover. The gripper opens above the support and
 returns home closed. Physical pickup/release success still requires observation.
-The equivalent CLI request (with a frame-bound selector supplying both boxes) is:
+The CLI request requires a frame-bound selector to supply both boxes.
 `.venv/bin/python -m galaxea_a1_runtime.apps.graspgenx.pick_service --config configs/graspgenx/agentview.toml pick 香蕉 --destination 香蕉左侧的空桌面`.
+
+### GraspGenX via HTTP or MCP
+
+Start `just skill-server dryrun` for synthetic RGB-D and kinematic execution.
+The following calls use the same registry as `just skill-mcp`. MCP tool names
+have the prefix `robot_`. For HTTP, send `{"skill":"grasp_health","arguments":{}}`
+or the corresponding skill and arguments to `POST /api/skills/invoke`.
+
+1. Check `grasp_health` for local artifact readiness.
+2. Call `observe_scene` with `{"for_grasp":true}`. Decode `image_jpeg_b64`
+   at the returned dimensions. Each capture replaces the previous frame and plan.
+   Both IDs expire 30 seconds after image acquisition or immediately on STOP.
+   Execution consumes both IDs and rechecks freshness before arming.
+3. Pass `frame_id` and `bbox_xyxy` to `grasp_infer` for ranked candidates
+   and to `plan_grasp` for a screened plan. Use original pixels with exclusive
+   right and bottom edges. Only inference accepts `topk`. Planning also works
+   without a separate inference call. Neither call moves the arm.
+4. Review `selected_candidate`, `phases` and estimated `duration_s`.
+   Send only `plan_id` to `execute_grasp` to run the plan once. Use `stop`
+   or `POST /api/skills/stop` to cancel and recapture before retrying.
+
+`just skill-server real` requires the existing writable local runtime with the
+relay LOCKED, the host camera bridge with aligned front depth, and the
+[GraspGenX assets and calibration](GRASPGENX.md). Stop the CLI pick controller
+before using this workflow. The skill server never starts another driver or
+waits for a chat selector. Keep the workspace clear for the full lift, return,
+release and retreat. Observe the result directly. `grasp_held: null` means
+the physical outcome is unverified.

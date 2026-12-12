@@ -302,14 +302,15 @@ Print current safety settings without opening hardware:
 .venv/bin/python -m galaxea_a1_runtime.cli safety-report --json
 ```
 
-### Grasp demo controls
+### Grasp controls
 
-The Grasp demo reuses the supervised Operator Panel server and its token, exact
-run-id stop and single-workflow ownership gates. Its only actions are structured
-chat intent and reset. Read-only Codex subprocesses return intent or a bounding
-box; they have no robot command tools. Boxes are bound to the current capture
-request and image hash. The serialized pick service cancels work when its owning
-frontend exits, and all motion retains the runtime relay path above.
+For the skill server, use the local System endpoint and host camera bridge.
+Keep the CLI pick controller stopped to avoid competing for the runtime.
+Grasp observations require a LOCKED relay and stationary telemetry.
+Planning never resets or arms the robot. Only `execute_grasp` may consume
+the current plan, after a fresh scene and starting-joint check. STOP cancels
+the active skill and requires a new capture. A completed path alone cannot
+verify that the object was lifted.
 
 The Grasp execution session keeps one command lease across movement segments.
 Its owner has a configured command-inactivity timeout independent of publishing;
@@ -317,7 +318,7 @@ stale feedback, inactive/faulted relay or owner timeout disables motion. Initial
 alignment occurs once while LOCKED; final cleanup disarms and waits for LOCKED. RGB-D capture occurs outside
 ACTIVE execution. Grasp progression requires measured arrival.
 
-With Grasp `keep_runtime_alive`, successful workers leave the runtime running
+With CLI pick `keep_runtime_alive`, successful workers leave the runtime running
 with the relay locked. Subsequent workers validate managed process identity
 and System configuration before acquiring a new command lease. Cancellation,
 failure, or graceful controller shutdown removes the owned runtime.

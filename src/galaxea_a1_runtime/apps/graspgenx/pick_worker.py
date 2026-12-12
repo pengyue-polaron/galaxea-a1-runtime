@@ -17,7 +17,7 @@ from .pick_config import NUMERICAL_WORKER_ENV, load_pick_config, validate_pick_a
 from .calibration import sha256
 from .pick_protocol import select_target, status, write_json
 from .pick_geometry import matrix
-from .pick_planning import plan_pick
+from .pick_planning import PlannedPick, plan_pick
 from .pick_place import PlaceTarget
 from .pick_support import PlacementRegionRejected
 from galaxea_a1_runtime.configuration.system import load_system_config
@@ -26,7 +26,7 @@ from galaxea_a1_runtime.runtime.a1_client import A1ClientError
 from galaxea_a1_runtime.runtime.local_ipc import process_state_root
 
 
-def invoke(config, module, *arguments):
+def invoke(config, module, *arguments, token=None):
     import embodied_ops
 
     emb_parent = Path(embodied_ops.__file__).resolve().parent.parent
@@ -45,12 +45,24 @@ def invoke(config, module, *arguments):
         "-m",
         "galaxea_a1_runtime.apps.graspgenx." + module,
     ]
-    subprocess.run(
-        command + [str(x) for x in arguments], cwd=config.root, env=env, check=True
-    )
+    command.extend(str(x) for x in arguments)
+    # MCP reserves stdout for JSON-RPC. Helpers only read observations or run inference.
+    if token is None:
+        subprocess.run(command, cwd=config.root, env=env, check=True)
+        return
+    token.raise_if_cancelled()
+    with subprocess.Popen(
+        command, cwd=config.root, env=env, stdout=sys.stderr
+    ) as child:
+        while child.poll() is None:
+            if token.event.wait(0.05):
+                child.kill()
+                token.raise_if_cancelled()
+        if child.returncode:
+            raise subprocess.CalledProcessError(child.returncode, command)
 
 
-def capture(config, output):
+def capture(config, output, *, token=None):
     invoke(
         config,
         "registration_capture",
@@ -66,6 +78,23 @@ def capture(config, output):
         config["capture_skew_s"],
         "--output",
         output,
+        token=token,
+    )
+
+
+def prepare_scene(config, initial, box, target, scene, *, token=None):
+    invoke(
+        config,
+        "prepare",
+        "--capture",
+        initial,
+        "--box",
+        *box,
+        "--target",
+        target,
+        "--output",
+        scene,
+        token=token,
     )
 
 
@@ -105,18 +134,7 @@ def run(config, job, target, destination=None):
                 scene = job / "scene"
                 if selection_attempt == 1:
                     box = selection["box"]
-                    invoke(
-                        config,
-                        "prepare",
-                        "--capture",
-                        initial,
-                        "--box",
-                        *box,
-                        "--target",
-                        target,
-                        "--output",
-                        scene,
-                    )
+                    prepare_scene(config, initial, box, target, scene)
                 try:
                     placement = (
                         PlaceTarget.from_scene(
@@ -144,163 +162,24 @@ def run(config, job, target, destination=None):
                 write_json(
                     job / "place_target.json", placement.record(), exclusive=True
                 )
-            (
-                plan,
-                geometry,
-                approach_route,
-                carry_route,
-                retreat_route,
-                place_execution,
-            ) = plan_pick(
+            pick = plan_pick(
                 config,
                 system,
                 solver,
                 motion,
                 job,
                 initial,
-                scene,
                 target,
                 invoke,
+                start_joints=motion.current(),
                 placement=placement,
             )
-            # One fresh scene comparison covers the selection/inference/planning delay.
-            fresh_capture = job / "before_motion"
-            capture(config, fresh_capture)
-            previous = np.load(initial / "capture.npz", allow_pickle=False)[
-                "depth_mm"
-            ].astype(float)
-            current = np.load(fresh_capture / "capture.npz", allow_pickle=False)[
-                "depth_mm"
-            ].astype(float)
-            import cv2
-
-            mask = cv2.imread(str(scene / "mask.png"), 0) > 0
-            valid = mask & (previous > 0) & (current > 0)
-            if (
-                valid.sum() < 100
-                or np.quantile(np.abs(previous[valid] - current[valid]), 0.9) / 1000
-                > config["scene_change_m"]
-            ):
-                raise RuntimeError("Target moved since selection; request a new pick")
-            if placement is not None:
-                x, y, w, h = placement.box
-                old_patch, new_patch = (
-                    previous[y : y + h, x : x + w],
-                    current[y : y + h, x : x + w],
-                )
-                known = (old_patch > 0) & (new_patch > 0)
-                if (
-                    known.mean() < config["place_min_depth_fraction"]
-                    or np.quantile(np.abs(old_patch[known] - new_patch[known]), 0.9)
-                    / 1000
-                    > config["scene_change_m"]
-                ):
-                    raise RuntimeError("放置区域已变化，未开始抓取，请重新发指令")
-            with motion.execution_session():
-                motion.move(motion.current(), grip=1.0)
-                status(
-                    job, "grasping", target=target, candidate_id=plan["candidate_id"]
-                )
-                motion.follow(approach_route, geometry)
-                try:
-                    arrived = motion.arrival(np.asarray(plan["grasp"]), grasp=True)
-                except RuntimeError:
-                    # Real tracking errors still require correction before closing.
-                    arrived = motion.reach(
-                        np.asarray(plan["grasp"]), geometry, grasp=True
-                    )
-                write_json(job / "arrival.json", arrived, exclusive=True)
-                closed_q = motion.current()
-                closed_tip = matrix(solver, closed_q)
-                motion.move(closed_q, grip=0.0)
-                width = motion.stroke()
-                write_json(
-                    job / "close.json",
-                    {"opening_m": width, "joint_positions": list(motion.current())},
-                    exclusive=True,
-                )
-                if width <= config["empty_gripper_max_m"]:
-                    status(job, "empty_grasp", target=target, opening_m=width)
-                    motion.move(motion.current(), grip=1.0)
-                    motion.follow(retreat_route, geometry)
-                    motion.move(motion.current(), grip=0.0)
-                    return
-                actual_lift = 0.0
-                if place_execution is not None:
-                    status(job, "placing", target=target, destination=destination)
-
-                    def carrying_waypoint(index, joints):
-                        nonlocal actual_lift
-                        if index == 1:
-                            actual_lift = float(
-                                matrix(solver, joints)[2, 3] - closed_tip[2, 3]
-                            )
-
-                    motion.follow(
-                        place_execution["carry"],
-                        place_execution["carry_geometry"],
-                        on_waypoint=carrying_waypoint,
-                    )
-                    try:
-                        released_at = motion.arrival(place_execution["release_pose"])
-                    except RuntimeError:
-                        # Correct measured tracking error with the held object's
-                        # collision geometry before allowing release.
-                        released_at = motion.reach(
-                            place_execution["release_pose"],
-                            place_execution["carry_geometry"],
-                        )
-                    write_json(job / "place_arrival.json", released_at, exclusive=True)
-                    status(job, "releasing", target=target, destination=destination)
-                    motion.move(motion.current(), grip=1.0)
-                    if (
-                        motion.stroke()
-                        < system.gripper.stroke_max_mm / 1000
-                        - config["empty_gripper_max_m"]
-                    ):
-                        raise RuntimeError("夹爪未充分张开，停止退回")
-                    status(job, "returning", target=target, destination=destination)
-                    motion.follow(
-                        place_execution["retreat"], place_execution["retreat_geometry"]
-                    )
-                    motion.move(motion.current(), grip=0.0)
-                else:
-                    actual_lift = 0.0
-
-                    def lifted_waypoint(index, joints):
-                        nonlocal actual_lift
-                        actual_lift = float(
-                            matrix(solver, joints)[2, 3] - closed_tip[2, 3]
-                        )
-                        status(
-                            job,
-                            "returning",
-                            target=target,
-                            measured_lift_m=actual_lift,
-                            opening_m=width,
-                            object_lift_verified=False,
-                            detail="Continuous lift and return; outcome observed by operator",
-                        )
-
-                    # The apex reverses direction without a presentation dwell.
-                    motion.follow(carry_route, geometry, on_waypoint=lifted_waypoint)
-                    # Require measured return to the grasp location before releasing.
-                    motion.arrival(np.asarray(plan["grasp"]), grasp=True)
-                    motion.move(motion.current(), grip=1.0)
-                    motion.follow(retreat_route, geometry)
-                    motion.move(motion.current(), grip=0.0)
-                status(
-                    job,
-                    "completed",
-                    target=target,
-                    measured_lift_m=actual_lift,
-                    opening_m=width,
-                    object_lift_verified=False,
-                    destination=destination,
-                    detail="Pick/place/return executed; outcome judged by operator"
-                    if destination
-                    else "Grasp/lift/return executed; effect judged by operator",
-                )
+            execute_pick(
+                motion,
+                pick,
+                placement=placement,
+                destination=destination,
+            )
         finally:
             if sys.exc_info()[0] is not None and motion is not None:
                 try:
@@ -316,6 +195,158 @@ def run(config, job, target, destination=None):
                             stdout=relay_log,
                             check=False,
                         )
+
+
+def execute_pick(
+    motion,
+    pick: PlannedPick,
+    *,
+    placement=None,
+    destination=None,
+    before_arm=None,
+):
+    """Recheck the scene and execute only the screened routes in one lease."""
+    config, system, solver = motion.config, motion.system, motion.solver
+    job, initial, target = pick.job, pick.capture, pick.target
+    scene = job / "scene"
+    plan, geometry = pick.plan, pick.geometry
+    approach_route, carry_route, retreat_route = pick.approach, pick.carry, pick.retreat
+    place_execution = pick.placement
+    # One fresh scene comparison covers the selection/inference/planning delay.
+    fresh_capture = job / "before_motion"
+    capture(config, fresh_capture, token=motion.token)
+    previous = np.load(initial / "capture.npz", allow_pickle=False)["depth_mm"].astype(
+        float
+    )
+    current = np.load(fresh_capture / "capture.npz", allow_pickle=False)[
+        "depth_mm"
+    ].astype(float)
+    import cv2
+
+    mask = cv2.imread(str(scene / "mask.png"), 0) > 0
+    valid = mask & (previous > 0) & (current > 0)
+    if (
+        valid.sum() < 100
+        or np.quantile(np.abs(previous[valid] - current[valid]), 0.9) / 1000
+        > config["scene_change_m"]
+    ):
+        raise RuntimeError("Target moved since selection; request a new pick")
+    if placement is not None:
+        x, y, w, h = placement.box
+        old_patch, new_patch = (
+            previous[y : y + h, x : x + w],
+            current[y : y + h, x : x + w],
+        )
+        known = (old_patch > 0) & (new_patch > 0)
+        if (
+            known.mean() < config["place_min_depth_fraction"]
+            or np.quantile(np.abs(old_patch[known] - new_patch[known]), 0.9) / 1000
+            > config["scene_change_m"]
+        ):
+            raise RuntimeError("放置区域已变化，未开始抓取，请重新发指令")
+    motion.check_alignment(approach_route)
+    if before_arm is not None:
+        before_arm()
+    with motion.execution_session():
+        motion.check_alignment(approach_route)
+        motion.move(motion.current(), grip=1.0)
+        status(job, "grasping", target=target, candidate_id=plan["candidate_id"])
+        motion.follow(approach_route, geometry)
+        try:
+            arrived = motion.arrival(np.asarray(plan["grasp"]), grasp=True)
+        except RuntimeError:
+            motion.check_cancelled()
+            # Real tracking errors still require correction before closing.
+            arrived = motion.reach(np.asarray(plan["grasp"]), geometry, grasp=True)
+        write_json(job / "arrival.json", arrived, exclusive=True)
+        closed_q = motion.current()
+        closed_tip = matrix(solver, closed_q)
+        motion.move(closed_q, grip=0.0)
+        width = motion.stroke()
+        write_json(
+            job / "close.json",
+            {"opening_m": width, "joint_positions": list(motion.current())},
+            exclusive=True,
+        )
+        if width <= config["empty_gripper_max_m"]:
+            status(job, "empty_grasp", target=target, opening_m=width)
+            motion.move(motion.current(), grip=1.0)
+            motion.follow(retreat_route, geometry)
+            motion.move(motion.current(), grip=0.0)
+            return False
+        actual_lift = 0.0
+        if place_execution is not None:
+            status(job, "placing", target=target, destination=destination)
+
+            def carrying_waypoint(index, joints):
+                nonlocal actual_lift
+                if index == 1:
+                    actual_lift = float(matrix(solver, joints)[2, 3] - closed_tip[2, 3])
+
+            motion.follow(
+                place_execution["carry"],
+                place_execution["carry_geometry"],
+                on_waypoint=carrying_waypoint,
+            )
+            try:
+                released_at = motion.arrival(place_execution["release_pose"])
+            except RuntimeError:
+                motion.check_cancelled()
+                # Correct measured tracking error with the held object's
+                # collision geometry before allowing release.
+                released_at = motion.reach(
+                    place_execution["release_pose"],
+                    place_execution["carry_geometry"],
+                )
+            write_json(job / "place_arrival.json", released_at, exclusive=True)
+            status(job, "releasing", target=target, destination=destination)
+            motion.move(motion.current(), grip=1.0)
+            if (
+                motion.stroke()
+                < system.gripper.stroke_max_mm / 1000 - config["empty_gripper_max_m"]
+            ):
+                raise RuntimeError("夹爪未充分张开，停止退回")
+            status(job, "returning", target=target, destination=destination)
+            motion.follow(
+                place_execution["retreat"], place_execution["retreat_geometry"]
+            )
+            motion.move(motion.current(), grip=0.0)
+        else:
+            actual_lift = 0.0
+
+            def lifted_waypoint(index, joints):
+                nonlocal actual_lift
+                actual_lift = float(matrix(solver, joints)[2, 3] - closed_tip[2, 3])
+                status(
+                    job,
+                    "returning",
+                    target=target,
+                    measured_lift_m=actual_lift,
+                    opening_m=width,
+                    object_lift_verified=False,
+                    detail="Continuous lift and return; outcome observed by operator",
+                )
+
+            # The apex reverses direction without a presentation dwell.
+            motion.follow(carry_route, geometry, on_waypoint=lifted_waypoint)
+            # Require measured return to the grasp location before releasing.
+            motion.arrival(np.asarray(plan["grasp"]), grasp=True)
+            motion.move(motion.current(), grip=1.0)
+            motion.follow(retreat_route, geometry)
+            motion.move(motion.current(), grip=0.0)
+        status(
+            job,
+            "completed",
+            target=target,
+            measured_lift_m=actual_lift,
+            opening_m=width,
+            object_lift_verified=False,
+            destination=destination,
+            detail="Pick/place/return executed; outcome judged by operator"
+            if destination
+            else "Grasp/lift/return executed; effect judged by operator",
+        )
+    return True
 
 
 def main():

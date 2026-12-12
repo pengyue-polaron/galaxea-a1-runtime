@@ -308,11 +308,11 @@ wheels = [
 
 [[package]]
 name = "embodied-ops"
-version = "0.15.2"
+version = "0.16.0"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/41/45/fde84883cf8f2d0e9f3983a3ccf88bc60b53674fd452f65343ad35172505/embodied_ops-0.15.2.tar.gz", hash = "sha256:7e0d6e1175ed0c4006082f7c1890c7daeeaf8c7366fa532893c9a28703fa5efc", size = 422876, upload-time = "2026-12-12T05:23:24.72Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/b6/c6/20d07c6af870cf9d42c0fb66a6f799a45e4c222a583b105b54cde20172ef/embodied_ops-0.16.0.tar.gz", hash = "sha256:94961fd6dbddd7ae4cbd5127b136194febaee8020cc70b0c3ead53ab095003b5", size = 427402, upload-time = "2026-12-12T13:48:51.856Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/e5/67/bc3a68e599cf03fef55b9adac0ea8016915133850a8b2927e959d54e2a06/embodied_ops-0.15.2-py3-none-any.whl", hash = "sha256:b3df0e9266bcec32a88480f1269e30172c149bce0f5d3ad88eef184fdb05d836", size = 452337, upload-time = "2026-12-12T05:23:22.935Z" },
+    { url = "https://files.pythonhosted.org/packages/ad/4f/4e4a8c310ded2a50a29043e37340b1c76865c5eb2b6323120f60ffa2cd70/embodied_ops-0.16.0-py3-none-any.whl", hash = "sha256:82fb25380fd5514a4eca807f8b06e56fb13cae50b3b2b192ef46b6950fe48017", size = 455544, upload-time = "2026-12-12T13:48:50.476Z" },
 ]
 
 [package.optional-dependencies]
@@ -417,8 +417,10 @@ dependencies = [
     { name = "pandas" },
     { name = "pillow" },
     { name = "pyrealsense2" },
+    { name = "scipy" },
     { name = "torch" },
     { name = "torchcodec", version = "0.5", source = { registry = "https://pypi.org/simple" }, marker = "platform_machine == 'x86_64'" },
+    { name = "trimesh" },
     { name = "websockets" },
 ]
 
@@ -436,7 +438,7 @@ research = [
 
 [package.metadata]
 requires-dist = [
-    { name = "embodied-ops", extras = ["lerobot-dataset", "web"], specifier = ">=0.15.2,<0.16" },
+    { name = "embodied-ops", extras = ["lerobot-dataset", "web"], specifier = ">=0.16.0,<0.17" },
     { name = "galaxea-a1-runtime-protocol", editable = "packages/galaxea-a1-runtime-protocol" },
     { name = "huggingface-hub", specifier = ">=1.0.0,<2.0.0" },
     { name = "lerobot", extras = ["dataset", "feetech"], editable = "third_party/lerobot" },
@@ -447,8 +449,10 @@ requires-dist = [
     { name = "pandas", specifier = ">=2.3.3" },
     { name = "pillow", specifier = ">=11.0.0" },
     { name = "pyrealsense2", specifier = ">=2.56.5.9235" },
+    { name = "scipy", specifier = ">=1.14,<2" },
     { name = "torch", specifier = "==2.7.1" },
     { name = "torchcodec", marker = "platform_machine == 'x86_64'", specifier = ">=0.5.0,<0.6.0" },
+    { name = "trimesh", specifier = ">=4,<5" },
     { name = "websockets", specifier = ">=15.0.1" },
 ]
 
@@ -1701,6 +1705,21 @@ wheels = [
 ]
 
 [[package]]
+name = "scipy"
+version = "1.18.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/7e/74/66de6258867beb2ef08f35f9f2ac017a52cacd5081714d239ff1a442d458/scipy-1.18.1.tar.gz", hash = "sha256:52c4b7422442aba924d03ad4019852b08a92e64ea187b933135687bfe2747307", size = 30781235, upload-time = "2026-08-21T23:28:50.599Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/75/9a/2e71719f31eaefe0e3a1706c4a1ded94e664bfd95ffca2b219a671faee01/scipy-1.18.1-cp312-cp312-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:3c085faa2cfa879c5141df483f836f4d691045a078224a670fa570fa01612d89", size = 34025113, upload-time = "2026-08-21T23:24:02.209Z" },
+    { url = "https://files.pythonhosted.org/packages/df/64/ff35eb9e54894cf471ff4716abd3c81eb0a0626869217ce3e6ba4ccf17d7/scipy-1.18.1-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:f55fa87b6c612ecd6b058f167c53231b1d14e412efe361d3d6e38b3631c73218", size = 35344199, upload-time = "2026-08-21T23:24:07.844Z" },
+    { url = "https://files.pythonhosted.org/packages/d3/af/c5538be1792f7034c12c7db6ee67cace58253c7b87b122d68253eaf5de89/scipy-1.18.1-cp312-cp312-musllinux_1_2_aarch64.whl", hash = "sha256:c35d74ce0e193ff740c2f2be2ac913ddc232fe6c1ff40b26cfecb9c670c63314", size = 35639587, upload-time = "2026-08-21T23:24:13.05Z" },
+    { url = "https://files.pythonhosted.org/packages/91/4c/075e4f66471bac101141ac739e9e135549be1bae584571bd03a530c056e1/scipy-1.18.1-cp312-cp312-musllinux_1_2_x86_64.whl", hash = "sha256:d2924a03db38dc2e848bca2fe9f077dafb891480b91a00a0963a8cf86dfc31c1", size = 37480330, upload-time = "2026-08-21T23:24:19.608Z" },
+]
+
+[[package]]
 name = "setuptools"
 version = "80.10.2"
 source = { registry = "https://pypi.org/simple" }
@@ -1881,6 +1900,18 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/eb/79/72064e6a701c2183016abbbfedaba506d81e30e232a68c9f0d6f6fcd1574/traitlets-5.14.3.tar.gz", hash = "sha256:9ed0579d3502c94b4b3732ac120375cda96f923114522847de4b3bb98b96b6b7", size = 161621, upload-time = "2024-04-19T11:11:49.746Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/00/c0/8f5d070730d7836adc9c9b6408dec68c6ced86b304a9b26a14df072a6e8c/traitlets-5.14.3-py3-none-any.whl", hash = "sha256:b74e89e397b1ed28cc831db7aea759ba6640cb3de13090ca145426688ff1ac4f", size = 85359, upload-time = "2024-04-19T11:11:46.763Z" },
+]
+
+[[package]]
+name = "trimesh"
+version = "4.12.2"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/79/37/5cb90f04990260d2caceb6093560c6cefafca1ec522c1e43be01ca658244/trimesh-4.12.2.tar.gz", hash = "sha256:c8ca31571ac00b112e4e160e66a2d4c3491df321f056bd33806be0485d1af9d9", size = 842220, upload-time = "2026-05-01T00:57:43.333Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/05/98/716a473cfb24750858ddd5d14e6527539dd206583a46408d08eeb2844a75/trimesh-4.12.2-py3-none-any.whl", hash = "sha256:b5b5afa63c5272345f2858f7676bc8c217dc8a89f4fadf6193fe10a81b5ff2aa", size = 741043, upload-time = "2026-05-01T00:57:40.763Z" },
 ]
 
 [[package]]

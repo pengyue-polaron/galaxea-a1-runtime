@@ -4,7 +4,7 @@ version = "0.1.0"
 requires-python = ">=3.12,<3.13"
 
 dependencies = [
-    "embodied-ops[lerobot-dataset,web]>=0.15.2,<0.16",
+    "embodied-ops[lerobot-dataset,web]>=0.16.0,<0.17",
     "galaxea-a1-runtime-protocol>=0.1,<0.2",
     "huggingface-hub>=1.0.0,<2.0.0",
     "lerobot[dataset,feetech]",
@@ -15,6 +15,8 @@ dependencies = [
     "pandas>=2.3.3",
     "pillow>=11.0.0",
     "pyrealsense2>=2.56.5.9235",
+    "scipy>=1.14,<2",
+    "trimesh>=4,<5",
     "torch==2.7.1",
     "torchcodec>=0.5.0,<0.6.0; platform_machine == 'x86_64'",
     "websockets>=15.0.1",

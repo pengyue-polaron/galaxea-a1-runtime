@@ -11,13 +11,13 @@ from pathlib import Path
 import numpy as np
 
 from galaxea_a1_runtime.configuration.system import load_system_config
-from .demo_config import load_demo_config
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--system", type=Path, required=True)
-    parser.add_argument("--demo-config", type=Path, required=True)
+    parser.add_argument("--pointcloud-port", type=int, required=True)
+    parser.add_argument("--grasp-port", type=int, required=True)
     parser.add_argument("--camera-info", type=Path, required=True)
     parser.add_argument("--result-root", type=Path, required=True)
     parser.add_argument("--initial-result", required=True)
@@ -30,7 +30,9 @@ def main():
     if not math.isfinite(args.hz) or args.hz <= 0 or args.stride < 1:
         parser.error("Display hz and stride must be positive")
     system = load_system_config(args.system)
-    demo = load_demo_config(args.demo_config)
+    ports = (args.pointcloud_port, args.grasp_port)
+    if ports[0] == ports[1] or not all(1 <= port <= 65535 for port in ports):
+        parser.error("Choose distinct valid viewer ports")
     info = json.loads(args.camera_info.read_text())
     front = system.cameras.front
     if (info["width"], info["height"]) != (front.width, front.height):
@@ -48,7 +50,7 @@ def main():
     servers = []
     readers = CameraBridgeReaders(system.cameras)
     try:
-        for port in (demo.pointcloud_port, demo.grasp_port):
+        for port in ports:
             server = viser.ViserServer(host=args.host, port=port)
             servers.append(server)
             server.gui.configure_theme(
@@ -145,7 +147,7 @@ def main():
         )[:, 0]
         readers.start(timeout_s=system.startup.feedback_timeout_s)
         print(
-            f"Read-only cloud :{demo.pointcloud_port}, grasp :{demo.grasp_port}",
+            f"Read-only cloud :{args.pointcloud_port}, grasp :{args.grasp_port}",
             flush=True,
         )
         last_seq, last_result = None, None

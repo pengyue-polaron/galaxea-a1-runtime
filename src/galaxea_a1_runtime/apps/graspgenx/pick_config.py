@@ -165,6 +165,10 @@ def validate_pick_artifacts(config: PickConfig) -> None:
     for key, value in paths.items():
         if not value.exists():
             raise ValueError(f"pick {key} does not exist: {value}")
+    for role in ("gen", "dis"):
+        directory = paths["checkpoint_root"] / "release" / role
+        if not directory.is_dir() or not any(directory.iterdir()):
+            raise ValueError(f"Missing GraspGenX checkpoint: {directory}")
     system = load_system_config(paths["system"], repo_root=config.root)
     front = system.cameras.front
     info = json.loads(paths["camera_info"].read_text())

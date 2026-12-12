@@ -15,14 +15,12 @@ from galaxea_a1_runtime.runtime.telemetry_ipc import vector_values
 from .pick_geometry import matrix, solve_best
 
 
-class PickMotion:
+class PickRoutes:
+    """Screen joint trajectories without opening a control or telemetry client."""
+
     def __init__(self, config, system, solver):
-        self._session = False
         self.config, self.system, self.solver = config, system, solver
         self.pose = load_a1_home_pose(config.paths["reset_pose"], system=system)
-        self.arm = A1MotionClient(
-            repo_root=config.root, config_path=system.path
-        ).connect()
 
     def check_joints(self, q):
         q = np.asarray(q)
@@ -34,90 +32,6 @@ class PickMotion:
             or np.any(q > safety.upper_limits)
         ):
             raise ValueError("Invalid or out-of-limit joint vector")
-
-    def current(self):
-        joints = self.arm.current_joints()
-        if joints is None:
-            raise RuntimeError("Joint feedback is stale")
-        self.check_joints(joints)
-        return tuple(joints.tolist())
-
-    def stroke(self):
-        snapshot = self.arm.telemetry.poll()
-        values = vector_values(
-            snapshot["signals"].get("measured_gripper") if snapshot else None,
-            1,
-            self.system.joint_safety.max_feedback_age_s,
-        )
-        if values is None:
-            raise RuntimeError("Gripper feedback is stale")
-        return values[0] / 1000.0
-
-    @contextmanager
-    def execution_session(self):
-        """Retain one guarded lease across the screened pick phases."""
-        if self._session:
-            raise RuntimeError("Nested pick control session")
-        self.arm.arm(idle_timeout_s=self.config["session_idle_timeout_s"])
-        self._session = True
-        try:
-            yield
-            self.arm.require_active()
-        finally:
-            self._session = False
-            self.arm.disarm()
-
-    def _settle(self, target):
-        motion = self.pose.motion
-        self.arm.wait_settled(
-            target_q=np.asarray(target),
-            joint_tol_rad=motion.goal_tolerance_rad,
-            settle_hold_s=motion.hold_s,
-            timeout_s=motion.hold_s + motion.tracker_alignment_timeout_s,
-        )
-        return self.current()
-
-    def _move(self, before, goal, grip, *, reset, settle):
-        motion = self.pose.motion
-        delta = goal - before
-        max_delta = float(np.max(np.abs(delta)))
-        if max_delta > 0:
-            duration = max(
-                self.config["min_move_s"],
-                1.5 * max_delta / motion.max_velocity_rad_s,
-                motion.min_duration_s if reset else 0.0,
-            )
-            steps = max(1, int(np.ceil(duration * motion.hz)))
-            for step in range(steps + 1):
-                alpha = step / steps
-                smooth = alpha * alpha * (3.0 - 2.0 * alpha)
-                self.arm.stream_joints(before + delta * smooth)
-                if step < steps:
-                    time.sleep(duration / steps)
-        else:
-            self.arm.stream_joints(goal)
-        if grip is not None:
-            self.arm.set_gripper(grip)
-            time.sleep(self.pose.gripper.publish_s)
-        return self._settle(goal) if settle else self.current()
-
-    def move(
-        self, q, *, grip=None, geometry=None, held_object=None, reset=False, settle=True
-    ):
-        before = np.asarray(self.current())
-        goal = np.asarray(q)
-        self.check_joints(goal)
-        if geometry is not None:
-            geometry.path(before, goal, held_object=held_object)
-        if grip is not None and not 0 <= grip <= 1:
-            raise ValueError("Gripper must be normalized")
-        if self._session:
-            return self._move(before, goal, grip, reset=reset, settle=settle)
-        with self.execution_session():
-            fresh = np.asarray(self.current())
-            if geometry is not None:
-                geometry.path(fresh, goal, held_object=held_object)
-            return self._move(fresh, goal, grip, reset=reset, settle=settle)
 
     def trajectory(self, waypoints, geometry):
         from .pick_trajectory import JointTrajectory
@@ -149,27 +63,146 @@ class PickMotion:
         geometry.trajectory(points)
         return trajectory
 
-    def follow(self, trajectory, geometry, *, on_waypoint=None):
-        if not self._session:
-            raise RuntimeError("Continuous trajectory requires an execution session")
+
+class PickMotion(PickRoutes):
+    def __init__(self, config, system, solver, *, arm=None, token=None):
+        super().__init__(config, system, solver)
+        self._session = False
+        self.token = token
+        self.arm = (
+            arm
+            if arm is not None
+            else A1MotionClient(
+                repo_root=config.root, config_path=system.path
+            ).connect()
+        )
+
+    def check_cancelled(self):
+        if self.token is not None:
+            self.token.raise_if_cancelled()
+
+    def _wait(self, seconds):
+        if self.token is None:
+            time.sleep(seconds)
+        elif self.token.event.wait(seconds):
+            self.token.raise_if_cancelled()
+
+    def current(self):
+        self.check_cancelled()
+        joints = self.arm.current_joints()
+        if joints is None:
+            raise RuntimeError("Joint feedback is stale")
+        self.check_joints(joints)
+        return tuple(joints.tolist())
+
+    def stroke(self):
+        snapshot = self.arm.telemetry.poll()
+        values = vector_values(
+            snapshot["signals"].get("measured_gripper") if snapshot else None,
+            1,
+            self.system.joint_safety.max_feedback_age_s,
+        )
+        if values is None:
+            raise RuntimeError("Gripper feedback is stale")
+        return values[0] / 1000.0
+
+    @contextmanager
+    def execution_session(self):
+        """Retain one guarded lease across the screened pick phases."""
+        if self._session:
+            raise RuntimeError("Nested pick control session")
+        self.check_cancelled()
+        self.arm.arm(idle_timeout_s=self.config["session_idle_timeout_s"])
+        self._session = True
+        try:
+            yield
+            self.check_cancelled()
+            self.arm.require_active()
+        finally:
+            self._session = False
+            self.arm.disarm()
+
+    def _settle(self, target):
+        motion = self.pose.motion
+        self.arm.wait_settled(
+            target_q=np.asarray(target),
+            joint_tol_rad=motion.goal_tolerance_rad,
+            settle_hold_s=motion.hold_s,
+            timeout_s=motion.hold_s + motion.tracker_alignment_timeout_s,
+        )
+        return self.current()
+
+    def _move(self, before, goal, grip, *, reset, settle):
+        motion = self.pose.motion
+        delta = goal - before
+        max_delta = float(np.max(np.abs(delta)))
+        if max_delta > 0:
+            duration = max(
+                self.config["min_move_s"],
+                1.5 * max_delta / motion.max_velocity_rad_s,
+                motion.min_duration_s if reset else 0.0,
+            )
+            steps = max(1, int(np.ceil(duration * motion.hz)))
+            for step in range(steps + 1):
+                alpha = step / steps
+                smooth = alpha * alpha * (3.0 - 2.0 * alpha)
+                self.check_cancelled()
+                self.arm.stream_joints(before + delta * smooth)
+                if step < steps:
+                    self._wait(duration / steps)
+        else:
+            self.check_cancelled()
+            self.arm.stream_joints(goal)
+        if grip is not None:
+            self.check_cancelled()
+            self.arm.set_gripper(grip)
+            self._wait(self.pose.gripper.publish_s)
+        return self._settle(goal) if settle else self.current()
+
+    def move(
+        self, q, *, grip=None, geometry=None, held_object=None, reset=False, settle=True
+    ):
+        before = np.asarray(self.current())
+        goal = np.asarray(q)
+        self.check_joints(goal)
+        if geometry is not None:
+            geometry.path(before, goal, held_object=held_object)
+        if grip is not None and not 0 <= grip <= 1:
+            raise ValueError("Gripper must be normalized")
+        if self._session:
+            return self._move(before, goal, grip, reset=reset, settle=settle)
+        with self.execution_session():
+            fresh = np.asarray(self.current())
+            if geometry is not None:
+                geometry.path(fresh, goal, held_object=held_object)
+            return self._move(fresh, goal, grip, reset=reset, settle=settle)
+
+    def check_alignment(self, trajectory):
         start = np.asarray(self.current())
         if (
             np.max(np.abs(start - trajectory.spline(0)))
             > self.pose.motion.tracker_alignment_tolerance_rad
         ):
             raise RuntimeError("Robot moved since trajectory screening")
+        return start
+
+    def follow(self, trajectory, geometry, *, on_waypoint=None):
+        if not self._session:
+            raise RuntimeError("Continuous trajectory requires an execution session")
+        start = self.check_alignment(trajectory)
         geometry.path(start, trajectory.spline(0))
         period = 1.0 / self.pose.motion.hz
         steps = max(1, int(np.ceil(trajectory.duration * self.pose.motion.hz)))
         waypoint = 1
         for step in range(steps + 1):
             t = trajectory.duration * step / steps
+            self.check_cancelled()
             self.arm.stream_joints(trajectory.spline(t))
             if waypoint < len(trajectory.times) - 1 and t >= trajectory.times[waypoint]:
                 if on_waypoint is not None:
                     on_waypoint(waypoint, self.current())
                 waypoint += 1
-            time.sleep(period)
+            self._wait(period)
         return self._settle(trajectory.spline(trajectory.duration))
 
     def arrival(self, target, *, grasp=False):

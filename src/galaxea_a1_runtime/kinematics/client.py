@@ -66,6 +66,7 @@ class A1MotionClient:
         config_path: Path | None = None,
         profile: str = "normal",
         tcp_z_m: float = DEFAULT_G2_TCP_Z_M,
+        check_cancelled: Callable[[], None] | None = None,
     ) -> None:
         self.repo_root = discover_repo_root(
             (repo_root or config_path or Path.cwd()).expanduser().resolve()
@@ -76,6 +77,7 @@ class A1MotionClient:
         if profile not in SPEED_PROFILES:
             raise ValueError(f"Unknown A1 speed profile {profile!r}")
         self.profile = profile
+        self._check_cancelled = check_cancelled
         self.tcp_z_m = float(tcp_z_m)
         joints = self.system.joint_safety
         self.model = A1DynamicsModel.from_urdf(
@@ -105,6 +107,8 @@ class A1MotionClient:
         """Wait for fresh measured joint feedback without acquiring a lease."""
         deadline = time.monotonic() + self.system.joint_safety.state_timeout_s
         while time.monotonic() < deadline:
+            if self._check_cancelled:
+                self._check_cancelled()
             if self.current_joints() is not None:
                 return self
             time.sleep(self._period)
@@ -118,14 +122,20 @@ class A1MotionClient:
         if status["relay_state"] != "LOCKED" or status["readonly"]:
             raise RuntimeError("A1 motion requires a writable LOCKED runtime")
         target = self._validate_joints(self._measured_joints())
+        if self._check_cancelled:
+            self._check_cancelled()
         self._client.command(target.tolist())
         self._staged = True
         try:
             self._client.set_profile(self.profile)
+            if self._check_cancelled:
+                self._check_cancelled()
             status = self._client.arm(True)
             deadline = time.monotonic() + self.system.relay.enable_timeout_s
             while status["relay_state"] == "ARMING" and time.monotonic() < deadline:
                 time.sleep(self._period)
+                if self._check_cancelled:
+                    self._check_cancelled()
                 status = self._client.command(target.tolist())
             self._check_active(status)
             self._stop.clear()
@@ -180,6 +190,8 @@ class A1MotionClient:
         self.disarm()
 
     def require_active(self) -> None:
+        if self._check_cancelled:
+            self._check_cancelled()
         if self._failure is not None:
             raise RuntimeError(
                 f"A1 motion session stopped: {self._failure}"

@@ -759,12 +759,19 @@ may keep the runtime ready with the relay locked if configured to do so. `pick_c
 strict `grasp-pick` repository document kind. The read-only point-cloud viewer
 may display the latest job and candidate; that status file grants no commands.
 
-### Grasp demo adapter
+### Single-arm grasp skills
 
-`apps/graspgenx/demo_web.py` supplies the A1 demo catalog and assets to the
-shared supervised Operator Panel server. `demo_frontend.py` owns the structured
-Codex intent/vision calls and the lifetime of one serialized pick/reset request.
-`pick_service.py` owns job serialization and worker cancellation; robot planning
-and staged motion remain in the existing GraspGenX app. The demo configuration
-is `configs/graspgenx/web/demo.toml`; camera and motion values stay in their
-existing System/pick configuration owners.
+The HTTP server and MCP bridge share the four grasp specs and parsers in
+`embodied_ops.skills`. `apps/skills/grasp.py` holds the latest front capture,
+one candidate batch for its exact box and one single-use plan. A new capture
+replaces both. The service gate serializes those operations with other motion
+and invalidates the capture on STOP.
+
+The real backend uses the running local A1 runtime and camera bridge.
+`registration_capture` pairs aligned depth with stationary joint telemetry.
+`prepare` receives the box directly. `pick_planning` can use the same first
+candidate batch as `grasp_infer`, then run its usual bounded recovery.
+`PickRoutes` screens paths from the captured joints without a motion client.
+Only `execute_grasp` asks the backend for a continuous motion client and runs
+the worker's scene check and guarded execution. The CLI queue retains its own
+startup, reset and interactive selection sequence.

@@ -34,6 +34,7 @@ from galaxea_a1_runtime.backend import (
 from galaxea_a1_runtime.configuration.paths import SYSTEM_CONFIG
 from galaxea_a1_runtime.configuration.system import SystemConfig, load_system_config
 
+from .grasp import A1Grasps
 from .registry import a1_http_routes, build_a1_skill_registry
 
 DEFAULT_A1_SKILL_HOST = "127.0.0.1"
@@ -58,6 +59,7 @@ class A1SkillService:
         self.ready_pose_rad = ready_pose_rad
         self.park_pose_rad = park_pose_rad
         self.gate = SkillExecutionGate()
+        self.grasps = A1Grasps(backend, self.gate)
         self._last_action: dict[str, Any] = {"action": "idle", "ok": True}
         self._registry: SkillRegistry | None = None
 
@@ -108,7 +110,14 @@ class A1SkillService:
         *,
         camera: str = "front",
         include_image_b64: bool = False,
+        for_grasp: bool = False,
     ) -> dict[str, Any]:
+        if not isinstance(for_grasp, bool):
+            raise ValueError("for_grasp must be a boolean")
+        if for_grasp:
+            if camera != "front":
+                raise ValueError("Grasp capture requires the front camera")
+            return self._grasp_call("observe_scene", self.grasps.observe)
         state = self.get_state()
         frame = (
             self.camera_reader.latest_jpeg(camera)
@@ -135,6 +144,43 @@ class A1SkillService:
                     "ascii"
                 )
         return payload
+
+    def grasp_health(self) -> dict[str, Any]:
+        return self.grasps.health(direct_camera=self._owned_camera_service is not None)
+
+    def _grasp_call(self, name, fn, *, token=None, **params):
+        # Serialize the frame/plan pair with motion, even for read-only CUDA work.
+        def run(active):
+            active.raise_if_cancelled()
+            health = self.grasp_health()
+            if not health["ready"]:
+                return health
+            result = fn(active, **params)
+            active.raise_if_cancelled()
+            if name == "execute_grasp":
+                self._last_action = {"action": name, **result}
+            return result
+
+        return self._run_exclusive(name, run, token=token)
+
+    def grasp_infer(self, *, frame_id, bbox_xyxy, topk):
+        return self._grasp_call(
+            "grasp_infer",
+            self.grasps.infer,
+            frame_id=frame_id,
+            bbox_xyxy=bbox_xyxy,
+            topk=topk,
+        )
+
+    def plan_grasp(self, *, frame_id, bbox_xyxy):
+        return self._grasp_call(
+            "plan_grasp", self.grasps.plan, frame_id=frame_id, bbox_xyxy=bbox_xyxy
+        )
+
+    def execute_grasp(self, *, plan_id, token: CancellationToken | None = None):
+        return self._grasp_call(
+            "execute_grasp", self.grasps.execute, plan_id=plan_id, token=token
+        )
 
     def plan_move_eef(self, params: dict[str, Any]) -> dict[str, Any]:
         pos = params["position"]
