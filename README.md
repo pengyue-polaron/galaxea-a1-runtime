@@ -1,7 +1,7 @@
 <h1 align="center">Galaxea A1 Runtime</h1>
 
 <p align="center">
-  Native 500 Hz zero-ROS real-time control, teleoperation, LeRobot data collection, and policy deployment for the Galaxea A1 arm.
+  Teleoperation, LeRobot recording, and policy deployment for the Galaxea A1 with 500 Hz control.
 </p>
 
 <p align="center">
@@ -17,7 +17,7 @@
 
 ## Overview
 
-`galaxea-a1-runtime` is the native host runtime for the six-degree-of-freedom Galaxea A1 arm, built on [`embodied-ops`](https://github.com/pengyue-polaron/embodied-ops). It removes the vendor ROS and Docker stack completely in favor of a standalone C++17 `a1-runtime` speaking the MIT USB-CDC serial protocol directly, paired with an in-process `FastLmIkSolver` and a clean `src/galaxea_a1_runtime/` Python package. Operational workflows including the Web Workspace, camera previews, background LeRobot export, and guarded HTTP and MCP skills come directly from `embodied-ops`.
+A modified SO-101 leader guides the six-axis A1. The C++17 controller speaks the MIT protocol over USB-CDC without ROS or Docker. The Python backend solves inverse kinematics with `FastLmIkSolver` and uses [`embodied-ops`](https://github.com/pengyue-polaron/embodied-ops) for the browser workspace, camera previews, guarded skills, and background LeRobot exports.
 
 ## Hardware Setup
 
