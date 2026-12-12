@@ -161,11 +161,11 @@ def select(config, job_id, request_id, image_sha256, box, *, place_box=None):
     write_json(response_path, response, exclusive=True)
 
 
-def stop_owned_runtime(config, job):
-    if (job / "runtime_owned.json").exists():
-        from .pick_runtime import stop_resident
-
-        stop_resident(config, process_identity(os.getpid()))
+def _interrupt_worker(child):
+    try:
+        os.killpg(child.pid, signal.SIGINT)
+    except ProcessLookupError:
+        pass
 
 
 def serve(config):
@@ -173,7 +173,8 @@ def serve(config):
     lock = (config.spool / "owner.lock").open("a+")
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     (config.spool / "jobs").mkdir(exist_ok=True)
-    child = job = cancelled_at = None
+    child = job = None
+    stopping = False
 
     def interrupt(signum, frame):
         raise KeyboardInterrupt()
@@ -190,30 +191,27 @@ def serve(config):
                 if previous["phase"] not in TERMINAL_PHASES:
                     status(
                         job,
-                        "stopped" if cancelled_at else "failed",
+                        "stopped" if stopping else "failed",
                         detail="Worker exited",
                         exit_code=child.returncode,
                     )
-                child = job = cancelled_at = None
+                child = job = None
+                stopping = False
             write_json(
                 config.spool / "service.json",
                 {
                     "pid": os.getpid(),
                     "heartbeat": time.time(),
                     "job_id": job.name if child else None,
+                    "stopping": stopping,
                 },
             )
             if child is not None:
-                if cancelled_at is None and (
+                if not stopping and (
                     (job / "cancel.json").exists() or not owner_alive(job)
                 ):
-                    os.killpg(child.pid, signal.SIGINT)
-                    cancelled_at = time.monotonic()
-                if cancelled_at is not None and time.monotonic() - cancelled_at > 45:
-                    os.killpg(child.pid, signal.SIGKILL)
-                    child.wait()
-                    stop_owned_runtime(config, job)
-                    status(job, "stopped", detail="Worker required forced cleanup")
+                    stopping = True
+                    _interrupt_worker(child)
             else:
                 for candidate in sorted((config.spool / "jobs").iterdir()):
                     if (
@@ -271,13 +269,9 @@ def serve(config):
             time.sleep(0.2)
     finally:
         if child is not None and child.poll() is None:
-            os.killpg(child.pid, signal.SIGINT)
-            try:
-                child.wait(timeout=45)
-            except subprocess.TimeoutExpired:
-                os.killpg(child.pid, signal.SIGKILL)
-                child.wait()
-                stop_owned_runtime(config, job)
+            if not stopping:
+                _interrupt_worker(child)
+            child.wait()
         from .pick_runtime import stop_resident
 
         try:

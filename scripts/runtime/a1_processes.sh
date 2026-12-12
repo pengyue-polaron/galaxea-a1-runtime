@@ -34,6 +34,12 @@ _a1_process_read_pid() {
   printf '%s\n' "${pid}"
 }
 
+a1_cleanup_owns_pid() {
+  local pid="$1"
+  [[ -z "${A1_CLEANUP_OWNER:-}" ]] && return 0
+  grep -zFxq "A1_WORKFLOW_ID=${A1_CLEANUP_OWNER}" "/proc/${pid}/environ" 2>/dev/null
+}
+
 _a1_process_pid_is_marked() {
   local name="$1"
   local pid="$2"
@@ -138,6 +144,7 @@ a1_process_stop() {
     rm -f "${state_file}"
     return 0
   fi
+  a1_cleanup_owns_pid "${pid}" || return 0
   if ! _a1_process_pid_is_marked "${name}" "${pid}"; then
     a1_fail "Refusing to stop unmarked PID ${pid} from ${state_file}."
     return 2
@@ -147,9 +154,8 @@ a1_process_stop() {
   local deadline=$((SECONDS + timeout_s))
   while kill -0 -- "-${pid}" 2>/dev/null; do
     if (( SECONDS >= deadline )); then
-      a1_warn "Managed process ${name} did not stop in ${timeout_s}s; sending KILL."
-      kill -KILL -- "-${pid}" 2>/dev/null || true
-      break
+      a1_warn "Managed process ${name} is still stopping after ${timeout_s}s. Keeping its PID file."
+      return 1
     fi
     sleep 0.1
   done

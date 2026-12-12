@@ -23,3 +23,16 @@ a1_load_shell_config() {
   fi
   eval "${rendered}"
 }
+
+# Nested runtime launchers inherit the same id. A later command gets a new id.
+# Scope automatic rollback only. Explicit operator stop remains independent.
+a1_begin_workflow() {
+  if [[ -z "${A1_WORKFLOW_ID:-}" ]]; then
+    A1_WORKFLOW_ID="$(</proc/sys/kernel/random/uuid)" || return
+    export A1_WORKFLOW_ID
+  fi
+}
+
+a1_cleanup_owned() {
+  A1_CLEANUP_OWNER="${A1_WORKFLOW_ID:?missing workflow id}" "$@"
+}

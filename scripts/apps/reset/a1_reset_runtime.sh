@@ -3,6 +3,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 source "${ROOT}/scripts/runtime/a1_config.sh"
+a1_begin_workflow
 source "${ROOT}/scripts/runtime/a1_services.sh"
 
 PYTHON_BIN="${ROOT}/.venv/bin/python"
@@ -63,10 +64,10 @@ cleanup_reset_runtime() {
   local status=$?
   trap - EXIT HUP INT TERM
   if [[ "${robot_service_started}" == true ]]; then
-    "${ROBOT_SERVICE}" stop || status=1
+    a1_cleanup_owned "${ROBOT_SERVICE}" stop || status=1
   fi
   if [[ "${runtime_started}" == true ]]; then
-    a1_stop_runtime "${OBSERVABILITY_SHUTDOWN_TIMEOUT_S}" || status=1
+    a1_cleanup_owned a1_stop_runtime "${OBSERVABILITY_SHUTDOWN_TIMEOUT_S}" || status=1
   fi
   exit "${status}"
 }

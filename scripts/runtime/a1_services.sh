@@ -110,6 +110,17 @@ _a1_ensure_telemetry() {
 }
 
 _a1_stop_runtime() {
+  if [[ -n "${A1_CLEANUP_OWNER:-}" ]]; then
+    local pid status readonly_mode state
+    pid="$(_a1_process_read_pid "${A1_RUNTIME_PROCESS}")" || return 0
+    a1_cleanup_owns_pid "${pid}" || return 0
+    status="$(a1_runtime_status_fields)" || return 1
+    read -r readonly_mode state _ <<<"${status}"
+    if [[ "${state}" == ACTIVE || "${state}" == ARMING ]]; then
+      a1_warn "A1 relay is ${state}. Leaving its driver running."
+      return 1
+    fi
+  fi
   a1_process_stop "${A1_RUNTIME_PROCESS}" "$1" || return
   local control="${A1_PROCESS_STATE_ROOT}/a1-control.sock"
   local telemetry="${A1_PROCESS_STATE_ROOT}/a1-telemetry.sock"

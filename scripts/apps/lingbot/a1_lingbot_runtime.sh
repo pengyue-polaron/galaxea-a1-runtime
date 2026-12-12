@@ -3,6 +3,7 @@ set -eo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 source "${ROOT}/scripts/runtime/a1_config.sh"
+a1_begin_workflow
 BASE_RUNTIME="${ROOT}/scripts/runtime/a1_runtime.sh"
 CAMERA_RUNTIME="${ROOT}/scripts/apps/cameras/a1_camera_web_runtime.sh"
 CONFIG_PATH=""
@@ -389,10 +390,10 @@ cleanup_pipeline() {
   fi
   PIPELINE_CLEANED_UP=true
   a1_cleanup "LingBot foreground run ended; locking and stopping the A1 runtime and policy server."
-  if ! "${BASE_RUNTIME}" stop >/dev/null 2>&1; then
+  if ! a1_cleanup_owned "${BASE_RUNTIME}" stop; then
     a1_fail "Cleanup failed to stop the A1 runtime: ${BASE_RUNTIME}"
   fi
-  if ! a1_process_stop "${MODEL_PROCESS_NAME}" "${MODEL_SHUTDOWN_TIMEOUT}"; then
+  if ! a1_cleanup_owned a1_process_stop "${MODEL_PROCESS_NAME}" "${MODEL_SHUTDOWN_TIMEOUT}"; then
     a1_fail "Cleanup failed to stop the marked LingBot policy server."
   fi
   ensure_camera_monitor >/dev/null 2>&1 || \

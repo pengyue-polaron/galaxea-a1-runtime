@@ -67,6 +67,11 @@ isolated fixture sockets.
   target. An arm-only request can omit gripper stroke.
 - The command lease limits motion ownership to one client process at a time.
   Lease expiry, stale relay inputs, and motor faults stop forwarding.
+  The relay does not send an explicit power-off command on this path. The
+  resulting motor torque depends on the device firmware and watchdog settings.
+  A late release from a different PID cannot revoke a live command lease.
+  A failed read-only telemetry listener reports an error independently of
+  the control listener.
 
 - Absolute joint, workspace, and physical gripper limits come from System
   config. The operator manually adjusted the workspace on 2026-09-10 after
@@ -193,7 +198,11 @@ additional gripper bit latches `FAULT`.
   collection retain their freshness and paired-skew validation. The Web encoder
   is a separate latest-frame consumer; Web JPEGs are never policy or collection
   inputs.
-- After partial startup failure, run `just stop` before retrying.
+- Automatic workflow cleanup checks the launch identity of managed driver
+  and robot-service processes. It leaves a reused driver in place. If shutdown
+  times out, the PID file remains available for inspection.
+- After partial startup failure, check which workflow owns the driver before
+  issuing an explicit `just stop`. That command also stops shared services.
 - The configuration-independent shutdown fallback may stop only marked
   repository-owned host process groups and tmux sessions. `just stop` stops the
   motion runtime and preserves the camera service and Workspace.

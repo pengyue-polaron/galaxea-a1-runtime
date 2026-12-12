@@ -3,6 +3,7 @@ set -eo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 source "${ROOT}/scripts/runtime/a1_config.sh"
+a1_begin_workflow
 source "${ROOT}/scripts/runtime/a1_tmux.sh"
 BASE_RUNTIME="${ROOT}/scripts/runtime/a1_runtime.sh"
 CONFIG_PATH=""
@@ -154,7 +155,7 @@ start_pipeline() {
       a1_cleanup "pi0.5 startup failed; stopping repository-owned partial runtime."
       a1_tmux_stop "${SESSION}"
       a1_tmux_stop "${MODEL_SESSION}"
-      "${BASE_RUNTIME}" stop >/dev/null 2>&1 || true
+      a1_cleanup_owned "${BASE_RUNTIME}" stop || true
       "${CAMERA_RUNTIME}" --config "${SYSTEM_CONFIG_PATH}" >/dev/null 2>&1 || true
     fi
   }

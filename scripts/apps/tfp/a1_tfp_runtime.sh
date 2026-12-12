@@ -3,6 +3,7 @@ set -eo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 source "${ROOT}/scripts/runtime/a1_config.sh"
+a1_begin_workflow
 BASE_RUNTIME="${ROOT}/scripts/runtime/a1_runtime.sh"
 ROBOT_SERVICE="${ROOT}/scripts/runtime/a1_robot_service.sh"
 CAMERA_RUNTIME="${ROOT}/scripts/apps/cameras/a1_camera_web_runtime.sh"
@@ -44,8 +45,7 @@ cleanup_pipeline() {
   local status=$?
   trap - EXIT HUP INT TERM
   a1_cleanup "TFP run ended; locking and stopping its A1 execution services."
-  "${ROBOT_SERVICE}" stop >/dev/null 2>&1 || true
-  "${BASE_RUNTIME}" stop >/dev/null 2>&1 || true
+  a1_cleanup_owned "${BASE_RUNTIME}" stop || true
   ensure_camera_monitor >/dev/null 2>&1 || true
   return "${status}"
 }

@@ -34,6 +34,7 @@ Restart=on-failure
 RestartSec=5
 KillSignal=SIGINT
 KillMode=mixed
+SendSIGKILL=no
 TimeoutStopSec=40
 
 [Install]

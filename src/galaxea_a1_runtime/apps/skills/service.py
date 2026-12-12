@@ -63,7 +63,7 @@ class A1SkillService:
 
     def close(self) -> None:
         self.gate.begin_close("service_close")
-        self.gate.wait_until_idle(timeout_s=5.0)
+        self.gate.wait_until_idle()
         backend_err: BaseException | None = None
         try:
             self.backend.close()

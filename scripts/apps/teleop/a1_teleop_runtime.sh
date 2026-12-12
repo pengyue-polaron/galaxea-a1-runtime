@@ -3,6 +3,7 @@ set -eo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 source "${ROOT}/scripts/runtime/a1_config.sh"
+a1_begin_workflow
 ROBOT_SERVICE="${ROOT}/scripts/runtime/a1_robot_service.sh"
 CAMERA_RUNTIME="${ROOT}/scripts/apps/cameras/a1_camera_web_runtime.sh"
 CONFIG_PATH=""
@@ -79,6 +80,7 @@ stop_bridge() {
       a1_fail "Invalid teleop bridge pid file: ${BRIDGE_PID_FILE}"
       return 1
     fi
+    a1_cleanup_owns_pid "${pid}" || return 0
     if ! bridge_group_has_live_process "${pid}"; then
       rm -f "${BRIDGE_PID_FILE}"
       return 0
@@ -120,12 +122,21 @@ check_host_inputs() {
 start_services() {
   a1_info "Config: ${CONFIG_PATH}"
   check_host_inputs
+  if a1_process_is_running "${A1_RUNTIME_PROCESS}"; then
+    local status mode state
+    status="$(a1_runtime_status_fields)" || return
+    read -r mode state _ <<<"${status}"
+    if [[ "${state}" != LOCKED ]]; then
+      a1_fail "A1 relay is ${state}. Leaving the current session running."
+      return 2
+    fi
+  fi
   stop_bridge || return
   "${ROBOT_SERVICE}" stop || return
   a1_step "Starting A1 runtime"
   a1_ensure_runtime "${A1_SMOOTH_PROFILE:-teleop}" || return
   if ! a1_start_viser || ! "${ROBOT_SERVICE}" start; then
-    stop_runtime || true
+    a1_cleanup_owned stop_runtime || true
     return 1
   fi
   a1_success "Teleop services ready."
@@ -215,7 +226,7 @@ collect() {
   fi
   cleanup_collect() {
     a1_info "Stopping teleop runtime after collection."
-    stop_runtime >/dev/null 2>&1 || true
+    a1_cleanup_owned stop_runtime || true
     if ! "${CAMERA_RUNTIME}" --config "${SYSTEM_CONFIG_PATH}"; then
       a1_fail "Persistent Camera Bridge became unavailable during collection cleanup."
     fi
@@ -263,7 +274,7 @@ reset_live() {
 reset() {
   run_reset_app --validate-only
   cleanup_reset() {
-    stop_runtime >/dev/null 2>&1 || true
+    a1_cleanup_owned stop_runtime || true
   }
   trap cleanup_reset EXIT
   start_services

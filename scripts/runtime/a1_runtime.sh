@@ -3,6 +3,7 @@ set -eo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 source "${ROOT}/scripts/runtime/a1_config.sh"
+a1_begin_workflow
 source "${ROOT}/scripts/runtime/a1_services.sh"
 SYSTEM_CONFIG_PATH="${A1_SYSTEM_CONFIG_PATH:-}"
 PYTHON_BIN="${ROOT}/.venv/bin/python"
@@ -36,9 +37,9 @@ stop_runtime() {
 
 start_services() {
   a1_step "Starting A1 runtime"
-  a1_ensure_runtime "${A1_SMOOTH_PROFILE:-normal}"
+  a1_ensure_runtime "${A1_SMOOTH_PROFILE:-normal}" || return
   if ! "${ROBOT_SERVICE}" start; then
-    stop_runtime || true
+    a1_cleanup_owned stop_runtime || true
     return 1
   fi
   a1_success "A1 runtime is ready."

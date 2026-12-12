@@ -200,8 +200,12 @@ class Relay {
     return pid > 0 && pid == owner_ && now - lease_time_ <= cfg::kLeaseTimeout;
   }
 
+  bool owned_by_other(pid_t pid, double now) const {
+    return owner_ != pid && owns(owner_, now);
+  }
+
   const char* command(pid_t pid, Target next, double now, const DynamicsModel& model) {
-    if (owner_ && !owns(pid, now) && now - lease_time_ <= cfg::kLeaseTimeout) {
+    if (owned_by_other(pid, now)) {
       return "command lease belongs to another process";
     }
     if (!joints_in_limits(next.joints, model) || (next.gripper && !valid_stroke(*next.gripper))) {
@@ -219,6 +223,8 @@ class Relay {
 
   const char* arm(pid_t pid, bool enable, double now) {
     if (!enable) {
+      // A delayed client cleanup cannot revoke a newer command lease.
+      if (owned_by_other(pid, now)) return "command lease belongs to another process";
       disarm();
       return nullptr;
     }
@@ -739,7 +745,7 @@ class Listeners {
   }
 
   ~Listeners() { shutdown(); }
-  bool failed() const { return failed_.load(); }
+  bool control_failed() const { return control_failed_.load(); }
 
  private:
   void shutdown() {
@@ -805,8 +811,8 @@ class Listeners {
         ::close(peer);
       }
     } catch (const std::exception& error) {
-      std::cerr << "A1 IPC listener failed: " << error.what() << '\n';
-      failed_.store(true);
+      std::cerr << (read_only ? "A1 telemetry" : "A1 control") << " listener failed: " << error.what() << '\n';
+      if (!read_only) control_failed_.store(true);
     }
   }
 
@@ -814,7 +820,7 @@ class Listeners {
   const DynamicsModel& model_;
   SnapshotSlot& slot_;
   Mailbox& mailbox_;
-  std::atomic<bool> stopping_{false}, failed_{false};
+  std::atomic<bool> stopping_{false}, control_failed_{false};
   std::thread control_worker_, telemetry_worker_;
 };
 
@@ -924,7 +930,7 @@ int run(const Options& options, const DynamicsModel& model) {
   std::shared_ptr<Mailbox::Work> completion;
   const char* error = nullptr;
 
-  while (!stop_requested && !listeners.failed()) {
+  while (!stop_requested && !listeners.control_failed()) {
     std::optional<a1_serial::Feedback> feedback;
     const auto deadline = Clock::now() + kPeriod;
     while (!stop_requested && Clock::now() < deadline && !feedback) {
@@ -959,7 +965,7 @@ int run(const Options& options, const DynamicsModel& model) {
       rate_since = now;
     }
 
-    if (stop_requested || listeners.failed()) break;
+    if (stop_requested || listeners.control_failed()) break;
     const bool was_active = relay.active();
     relay.evaluate(snapshot.measured, now);
     if (!completion) {
@@ -980,7 +986,7 @@ int run(const Options& options, const DynamicsModel& model) {
             if (relay.owns(request.pid, now)) relay.fault(error);
             break;
           case Operation::set_profile:
-            if (relay.enabled() && !relay.owns(request.pid, now)) {
+            if (relay.owned_by_other(request.pid, now)) {
               error = "command lease belongs to another process";
             } else {
               controller.set_profile(request.profile);
@@ -1050,7 +1056,7 @@ int run(const Options& options, const DynamicsModel& model) {
   relay.disarm();
   copy_state(snapshot, relay, controller);
   slot.publish(snapshot);
-  return listeners.failed() ? 1 : 0;
+  return listeners.control_failed() ? 1 : 0;
 }
 
 void require(bool condition, const char* message) {
