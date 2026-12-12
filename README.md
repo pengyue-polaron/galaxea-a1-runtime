@@ -6,9 +6,9 @@
 
 <p align="center">
   <a href="https://arxiv.org/abs/2607.08283"><img alt="arXiv 2607.08283" src="https://img.shields.io/badge/arXiv-2607.08283-B31B1B?style=flat-square&logo=arxiv&logoColor=white"></a>
-  <a href="https://github.com/pengyue-polaron/embodied-ops"><img alt="embodied-ops >=0.15.1" src="https://img.shields.io/badge/embodied--ops-%3E%3D0.15.1-2E5F8A?style=flat-square&logo=pypi&logoColor=white"></a>
+  <a href="https://github.com/pengyue-polaron/embodied-ops"><img alt="embodied-ops workspace" src="https://img.shields.io/badge/embodied--ops-workspace-2E5F8A?style=flat-square&logo=pypi&logoColor=white"></a>
   <a href="pyproject.toml"><img alt="Python 3.12" src="https://img.shields.io/badge/Python-3.12-334155?style=flat-square&logo=python&logoColor=white"></a>
-  <a href="https://huggingface.co/docs/lerobot/index"><img alt="LeRobot v3.0 | v2.1" src="https://img.shields.io/badge/LeRobot-v3.0_%7C_v2.1-D97706?style=flat-square&logo=huggingface&logoColor=white"></a>
+  <a href="https://huggingface.co/docs/lerobot/index"><img alt="LeRobot datasets" src="https://img.shields.io/badge/LeRobot-datasets-D97706?style=flat-square&logo=huggingface&logoColor=white"></a>
 </p>
 
 <p align="center">
@@ -32,15 +32,15 @@ The reference workstation pairs a Galaxea A1 follower arm with a modified SO-101
 ## Core Capabilities
 
 - **Native Real-Time Control**: `A1 OptControl` runs inside `a1-runtime` behind a fail-closed relay. Applications command motion over private Unix sockets via `A1Client` and observe state over `a1-telemetry.sock`.
-- **Teleoperation and Background Collection**: Pair the A1 follower with the SO-101 leader for smooth human demonstrations. Raw episodes stream directly to disk and export into canonical LeRobotDataset v3.0 in the background through `embodied_ops.export_queue`.
+- **Teleoperation and Background Collection**: Pair the A1 follower with the SO-101 leader for smooth human demonstrations. The recorder streams raw episodes to disk and exports them to LeRobot in the background using `embodied_ops.export_queue`.
 - **Policy Inference and Continuous GraspGenX**: Deploy LingBot, OpenPI pi0.5, TFP, and continuous fluid GraspGenX pick-and-place pipelines through unified timed-chunk and streaming interfaces.
 - **Unified Web Workspace and Guarded Skills**: Monitor cameras, 3D joint telemetry, inference framing overlays, diagnostics, and logs in the shared `embodied-ops` Web Workspace, and expose guarded A1 manipulation to AI agents through `just skill-server` and `just skill-mcp`.
 
-## Optimizations Over the Official Stack
+## Tracking accuracy and payload compensation
 
-The official Galaxea controller exhibits corner overshoot, wrist vibration, workspace drift at extended reach, and persistent static sag under unmodeled payloads. **A1 OptControl** replaces the vendor loop with a 500 Hz native C++17 controller combining full URDF inverse dynamics, calibrated joint friction, a bounded online disturbance observer, G2 corner blending, and position-priority damped least-squares IK.
+The 500 Hz controller combines inverse dynamics and measured joint friction with G2 corner blending. On the fast box trajectory, peak speed rose from **0.18 to 0.41 m/s** while position error fell from **19.8 to 1.3 mm**. A disturbance observer estimates the effect of an unknown load during motion. Across three bottle lifts, sag fell from **5.5 to 2.8 mm**.
 
-| Benchmark | Official Controller | A1 OptControl |
+| Benchmark | Galaxea controller | Inverse dynamics with disturbance compensation |
 | --- | --- | --- |
 | Fast 4-corner box | 0.18 m/s peak, 19.8 mm error | **0.41 m/s peak, 1.3 mm error** |
 | Far reach at 0.58 m | 11.4 mm error | **2.3 mm error** |
@@ -155,10 +155,10 @@ with A1MotionClient() as arm:
 
 | Package | Source | Responsibility |
 | --- | --- | --- |
-| [`embodied-ops[lerobot-dataset,web]`](https://github.com/pengyue-polaron/embodied-ops) `>=0.15.1,<0.16` | PyPI | Unified Web Workspace, camera preview transport, guarded HTTP and MCP skills, inference leases, background export worker, and LeRobot v3/v2.1 mechanics |
+| [`embodied-ops[lerobot-dataset,web]`](https://github.com/pengyue-polaron/embodied-ops) | [PyPI](https://pypi.org/project/embodied-ops/) | Unified Web Workspace, camera preview transport, guarded HTTP and MCP skills, inference leases, background export worker, and LeRobot dataset export |
 | [`lerobot-robot-galaxea-a1`](https://github.com/pengyue-polaron/lerobot-robot-galaxea-a1) | Git submodule `external/` | Auto-discovered LeRobot `Robot` client talking over `galaxea-a1-runtime-protocol` |
 | [`lerobot-teleoperator-galaxea-a1-so-leader`](https://github.com/pengyue-polaron/lerobot-teleoperator-galaxea-a1-so-leader) | Git submodule `external/` | Auto-discovered LeRobot `Teleoperator` for the modified SO-101 leader |
-| `A1_SDK` and `lerobot` | Vendored `third_party/` | A1 URDF and meshes, and unpatched LeRobot 0.6 baseline |
+| `A1_SDK` and `lerobot` | Vendored `third_party/` | A1 URDF and meshes, and unmodified LeRobot source |
 
 ### Repository Map
 
