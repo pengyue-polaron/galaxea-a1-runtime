@@ -5,10 +5,10 @@
 </p>
 
 <p align="center">
-  <a href="https://arxiv.org/abs/2607.08283">Paper (arXiv 2607.08283)</a> &nbsp;·&nbsp;
-  <a href="https://github.com/pengyue-polaron/embodied-ops">embodied-ops</a> &nbsp;·&nbsp;
-  <a href="docs/CONTROL_AND_KINEMATICS.md">Control &amp; Kinematics</a> &nbsp;·&nbsp;
-  <a href="docs/RUNBOOK.md">Runbook</a>
+  <a href="https://arxiv.org/abs/2607.08283"><img alt="arXiv 2607.08283" src="https://img.shields.io/badge/arXiv-2607.08283-B31B1B?style=flat-square&logo=arxiv&logoColor=white"></a>
+  <a href="https://github.com/pengyue-polaron/embodied-ops"><img alt="embodied-ops >=0.15" src="https://img.shields.io/badge/embodied--ops-%3E%3D0.15-2E5F8A?style=flat-square&logo=pypi&logoColor=white"></a>
+  <a href="pyproject.toml"><img alt="Python 3.12" src="https://img.shields.io/badge/Python-3.12-334155?style=flat-square&logo=python&logoColor=white"></a>
+  <a href="https://huggingface.co/docs/lerobot/index"><img alt="LeRobot v3.0 | v2.1" src="https://img.shields.io/badge/LeRobot-v3.0_%7C_v2.1-D97706?style=flat-square&logo=huggingface&logoColor=white"></a>
 </p>
 
 <p align="center">
