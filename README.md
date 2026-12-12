@@ -6,7 +6,7 @@
 
 <p align="center">
   <a href="https://arxiv.org/abs/2607.08283"><img alt="arXiv 2607.08283" src="https://img.shields.io/badge/arXiv-2607.08283-B31B1B?style=flat-square&logo=arxiv&logoColor=white"></a>
-  <a href="https://github.com/pengyue-polaron/embodied-ops"><img alt="embodied-ops >=0.15" src="https://img.shields.io/badge/embodied--ops-%3E%3D0.15-2E5F8A?style=flat-square&logo=pypi&logoColor=white"></a>
+  <a href="https://github.com/pengyue-polaron/embodied-ops"><img alt="embodied-ops >=0.15.1" src="https://img.shields.io/badge/embodied--ops-%3E%3D0.15.1-2E5F8A?style=flat-square&logo=pypi&logoColor=white"></a>
   <a href="pyproject.toml"><img alt="Python 3.12" src="https://img.shields.io/badge/Python-3.12-334155?style=flat-square&logo=python&logoColor=white"></a>
   <a href="https://huggingface.co/docs/lerobot/index"><img alt="LeRobot v3.0 | v2.1" src="https://img.shields.io/badge/LeRobot-v3.0_%7C_v2.1-D97706?style=flat-square&logo=huggingface&logoColor=white"></a>
 </p>
@@ -155,7 +155,7 @@ with A1MotionClient() as arm:
 
 | Package | Source | Responsibility |
 | --- | --- | --- |
-| [`embodied-ops[lerobot-dataset,web]`](https://github.com/pengyue-polaron/embodied-ops) `>=0.15.0,<0.16` | PyPI | Unified Web Workspace, camera preview transport, guarded HTTP and MCP skills, inference leases, background export worker, and LeRobot v3/v2.1 mechanics |
+| [`embodied-ops[lerobot-dataset,web]`](https://github.com/pengyue-polaron/embodied-ops) `>=0.15.1,<0.16` | PyPI | Unified Web Workspace, camera preview transport, guarded HTTP and MCP skills, inference leases, background export worker, and LeRobot v3/v2.1 mechanics |
 | [`lerobot-robot-galaxea-a1`](https://github.com/pengyue-polaron/lerobot-robot-galaxea-a1) | Git submodule `external/` | Auto-discovered LeRobot `Robot` client talking over `galaxea-a1-runtime-protocol` |
 | [`lerobot-teleoperator-galaxea-a1-so-leader`](https://github.com/pengyue-polaron/lerobot-teleoperator-galaxea-a1-so-leader) | Git submodule `external/` | Auto-discovered LeRobot `Teleoperator` for the modified SO-101 leader |
 | `A1_SDK` and `lerobot` | Vendored `third_party/` | A1 URDF and meshes, and unpatched LeRobot 0.6 baseline |
